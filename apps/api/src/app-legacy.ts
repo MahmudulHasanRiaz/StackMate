@@ -1414,26 +1414,18 @@ export function createStackMateApp(
           if (!body.email || !body.password) {
             throw new AppError("VALIDATION_ERROR", "email and password are required.", 422);
           }
-          // C-1: per-account lockout — 10 failed sign-ins in 15 minutes
-          // lock the account's sign-in (429). The probe runs BEFORE the
-          // password check so a locked account never burns a bcrypt
+          // C-1: per-(account, IP) lockout — 10 failed sign-ins in 15 minutes
+          // lock the (account, IP) pair's sign-in (429). The probe runs BEFORE the
+          // password check so a locked pair never burns a bcrypt
           // hash; failures increment afterwards, a success clears the
-          // bucket. Keyed by email hash (never the raw email) so the
-          // bucket key leaks nothing. Unknown emails accumulate too,
+          // bucket. Keyed by email hash + IP hash (never the raw email or
+          // IP) so the bucket key leaks nothing. Unknown emails accumulate too,
           // so a 429 reveals nothing about whether the account exists.
-          // F-08 / OD-12 (owner decision pending — behaviour
-          // deliberately UNCHANGED here): per-account lockout is also
-          // an account-lockout DoS — anyone who knows a staff email
-          // can lock that account for 15 minutes at will, repeatedly,
-          // and the per-IP bucket does not stop it because the lockout
-          // key is per-email. Options for the owner: accept the
-          // trade-off (documented), add a CAPTCHA / proof-of-work /
-          // IP-reputation step before counting failures toward the
-          // lockout, or lock out per (account, IP) instead of per
-          // account alone. Do not "fix" this unilaterally — it
-          // changes the sign-in security posture.
+          // OD-12 (2026-11-28): lockout is per (account, IP), not per account —
+          // an attacker from one IP only locks that IP's attempts; the real user
+          // from a different IP can still sign in.
           const normalizedSignInEmail = body.email.trim().toLowerCase();
-          const signInLockoutKey = `signin-fail:${createHash("sha256").update(normalizedSignInEmail, "utf8").digest("hex")}`;
+          const signInLockoutKey = `signin-fail:${createHash("sha256").update(normalizedSignInEmail, "utf8").digest("hex")}:${createHash("sha256").update(clientIp, "utf8").digest("hex")}`;
           if (await store.isRateLimited(signInLockoutKey, 10, 15 * 60_000)) {
             throw new AppError(
               "RATE_LIMIT_EXCEEDED",

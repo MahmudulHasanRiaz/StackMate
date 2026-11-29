@@ -2,7 +2,7 @@
 
 ## 1. Architecture Overview
 
-StackMate uses **Cloudflare Hyperdrive** from day one as the connection pooling and read-query caching layer between the Cloudflare Worker (`apps/api`) and **Neon PostgreSQL**.
+StackMate uses **Cloudflare Hyperdrive** as the connection pooling and read-query caching layer between the Cloudflare Worker (`apps/api`) and **Neon PostgreSQL** on Cloudflare deploys. (OD-11, 2026-11-28: Hyperdrive is optional — Cloudflare-free Docker/VPS deploys connect via a plain Postgres `DATABASE_URL` instead; see ADR-0005.)
 
 ```
 External Sites / WP Plugins / Admin SPA

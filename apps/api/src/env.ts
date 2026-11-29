@@ -106,6 +106,17 @@ export interface StackMateBindings {
   HYPERDRIVE_NO_CACHE: HyperdriveBinding;
   HYPERDRIVE_CACHED?: HyperdriveBinding;
   R2_BUCKET?: R2BucketBinding | undefined;
+  /**
+   * Plain Postgres connection string (OD-11, 2026-11-28): Hyperdrive
+   * is OPTIONAL. When no HYPERDRIVE_NO_CACHE binding is configured,
+   * resolveRuntimeConfig fills the connection from this value (Worker
+   * secret/var via the fetch handler's `env` argument) or from
+   * process.env.DATABASE_URL (plain Node/Docker). The binding, when
+   * present, always wins over DATABASE_URL. In staging/production at
+   * least one of the two must be present or boot fails closed.
+   * The value itself is NEVER logged or included in an error message.
+   */
+  DATABASE_URL?: string | undefined;
 }
 
 export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): StackMateBindings {
@@ -115,14 +126,18 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
   // H-7: APP_ENV defaults to "local" — which silently enables the
   // hardcoded dev secrets below. That default is only legitimate for
   // a bare local run. A deployment that carries a Hyperdrive binding
-  // (or runs with NODE_ENV=production) but no APP_ENV is
-  // misconfigured: fail boot loudly instead of serving with known dev
-  // secrets. All known callers pass APP_ENV explicitly.
+  // (or a DATABASE_URL, or runs with NODE_ENV=production) but no
+  // APP_ENV is misconfigured: fail boot loudly instead of serving
+  // with known dev secrets. All known callers pass APP_ENV explicitly.
   const appEnvExplicitlySet =
     rawEnv.APP_ENV !== undefined || process.env.APP_ENV !== undefined;
+  const databaseUrlPresent =
+    rawEnv.DATABASE_URL !== undefined || process.env.DATABASE_URL !== undefined;
   if (
     !appEnvExplicitlySet &&
-    (rawEnv.HYPERDRIVE_NO_CACHE !== undefined || process.env.NODE_ENV === "production")
+    (rawEnv.HYPERDRIVE_NO_CACHE !== undefined ||
+      databaseUrlPresent ||
+      process.env.NODE_ENV === "production")
   ) {
     throw new Error(
       "APP_ENV must be set (local, test, staging, or production). It defaults to 'local' only for a bare local run; a deployment without APP_ENV would silently use development secrets."
@@ -207,13 +222,31 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
     if (setupToken && setupToken.length < 32) {
       throw new Error("SETUP_TOKEN must be at least 32 characters when set in staging/production.");
     }
-    if (!rawEnv.HYPERDRIVE_NO_CACHE?.connectionString) {
-      throw new Error("HYPERDRIVE_NO_CACHE binding is required in staging/production.");
+    // OD-11 (2026-11-28): Hyperdrive is OPTIONAL. Staging/production
+    // needs a database connection from SOMEWHERE — either the
+    // HYPERDRIVE_NO_CACHE binding or a DATABASE_URL (Worker
+    // secret/var or process.env). Only when NEITHER is present does
+    // boot fail. The connection-string value is never logged or
+    // included in the error message.
+    const databaseUrl =
+      rawEnv.DATABASE_URL ?? process.env.DATABASE_URL ?? "";
+    if (!rawEnv.HYPERDRIVE_NO_CACHE?.connectionString && !databaseUrl) {
+      throw new Error(
+        "No database connection configured in staging/production: set the HYPERDRIVE_NO_CACHE binding or a DATABASE_URL secret/var."
+      );
     }
   }
 
+  // OD-11: the fallback is the SAME code path local tests already
+  // exercise — the resolved HYPERDRIVE_NO_CACHE.connectionString is
+  // the single source every call site reads. Resolution order:
+  // explicit binding first (it always wins), then DATABASE_URL from
+  // the Worker env argument, then process.env.DATABASE_URL, then the
+  // bare-local default. No separate DATABASE_URL code path exists.
   const fallbackDbUrl =
-    process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/stackmate";
+    rawEnv.DATABASE_URL ??
+    process.env.DATABASE_URL ??
+    "postgresql://postgres:postgres@localhost:5432/stackmate";
 
   return {
     APP_ENV: appEnv,

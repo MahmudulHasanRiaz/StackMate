@@ -1,13 +1,13 @@
 # ADR-0005: Cloudflare Hyperdrive, PostgreSQL Driver Selection, and Query Caching Strategy
 
-- **Status:** Accepted (amended 2026-11-15 — per-isolate client reuse; see Amendment below)
+- **Status:** Accepted (amended 2026-11-15 — per-isolate client reuse; amended 2026-11-15 evening — revert to request-scoped clients; amended 2026-11-28 — Hyperdrive optional, DATABASE_URL fallback; see Amendments below)
 - **Date:** 15 November 2026
 - **Decision owners:** StackMate product and engineering
 - **Related specifications:** PRD §2.3, §2.4; TAD §7.3, §17.3; Database Design §21; Security & Threat Model §4.1, §4.4
 
 ## Context
 
-StackMate runs its backend API on Cloudflare Workers with Neon PostgreSQL as the primary database and Drizzle ORM as the query and schema layer. The product owner has mandated using **Cloudflare Hyperdrive from day one** for connection pooling and supported query caching between Cloudflare Workers and Neon PostgreSQL.
+StackMate runs its backend API on Cloudflare Workers with Neon PostgreSQL as the primary database and Drizzle ORM as the query and schema layer. The product owner has mandated using **Cloudflare Hyperdrive from day one** for connection pooling and supported query caching between Cloudflare Workers and Neon PostgreSQL. (Original mandate; amended 2026-11-28 — Hyperdrive is now optional with a `DATABASE_URL` fallback; see "Amendment 2026-11-28" below.)
 
 At the same time:
 1. Cloudflare Workers prohibit sharing open TCP sockets (`pg.Pool` / `pg.Client`) across distinct incoming requests at module scope ([Better Auth Cloudflare Guide](https://better-auth.com/docs/guides/cloudflare)).
@@ -52,6 +52,29 @@ At the same time:
 **Retries kept.** Connect-phase retry ONCE on ANY error now lives inside `DrizzleStore.create` (`connectWithRetry`; the 53300 fake-proxy recovery test still pins it), and the entrypoint retries `create()` once on connection-like failures from the load/signing-key phase. The JSON 500 `STORE_UNAVAILABLE` envelope in `fetchHandler` is unchanged, and `resolveRuntimeConfig` failures still throw (deployment errors stay loud).
 
 **Cost.** ~7 round-trips/request (≈1.75s predicted on staging at ~250ms RTT), as the original revert condition predicted — slower than the singleton's ~2.5s-measured-but-poisoned path, correct instead of fast-but-broken. Truly fast (<300ms) still needs store reuse across requests, a separate future decision that must solve the cross-request promise constraint first (e.g. no shared promise chains at all, or a different driver).
+
+## Amendment 2026-11-28 — Hyperdrive optional, DATABASE_URL fallback (OD-11 / X-3)
+
+**Decision (owner decision OD-11, 2026-11-28).** Cloudflare Hyperdrive is OPTIONAL, not mandatory. It remains the default/recommended connection path on Cloudflare, with a plain PostgreSQL `DATABASE_URL` fallback for Cloudflare-free deploys. This amendment supersedes the "from day one" mandate in the Context above and the binding-only assumption in Decision §2; the rest of this ADR (driver selection, dual-binding caching split, transaction discipline, migration separation) is unchanged.
+
+**Reason.** Cloudflare-free Docker/VPS deploys must be able to run without any Cloudflare service (no Hyperdrive binding, no Workers runtime). The PRD already said so — "Do not assume that Hyperdrive is mandatory" (PRD line ~164) and "Hyperdrive | Evaluate; not mandatory" (PRD §2.4) — so this amendment aligns the ADR with the PRD rather than changing product intent.
+
+**Resolution rule (`resolveRuntimeConfig`).** The resolved `HYPERDRIVE_NO_CACHE.connectionString` stays the single source every call site reads; only the config source differs:
+
+1. The `HYPERDRIVE_NO_CACHE` binding, when present, always wins.
+2. Otherwise `DATABASE_URL` from the Worker env (rawEnv secret/var), or `process.env.DATABASE_URL` (plain Node/Docker/local).
+3. Otherwise, staging/production throws — `"No database connection configured in staging/production: set the HYPERDRIVE_NO_CACHE binding or a DATABASE_URL secret/var."` — and nothing else is attempted. The local default is unchanged.
+
+The cached-catalog path degrades to uncached when no real `HYPERDRIVE_CACHED` binding exists (OD-04); a `DATABASE_URL`-only deploy therefore serves the catalog uncached, which is correct.
+
+**Consequences.**
+
+- Staging and production on Cloudflare keep their Hyperdrive bindings — their behavior does not change.
+- A Docker/VPS deploy uses a direct PostgreSQL connection string instead of Hyperdrive pooling; the application code path is unchanged (same `pg` client, same Drizzle store, same transactions), only the config source differs.
+- The connection cache and the OD-04 cached-catalog degrade path are connection-string-keyed, so they work unchanged under either source.
+- No new service is introduced (no KV, Durable Objects, Queues, or other Cloudflare service).
+
+**Revert condition.** If a direct-connection deploy shows problems attributable to the lack of Hyperdrive pooling (e.g. connection exhaustion or latency clearly caused by missing edge pooling), re-introduce a pooling requirement for that deploy target — the code path is unchanged, only the config source differs, so the revert is a deployment-configuration decision, not a code change.
 
 ## Consequences
 
