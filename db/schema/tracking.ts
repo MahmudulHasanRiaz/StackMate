@@ -80,28 +80,6 @@ export const trackingEvents = pgTable(
   ]
 );
 
-export const trackingDeliveries = pgTable("tracking_deliveries", {
-  id: uuid("id").primaryKey(),
-  trackingEventId: uuid("tracking_event_id")
-    .notNull()
-    .references(() => trackingEvents.id, { onDelete: "cascade" }),
-  destination: text("destination").notNull().default("meta_capi"),
-  status: text("status").notNull().default("pending"), // pending | delivered | retrying | failed | skipped
-  attemptCount: integer("attempt_count").notNull().default(0),
-  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
-  lastHttpStatus: integer("last_http_status"),
-  lastErrorCode: varchar("last_error_code", { length: 100 }),
-  deliveredAt: timestamp("delivered_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-},
-(table) => [
-  // Migration 0021 (audit C-02): delivery history is read per
-  // tracking event; event deletes scan the child table.
-  index("idx_tracking_deliveries_event_id").on(table.trackingEventId),
-  check("tracking_deliveries_status_check", sql`"status" IN ('pending', 'delivered', 'retrying', 'failed', 'skipped')`),
-]);
-
 export const orderAttributions = pgTable("order_attributions", {
   id: uuid("id").primaryKey(),
   orderId: uuid("order_id")

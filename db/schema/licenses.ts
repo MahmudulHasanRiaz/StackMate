@@ -13,7 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { users } from "./auth.ts";
 import { customers } from "./customers.ts";
-import { products, productIntegrationProfiles } from "./catalog.ts";
+import { products } from "./catalog.ts";
 import { orderItems } from "./orders.ts";
 import { subscriptions, subscriptionPeriods } from "./subscriptions.ts";
 
@@ -47,10 +47,14 @@ export const licenses = pgTable(
     // profile — license issuance sets no value, so persisting a license
     // could never satisfy the constraint. 0002 relaxes it to nullable;
     // license validation resolves its profile from the request instead.
-    integrationProfileId: uuid("integration_profile_id").references(
-      () => productIntegrationProfiles.id,
-      { onDelete: "restrict" }
-    ),
+    // NOTE (migration 0027, OD-09): the FK to product_integration_profiles
+    // was dropped with that dead table (licenses_integration_profile_id_fkey).
+    // The column is deliberately KEPT (nullable uuid, no FK) as the OD-09
+    // remainder: the service never supplies a value, but
+    // apps/api/src/platform/db/drizzle-store.ts has a nullability guard
+    // referencing it, and that file is owned by the pending LV-03 push
+    // batch — dropping the column would mix batches.
+    integrationProfileId: uuid("integration_profile_id"),
     sourceOrderItemId: uuid("source_order_item_id").references(() => orderItems.id, {
       onDelete: "restrict",
     }),
@@ -182,23 +186,4 @@ export const licenseEvents = pgTable("license_events", {
   // newest first; license deletes scan the child table.
   index("idx_license_events_license_created").on(table.licenseId, table.createdAt.desc()),
   check("license_events_actor_type_check", sql`"actor_type" IN ('system', 'staff', 'client')`),
-]);
-
-export const licenseValidationLogs = pgTable("license_validation_logs", {
-  id: uuid("id").primaryKey(),
-  licenseId: uuid("license_id").references(() => licenses.id, { onDelete: "set null" }),
-  integrationProfileId: uuid("integration_profile_id").references(
-    () => productIntegrationProfiles.id,
-    { onDelete: "set null" }
-  ),
-  activationId: uuid("activation_id").references(() => licenseActivations.id, {
-    onDelete: "set null",
-  }),
-  outcome: text("outcome").notNull(), // valid | rejected
-  errorCode: varchar("error_code", { length: 80 }),
-  requestId: varchar("request_id", { length: 100 }).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-},
-(table) => [
-  check("license_validation_logs_outcome_check", sql`"outcome" IN ('valid', 'rejected')`),
 ]);

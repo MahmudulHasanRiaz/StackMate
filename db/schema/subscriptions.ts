@@ -114,34 +114,3 @@ export const subscriptionPeriods = pgTable(
     check("subscription_periods_status_check", sql`"status" IN ('pending', 'active', 'completed', 'void', 'failed')`),
   ]
 );
-
-export const subscriptionEvents = pgTable("subscription_events", {
-  id: uuid("id").primaryKey(),
-  subscriptionId: uuid("subscription_id")
-    .notNull()
-    .references(() => subscriptions.id, { onDelete: "restrict" }),
-  eventType: varchar("event_type", { length: 80 }).notNull(),
-  fromStatus: text("from_status"),
-  toStatus: text("to_status"),
-  actorType: text("actor_type").notNull(), // system | staff | customer | provider
-  actorUserId: text("actor_user_id").references(() => users.id, { onDelete: "set null" }),
-  relatedOrderId: uuid("related_order_id").references(() => orders.id, {
-    onDelete: "restrict",
-  }),
-  // NOTE (migration 0023, audit C-04): the FK to invoices(id) lives
-  // ONLY in migration 0023 SQL
-  // (subscription_events_related_invoice_id_fkey, ON DELETE SET NULL)
-  // — same circular-import SQL-only precedent as the
-  // subscription_periods invoice/payment FKs above (invoices.ts
-  // already imports subscriptions.ts; .references() would be
-  // circular, TS7022/TS7024).
-  relatedInvoiceId: uuid("related_invoice_id"),
-  metadata: jsonb("metadata").notNull().default({}),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-},
-(table) => [
-  // Migration 0021 (audit C-02): event history is read per
-  // subscription; subscription deletes scan the child table.
-  index("idx_subscription_events_subscription_id").on(table.subscriptionId),
-  check("subscription_events_actor_type_check", sql`"actor_type" IN ('system', 'staff', 'customer', 'provider')`),
-]);

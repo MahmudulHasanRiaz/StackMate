@@ -112,15 +112,15 @@ Internal UUIDs are suitable for database relationships, but public checkout/orde
 |---|---|---|
 | Identity and access | Better Auth tables, `roles`, `permissions`, `user_roles`, `role_permissions` | Staff identity, sessions, RBAC |
 | Customer directory | `customers`, `customer_addresses` | Buyer identity and contact details |
-| Catalog | `products`, `product_distribution_channels`, `product_integration_profiles`, `product_releases`, `product_features` | Product definitions and integration profiles |
+| Catalog | `products`, `product_distribution_channels`, `product_features` | Product definitions |
 | Plans and entitlements | `product_packages`, `package_versions`, `package_version_features`, `package_prices` | Reusable commercial offers and entitlements |
 | Commerce | `orders`, `order_items`, order snapshots, `invoices`, `invoice_items` | Purchases, billed amounts, historical purchase facts |
 | Payments | `payment_providers`, `payment_methods`, `payment_method_transfer_rails`, `payment_submissions`, `payment_transactions`, `payment_verification_logs`, `payment_refunds` | Payment instructions, claims, verification, settlement/refund records |
-| Subscriptions | `subscriptions`, `subscription_periods`, `subscription_events` | Contract period and renewal lifecycle |
-| Licensing | `licenses`, entitlement snapshots, `license_activations`, `license_events`, validation logs | Software authorization and activations |
+| Subscriptions | `subscriptions`, `subscription_periods` | Contract period and renewal lifecycle |
+| Licensing | `licenses`, entitlement snapshots, `license_activations`, `license_events` | Software authorization and activations |
 | Website integration | `integrated_sites`, `site_domains`, `site_products`, `site_credentials` | External site registration and credentials |
-| Tracking | `tracking_configurations`, `tracking_events`, `tracking_deliveries`, attribution data | Consent-aware event intake and delivery |
-| Delivery and audit | `outbox_events`, webhook tables, notifications, `audit_logs`, `idempotency_records` | Durable side effects, auditability, retry safety |
+| Tracking | `tracking_configurations`, `tracking_events`, attribution data | Consent-aware event intake and delivery |
+| Delivery and audit | `outbox_events`, webhook tables, `audit_logs`, `idempotency_records` | Durable side effects, auditability, retry safety |
 | File metadata | `uploaded_assets` | Ownership and metadata for R2 objects |
 
 ### 4.2 High-level relationships
@@ -255,7 +255,6 @@ Represents a person or business that buys products. It is deliberately separate 
 | `registration_source` | `text` | `admin`, `website`, `api`, `import`, etc. |
 | `notes` | `text` | Optional; access controlled because it may contain personal data |
 | `created_at`, `updated_at` | `timestamptz` | Required |
-| `archived_at` | `timestamptz` | Nullable |
 
 Indexes:
 - Unique `customer_number`.
@@ -327,7 +326,6 @@ Payment evidence must be private. A file's existence or unguessable object key i
 | `logo_asset_id` | `uuid` | Nullable FK to `uploaded_assets` |
 | `created_by_user_id` | Auth user ID | Nullable FK |
 | `created_at`, `updated_at` | `timestamptz` | Required |
-| `archived_at` | `timestamptz` | Nullable |
 
 Indexes: unique `code`, unique `slug`, `(status, created_at desc)`.
 
@@ -345,34 +343,13 @@ One product can have multiple distribution channels.
 - `created_at`, `updated_at`.
 - Unique `(product_id, channel_key)`.
 
-### 8.3 `product_integration_profiles`
+### 8.3 `product_integration_profiles` — DROPPED (migration 0027, OD-09)
 
-Defines how a specific product/channel is licensed and validated.
+> **Dropped 2026-11-28 (owner decision OD-09, DB-13).** This table was created but never read or written by any business service, so it was dropped by forward migration `0027_drop_dead_schema`. The `licenses.integration_profile_id` FK to it (`licenses_integration_profile_id_fkey`) was dropped with it; the `licenses.integration_profile_id` column itself is deliberately kept (nullable uuid, no FK) as the OD-09 remainder — see §15.1. Do not re-create this table without a new owner decision.
 
-- `id uuid` PK.
-- `product_id uuid` FK to `products`.
-- `distribution_channel_id uuid` FK to `product_distribution_channels`.
-- `profile_key varchar(80)` stable key.
-- `protocol_version varchar(30)`.
-- `activation_policy jsonb` validated against a versioned schema.
-- `offline_policy jsonb` validated against a versioned schema.
-- `status text` (`active`, `inactive`).
-- `created_at`, `updated_at`.
-- Unique `(product_id, profile_key)`.
+### 8.4 `product_releases` — DROPPED (migration 0027, OD-09)
 
-Do not store signing private keys in this table. It stores policy and key references only.
-
-### 8.4 `product_releases` (recommended when release-level compatibility is needed)
-
-- `id uuid` PK.
-- `product_id uuid` FK.
-- `version varchar(80)`.
-- `channel text` (`stable`, `beta`, etc.).
-- `released_at timestamptz` nullable.
-- `metadata jsonb` optional release notes/compatibility fields.
-- Unique `(product_id, version, channel)`.
-
-This table is not required to manage commercial product versions. Use it only if plugin/application release compatibility is actually managed in StackMate.
+> **Dropped 2026-11-28 (owner decision OD-09, DB-13).** This table was created but never read or written by any business service, so it was dropped by forward migration `0027_drop_dead_schema`. It was already conditional ("only if needed") in this spec. Do not re-create it without a new owner decision.
 
 ---
 
@@ -447,7 +424,7 @@ A reusable plan/offer shell belonging to one product.
 - `description text` nullable.
 - `status text`: `draft`, `active`, `archived`.
 - `created_by_user_id` nullable auth user FK.
-- `created_at`, `updated_at`, `archived_at`.
+- `created_at`, `updated_at`.
 - Unique `(product_id, package_key)`.
 
 The package shell is not the immutable entitlement definition. That definition lives in `package_versions`.
@@ -610,15 +587,9 @@ Immutable parent snapshot for what the customer purchased on one line item.
 
 These rows are immutable. They deliberately snapshot the feature key/type/value so future catalog edits cannot change what the buyer purchased.
 
-### 11.5 Order adjustments
+### 11.5 Order adjustments — DROPPED (migration 0027, OD-09)
 
-If the initial release supports manually applied discounts/fees/tax lines, add `order_adjustments`:
-- `id`, `order_id`, nullable `order_item_id`.
-- `adjustment_type` (`discount`, `tax`, `fee`, `credit`, `other`).
-- `label_snapshot`.
-- `amount_minor` signed according to documented convention.
-- `currency_code`.
-- `calculation_metadata jsonb`.
+> **Dropped 2026-11-28 (owner decision OD-09, DB-13).** The `order_adjustments` table was created but never read or written by any business service, so it was dropped by forward migration `0027_drop_dead_schema`. Orders already carry `discount_minor`/`tax_minor` directly. Do not re-create this table without a new owner decision.
 - `created_at`.
 
 Do not build a full coupon/promotion engine merely to support a manual adjustment. Advanced discounts remain a future module.
@@ -861,18 +832,9 @@ Append-only record of each service period.
 
 Period transitions must be transactional and idempotent. Do not create two active periods for the same renewal window.
 
-### 14.3 `subscription_events`
+### 14.3 `subscription_events` — DROPPED (migration 0027, OD-09)
 
-Append-only event history:
-- `id uuid` PK.
-- `subscription_id uuid` FK.
-- `event_type varchar(80)`.
-- `from_status`, `to_status` nullable.
-- `actor_type text`: `system`, `staff`, `customer`, `provider`.
-- `actor_user_id` nullable auth user FK.
-- `related_order_id`, `related_invoice_id` nullable FKs.
-- `metadata jsonb` sanitized.
-- `created_at`.
+> **Dropped 2026-11-28 (owner decision OD-09, DB-13).** This table was created but never read or written by any business service, so it was dropped by forward migration `0027_drop_dead_schema`. Do not re-create it without a new owner decision.
 
 ---
 
@@ -886,7 +848,7 @@ Append-only event history:
 | `license_number` | `varchar(60)` | Required unique display/reference identifier |
 | `product_id` | `uuid` | Required FK to `products` |
 | `customer_id` | `uuid` | Required FK to `customers` |
-| `integration_profile_id` | `uuid` | Required FK to `product_integration_profiles` |
+| `integration_profile_id` | `uuid` | Nullable, no FK — OD-09 remainder (migration 0027 dropped the FK `licenses_integration_profile_id_fkey` and the `product_integration_profiles` table; the column is kept because the store's nullability guard references it and that file is owned by the pending LV-03 push batch; the service never supplies a value) |
 | `source_order_item_id` | `uuid` | Nullable FK to `order_items` for complimentary/manual grants |
 | `subscription_id` | `uuid` | Nullable FK to `subscriptions` |
 | `license_key_hash` | `text` | Required verifier; never store raw license key here |
@@ -972,17 +934,9 @@ Append-only lifecycle events:
 - `metadata jsonb` sanitized.
 - `created_at`.
 
-### 15.6 `license_validation_logs` (optional; volume/retention controlled)
+### 15.6 `license_validation_logs` — DROPPED (migration 0027, OD-09)
 
-Do not record every successful heartbeat forever by default. If diagnostic logging is needed, store:
-- `id`, `license_id` nullable for invalid attempts.
-- `integration_profile_id`.
-- `activation_id` nullable.
-- `outcome` and stable error code.
-- `request_id`.
-- `created_at`.
-
-Avoid raw license keys, full request bodies, IP/user-agent retention without a documented purpose. Apply a short retention period or partition/purge policy.
+> **Dropped 2026-11-28 (owner decision OD-09, DB-13).** This table was created but never read or written by any business service (the licensing service explicitly writes no validation-log row), so it was dropped by forward migration `0027_drop_dead_schema`. If diagnostic validation logging is ever needed again, design it fresh — do not re-create this table without a new owner decision. The retention guidance that lived here still applies to any future diagnostic log: avoid raw license keys, full request bodies, and IP/user-agent retention without a documented purpose; apply a short retention period or partition/purge policy.
 
 ### 15.7 Signing key metadata
 
@@ -1084,20 +1038,9 @@ Unique `(integrated_site_id, provider)` unless multiple independent pixels per s
 
 Unique deduplication key should be scoped according to actual event semantics, e.g. `(integrated_site_id, event_name, event_id)`. Define how duplicate browser/server reports are merged or ignored before enabling production tracking.
 
-### 17.3 `tracking_deliveries`
+### 17.3 `tracking_deliveries` — DROPPED (migration 0027, OD-09)
 
-- `id uuid` PK.
-- `tracking_event_id uuid` FK.
-- `destination text` (`meta_capi`).
-- `status text`: `pending`, `delivered`, `retrying`, `failed`, `skipped`.
-- `attempt_count integer`.
-- `next_attempt_at timestamptz` nullable.
-- `last_http_status integer` nullable.
-- `last_error_code varchar(100)` nullable; sanitized only.
-- `delivered_at timestamptz` nullable.
-- `created_at`, `updated_at`.
-
-Never store access tokens or unbounded third-party response bodies in delivery logs. Use bounded retry/backoff and a retention policy.
+> **Dropped 2026-11-28 (owner decision OD-09, DB-13).** This table was created but never read or written by any business service, so it was dropped by forward migration `0027_drop_dead_schema`. Do not re-create it without a new owner decision. The guidance that lived here still applies to any future delivery log: never store access tokens or unbounded third-party response bodies; use bounded retry/backoff and a retention policy.
 
 ### 17.4 Attribution data
 
@@ -1210,18 +1153,9 @@ Do not log passwords, auth cookies, API secrets, license keys, payment proofs, M
 
 ### 18.7 Notifications
 
-For MVP, notifications can be a small event/delivery model rather than a full marketing messaging platform.
+> **The `notifications` DB table was dropped 2026-11-28 (migration 0027, owner decision OD-09, DB-13).** It was created but never read or written. This does NOT affect the live notifications feature: the OD-08 email flow (`modules/notifications/`) never used this table — it sends via the existing outbox + cron drain. Do not re-create the table without a new owner decision.
 
-`notifications`:
-- `id uuid` PK.
-- `customer_id` nullable FK.
-- `user_id` nullable auth user FK (staff notifications only).
-- `notification_type varchar(100)`.
-- `channel text` (`email`, `in_app`).
-- `template_key varchar(100)`.
-- `payload jsonb` minimal template variables.
-- `status text` (`pending`, `sent`, `failed`, `cancelled`).
-- `created_at`, `sent_at` nullable.
+For MVP, notifications can be a small event/delivery model rather than a full marketing messaging platform. The dropped table's shape, for reference, was: `id` PK, nullable `customer_id` / `user_id` FKs, `notification_type varchar(100)`, `channel` (`email`, `in_app`), `template_key varchar(100)`, `payload jsonb`, `status` (`pending`, `sent`, `failed`, `cancelled`), `created_at`, nullable `sent_at`.
 
 `notification_deliveries` (only if multiple attempts/channels need separate tracking): store attempt number, provider message ID, sanitized error, and timestamps. Do not build a generalized campaign engine in this module.
 
@@ -1484,7 +1418,7 @@ These decisions affect exact constraints and schema types. They should be answer
 | DB-10 | Payment proof retention | Privacy/storage cost | Define a finite retention period before production |
 | DB-11 | Subscription grace and suspension policy | Period transitions and license validity | Product-level policy, not one global assumption |
 | DB-12 | Do complimentary/manual grants exist? | License source and audit rules | Support explicit audited admin grant without fake payment |
-| DB-13 | Dead-schema surface — wire up or drop? (audit 2026-11-25 C-07, owner decision OD-09, PENDING) | `archived_at` columns declared on `products`, `customers`, `product_packages` but never read or written (the store's load query omits them; no sync writes them); 7 tables created and never used by any business service: `subscription_events`, `license_validation_logs`, `product_releases`, `notifications`, `order_adjustments`, `tracking_deliveries`, `product_integration_profiles`. `product_releases` also contradicts §8.4 "only if needed"; `notifications` is the known-blocked notifications item (no design call yet); `order_adjustments` is conditional per §11.5 (orders already carry `discount_minor`/`tax_minor` directly). | PENDING — no table is dropped or wired up until the owner decides per table/column: wire it up (subscription events / validation logs have obvious writers; validation outcomes are currently not recorded at the DB layer) or drop it in a forward migration. |
+| DB-13 | Dead-schema surface — DROPPED (audit 2026-11-25 C-07, owner decision OD-09, decided 2026-11-28) | 7 tables dropped by forward migration `0027_drop_dead_schema`: `subscription_events`, `license_validation_logs`, `product_releases`, `notifications`, `order_adjustments`, `tracking_deliveries`, `product_integration_profiles` (each confirmed never read/written, zero inbound FKs, no code/test use). 3 `archived_at` columns dropped by the same migration: `customers.archived_at`, `products.archived_at`, `product_packages.archived_at` (never read/written; `status === "archived"` is the status enum, untouched). The `licenses` → `product_integration_profiles` FK (`licenses_integration_profile_id_fkey`) was dropped with its table. Only the `notifications` DB table was dropped — the OD-08 email flow (`modules/notifications/`) is live and never used it. | DECIDED — dropped in migration 0027 (verified against a fresh local DB 2026-11-28; all 28 migrations apply cleanly, `db:check` passes). DELIBERATE REMAINDER: the `licenses.integration_profile_id` COLUMN itself is kept (nullable uuid, no FK) — the service never supplies a value, but `apps/api/src/platform/db/drizzle-store.ts` has a nullability guard referencing it and that file is owned by the pending LV-03 push batch; dropping the column would mix batches. Revisit the column drop with the LV-03 batch owner. |
 
 ---
 

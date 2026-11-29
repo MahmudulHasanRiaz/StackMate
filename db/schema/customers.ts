@@ -26,7 +26,6 @@ export const customers = pgTable(
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-    archivedAt: timestamp("archived_at", { withTimezone: true }),
   },
   (table) => [
     // Migration 0014 (audit F-02): the dedupe invariant ("same email OR
