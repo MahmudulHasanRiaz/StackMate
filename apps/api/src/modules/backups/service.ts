@@ -1042,6 +1042,30 @@ export async function restoreFromBytes(
   await ensureBackupTables(db).catch(() => {});
   await insertBackupRecord(db, snapshot).catch(() => {});
 
+  // The source dump captured its own backup row mid-run
+  // (status='running'); no backup is running after a restore, so
+  // normalize stale running rows or the restored backup could
+  // never be deleted/restored again.
+  await db
+    .execute(
+      sql.raw(
+        `UPDATE "backups" SET status = 'completed',
+                completed_at = COALESCE(completed_at, now())
+          WHERE status = 'running' AND object_key IS NOT NULL`
+      )
+    )
+    .catch(() => {});
+  await db
+    .execute(
+      sql.raw(
+        `UPDATE "backups" SET status = 'failed',
+                error = COALESCE(error, 'Interrupted before restore.'),
+                completed_at = COALESCE(completed_at, now())
+          WHERE status = 'running'`
+      )
+    )
+    .catch(() => {});
+
   return {
     restored_at: new Date().toISOString(),
     tables: result.tables,
