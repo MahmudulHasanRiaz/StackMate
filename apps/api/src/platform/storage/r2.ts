@@ -4,7 +4,11 @@
  * - Generates server-side object keys; never trusts user-supplied file paths.
  * - Stores objects privately in R2 (or an in-memory R2 bucket binding in tests/local dev).
  */
-import type { R2BucketBinding, R2ObjectBodyLike } from "../../env.ts";
+import type {
+  R2BucketBinding,
+  R2ObjectBodyLike,
+  R2ObjectLike,
+} from "../../env.ts";
 import { AppError } from "../../shared/errors.ts";
 import { sha256Hex } from "../crypto/index.ts";
 
