@@ -620,7 +620,7 @@ export function verifyEntitlementJws(
     typeof publicKeyPemOrJwk === "string"
       ? createPublicKey(publicKeyPemOrJwk)
       : createPublicKey({
-          key: publicKeyPemOrJwk as unknown as import("node:crypto").JsonWebKey,
+          key: publicKeyPemOrJwk as unknown as import("node:crypto").webcrypto.JsonWebKey,
           format: "jwk",
         });
 

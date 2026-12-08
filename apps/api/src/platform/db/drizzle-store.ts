@@ -338,7 +338,7 @@ export function importEd25519KeyMaterialFromPrivateJwk(
   let privateKey;
   try {
     privateKey = createPrivateKey({
-      key: privateJwk as unknown as import("node:crypto").JsonWebKey,
+      key: privateJwk as unknown as import("node:crypto").webcrypto.JsonWebKey,
       format: "jwk",
     });
   } catch (error) {

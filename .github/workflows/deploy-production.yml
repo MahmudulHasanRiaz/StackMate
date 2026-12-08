@@ -54,7 +54,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          # Node version from .nvmrc (24.23.0).
+          # Node version from .nvmrc (26.14.0).
           node-version-file: .nvmrc
           cache: pnpm
 
