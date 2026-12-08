@@ -432,10 +432,10 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       bearerToken,
       origin: request.headers.get("Origin"),
     });
-    return jsonResponseWithCookies(c, { signed_out: true }, 200, [
-      ...result.set_cookie,
-      "stackmate_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
-    ]);
+    // signOutStaffSession clears every session cookie variant
+    // (Better Auth plain/__Secure-, session_data, legacy
+    // stackmate_session/__Host-) — forward exactly those.
+    return jsonResponseWithCookies(c, { signed_out: true }, 200, result.set_cookie);
   });
   app.get("/api/auth/session", async (c) => {
     const store = c.var.store;
