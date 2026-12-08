@@ -162,7 +162,7 @@ describe("OD-11 (b) — Hyperdrive absent: DATABASE_URL is used", () => {
     }
   });
 
-  it("staging: the app boots and answers on the DATABASE_URL fallback (real DB)", async () => {
+  it.skipIf(!DATABASE_URL)("staging: the app boots and answers on the DATABASE_URL fallback (real DB)", async () => {
     // No Hyperdrive binding anywhere; the ONLY database source is the
     // rawEnv DATABASE_URL pointing at the local test DB. process.env
     // is deleted so the fallback provably comes from rawEnv.
@@ -215,7 +215,7 @@ describe("OD-11 (b) — Hyperdrive absent: DATABASE_URL is used", () => {
   }, 60_000);
 });
 
-describe("OD-11 (c) — no Hyperdrive at all: public catalog degrades to uncached", () => {
+describe.skipIf(!DATABASE_URL)("OD-11 (c) — no Hyperdrive at all: public catalog degrades to uncached", () => {
   let seedStore: DrizzleStore;
   let targeted: DrizzleStore;
   let cleanup: () => Promise<void>;

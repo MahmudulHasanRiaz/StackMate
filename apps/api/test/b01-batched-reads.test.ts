@@ -58,7 +58,7 @@ function installCounter() {
   };
 }
 
-describe("B-01 batched targeted reads", () => {
+describe.skipIf(!DATABASE_URL)("B-01 batched targeted reads", () => {
   let targeted: DrizzleStore;
   let adminClient: Client;
   let cleanup: () => Promise<void>;

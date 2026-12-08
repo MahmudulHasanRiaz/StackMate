@@ -76,7 +76,7 @@ function countFullLoadQueries() {
   };
 }
 
-describe("B-01 wiring — license validate + public catalog on a targeted store", () => {
+describe.skipIf(!DATABASE_URL)("B-01 wiring — license validate + public catalog on a targeted store", () => {
   let seedStore: DrizzleStore;
   let targeted: DrizzleStore;
   let adminClient: Client;
