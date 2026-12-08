@@ -1130,6 +1130,16 @@ export class DrizzleStore extends StackMateDataStore {
     store.leasedConnection = leasedClient !== null;
     store.cacheConnectionString = opts.connectionString;
     try {
+      // Validate a leased socket NOW (live bug 2026-12-08: Orders /
+      // Customers / dashboard widgets intermittently 500'd on first
+      // load, manual Retry succeeded). On a warm isolate both cached
+      // checks below are cache hits, so targeted creation ran ZERO
+      // queries and the first handler query hit the idle-killed
+      // leased socket unprotected — unlike create(), whose load
+      // phase queries inside the protected creation try. One ping
+      // moves that failure into the discard-and-retry-once path
+      // below. Fresh clients just connected; no ping needed.
+      if (leasedClient) await pgClient.query("SELECT 1");
       store.targetedOnly = true;
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
