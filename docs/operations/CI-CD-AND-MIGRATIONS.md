@@ -45,7 +45,7 @@ the placeholder Hyperdrive IDs still in `wrangler.jsonc`).
 2. **Never run a schema-push/sync command in staging or production** (`ADR-0002`).
 3. **Runtime vs. Migration Connection Split (`ADR-0005`)**:
    - **Runtime Worker Traffic**: Always connects through Cloudflare Hyperdrive (`env.HYPERDRIVE_NO_CACHE`; `env.HYPERDRIVE_CACHED` optional, unbound on staging).
-   - **Schema Migrations**: Always run in CI/CD prior to Worker deployment using the direct/session-mode Supabase PostgreSQL administrative URL (`DIRECT_DATABASE_URL`; never the transaction pooler on port 6543, never Neon — dropped 2026-12-08) so DDL advisory locks and transactional schema updates are not affected by Hyperdrive transaction pooling.
+   - **Schema Migrations**: Always run in CI/CD prior to Worker deployment using a session-mode Supabase PostgreSQL administrative URL (`DIRECT_DATABASE_URL`: direct `db.<ref>.supabase.co:5432` or session pooler `*.pooler.supabase.com:5432`; never the transaction pooler on port 6543, never Neon — dropped 2026-12-08). NOTE 2026-12-08: the direct host is IPv6-only and GitHub Actions runners have no IPv6 (Deploy Staging run 48060749047 failed `ENETUNREACH` at pre-deploy backup), so CI secrets must use the session pooler (IPv4) so DDL advisory locks and transactional schema updates are not affected by Hyperdrive transaction pooling.
 4. **Migration before deploy, always**: A failed migration blocks all application deployment. Never deploy application code after a failed migration step.
 
 ## 2. CI — `.github/workflows/ci.yml`
@@ -105,7 +105,7 @@ strict order; each production-touching job references
 | Job | Needs | Environment | What it does |
 | --- | --- | --- | --- |
 | `verify` — Pre-Deployment Verification Gate | — | *(none)* | Fails fast unless the `confirm` input is exactly `production`; then `validate:repo`, `db:check`, `lint`, `typecheck`, `pnpm test` (unit tests only — no `DATABASE_URL`, integration suite runs in CI), `build`. |
-| `migrate-db` — Apply Forward-Only PostgreSQL Migrations (Direct Supabase URL) | `verify` | `production` | Guards `DIRECT_DATABASE_URL` (fails if unset or if it looks like a Hyperdrive URL); `db:check`; then `pnpm run db:migrate:deploy` (`node scripts/migrate.mjs --deploy`: advisory-locked, checksum-verified, transactional per migration; reads `DATABASE_MIGRATION_URL`, then `DATABASE_URL`). No destructive down-migrations exist. |
+| `migrate-db` — Apply Forward-Only PostgreSQL Migrations (Session-Mode Supabase URL) | `verify` | `production` | Guards `DIRECT_DATABASE_URL` (fails if unset or if it looks like a Hyperdrive URL); `db:check`; then `pnpm run db:migrate:deploy` (`node scripts/migrate.mjs --deploy`: advisory-locked, checksum-verified, transactional per migration; reads `DATABASE_MIGRATION_URL`, then `DATABASE_URL`). No destructive down-migrations exist. |
 | `deploy-api` — Deploy Cloudflare Worker API (Hyperdrive + R2) | `migrate-db` | `production` | Fails if `apps/api/wrangler.jsonc` still contains `REPLACE_WITH_*` placeholder Hyperdrive IDs; `pnpm run build`; `pnpm --filter @stackmate/api run deploy` (`wrangler deploy --minify`, Worker name `stackmate-api`); live smoke check `curl -fsS ${STACKMATE_API_URL}/api/v1/health`. |
 | `deploy-admin` — Deploy Admin SPA | `deploy-api` | `production` | `pnpm --filter @stackmate/admin run build`; `pnpm --filter @stackmate/api exec wrangler pages deploy ../../apps/admin/dist --project-name stackmate-admin` (see note below); live smoke check `curl -fsS ${STACKMATE_ADMIN_URL}`. |
 
@@ -161,7 +161,7 @@ strict order; the staging-touching jobs reference
 | Job | Needs | Environment | What it does |
 | --- | --- | --- | --- |
 | `verify` — Pre-Deployment Verification Gate | — | *(none)* | Fails fast unless the `confirm` input is exactly `staging`; then `validate:repo`, `db:check`, `lint`, `typecheck`, `pnpm test` (unit tests only), `build`. |
-| `migrate-staging` — Apply Forward-Only PostgreSQL Migrations (Direct Staging Supabase URL) | `verify` | `staging` | Guards `STAGING_DIRECT_DATABASE_URL` (fails if unset, if it looks like a Hyperdrive URL, or if it points at Neon / the Supabase transaction pooler); `db:check`; then `pnpm run db:migrate:deploy` against the staging branch. |
+| `migrate-staging` — Apply Forward-Only PostgreSQL Migrations (Session-Mode Staging Supabase URL) | `verify` | `staging` | Guards `STAGING_DIRECT_DATABASE_URL` (fails if unset, if it looks like a Hyperdrive URL, or if it points at Neon / the Supabase transaction pooler); `db:check`; then `pnpm run db:migrate:deploy` against the staging branch. |
 | `deploy-api-staging` — Deploy Cloudflare Worker API (staging env) + Admin SPA assets | `migrate-staging` | `staging` | `pnpm run build`; `wrangler deploy --env staging` (Worker `stackmate-api-staging`, staging Hyperdrive + R2, admin SPA as static assets); live smoke checks `curl -fsS ${STACKMATE_STAGING_API_URL}/api/v1/health` and `curl -fsS ${STACKMATE_STAGING_API_URL}`. |
 
 Staging resources (verified live 2026-12-08, commerciansbd account):
@@ -220,8 +220,11 @@ reintroduce it). Staging uses its own Supabase database; production
 must use a separate Supabase project/database, never staging.
 
 - `DIRECT_DATABASE_URL` = the **direct (non-pooled)** connection
-  string for the production branch/database. Never the pooled
-  (`-pooler`) host, never a Hyperdrive URL.
+  string for the production branch/database: direct
+  `db.<ref>.supabase.co:5432` or session pooler
+  `*.pooler.supabase.com:5432` (IPv4; required from GitHub
+  Actions — see §1 note 2026-12-08). Never the transaction
+  pooler (port 6543), never a Hyperdrive URL.
 
 ### 5.3 GitHub — repo Settings → Environments → `production`
 
@@ -231,8 +234,8 @@ must use a separate Supabase project/database, never staging.
    requests approval against this environment.
 3. Add these **environment secrets** (Settings → Environments →
    `production` → Secrets):
-   - `DIRECT_DATABASE_URL` — direct/session-mode Supabase production
-     connection string (§5.2). Migrations only; never used by the
+   - `DIRECT_DATABASE_URL` — session-mode Supabase production
+     connection string (§5.2; session pooler for CI/IPv4). Migrations only; never used by the
      Worker at runtime.
    - `CLOUDFLARE_API_TOKEN` — API token with minimum required
      permissions (Workers + Pages deploy for this account).
@@ -283,8 +286,11 @@ owner-side (dashboard / GitHub Settings) setup:
 3. **GitHub — repo Settings → Environments → `staging`**: create
    the environment, add the owner as a required reviewer.
 4. **Staging environment secrets** (same page → Secrets):
-   - `STAGING_DIRECT_DATABASE_URL` — **direct/session-mode**
-     connection string for the **staging Supabase** database.
+   - `STAGING_DIRECT_DATABASE_URL` — **session-mode**
+     connection string for the **staging Supabase** database:
+     session pooler `*.pooler.supabase.com:5432` (IPv4, required
+     from GitHub Actions; direct host is IPv6-only — run
+     48060749047, 2026-12-08) or direct `db.<ref>.supabase.co:5432`.
      Never the transaction pooler (port 6543), never a Hyperdrive
      URL, never Neon.
    - `CLOUDFLARE_API_TOKEN` — API token with minimum required

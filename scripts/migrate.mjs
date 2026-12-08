@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { checkMigrationUrl } from "./migration-url-guard.mjs";
 
 const isDryRun = process.argv.includes("--dry-run");
 const connectionString = process.env.DATABASE_MIGRATION_URL || process.env.DATABASE_URL;
@@ -41,14 +42,14 @@ if (!connectionString) {
 
 // Neon was dropped by the owner on 2026-12-08 (limits too small);
 // the database is Supabase (later possibly another/self-hosted
-// Postgres). Refuse to run migrations against Neon so a stale
-// build/environment secret can never silently migrate the old
-// database again. The connection string itself is never printed.
-if (/neon\.tech/i.test(connectionString)) {
-  console.error(
-    "ERROR: migration connection string points at Neon, which was dropped 2026-12-08. " +
-      "Update DATABASE_MIGRATION_URL/DATABASE_URL to the direct Supabase connection string."
-  );
+// Postgres). Refuse Neon, the transaction pooler (6543) and
+// Hyperdrive so a stale secret can never silently migrate the
+// wrong database. Supabase direct (db.<ref>.supabase.co:5432) and
+// session pooler (*.pooler.supabase.com:5432, IPv4 for CI) are
+// both accepted. The connection string itself is never printed.
+const guardError = checkMigrationUrl(connectionString);
+if (guardError) {
+  console.error(guardError);
   process.exit(1);
 }
 

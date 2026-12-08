@@ -5,7 +5,7 @@ name: Deploy Production
 # environment. A live deployment is complete only when this workflow
 # and the post-deployment live smoke checks succeed.
 #
-# Order (ADR-0002): verify -> migrations (direct Supabase URL, NEVER
+# Order (ADR-0002): verify -> migrations (session-mode Supabase URL, NEVER
 # Hyperdrive) -> deploy API Worker -> deploy Admin SPA -> live smoke
 # checks. A failed migration blocks all application deployment.
 #
@@ -99,7 +99,7 @@ jobs:
           pnpm run build
 
   migrate-db:
-    name: Apply Forward-Only PostgreSQL Migrations (Direct Supabase URL)
+    name: Apply Forward-Only PostgreSQL Migrations (Session-Mode Supabase URL)
     needs: verify
     runs-on: ubuntu-latest
     environment: production
@@ -121,37 +121,21 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Guard DIRECT_DATABASE_URL (must be set, must be a direct Supabase URL)
-        # Migrations use the DIRECT Supabase connection, NEVER Hyperdrive
-        # (Hyperdrive transaction pooling breaks DDL advisory locks).
-        # The migrate runner itself also fails closed when the URL is
-        # unset; this guard additionally rejects a Hyperdrive URL
-        # pasted into the secret by mistake. The secret value is
-        # never printed.
+      - name: Guard DIRECT_DATABASE_URL (session-mode Supabase, never Hyperdrive/Neon/transaction pooler)
+        # Migrations + pre-deploy backup use a SESSION-MODE Supabase
+        # connection: direct db.<ref>.supabase.co:5432 OR session
+        # pooler *.pooler.supabase.com:5432 (Supavisor session mode).
+        # The session pooler is the IPv4 option and is REQUIRED from
+        # GitHub Actions (no IPv6; direct host is IPv6-only — Deploy
+        # Staging run 48060749047 failed ENETUNREACH 2026-12-08).
+        # NEVER Hyperdrive / transaction pooler 6543 (breaks DDL
+        # advisory locks), NEVER Neon (dropped 2026-12-08). Guard
+        # logic + tests: scripts/migration-url-guard.mjs. The secret
+        # value is never printed.
         env:
-          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
-        run: |
-          if [ -z "$DIRECT_DATABASE_URL" ]; then
-            echo "ERROR: secrets.DIRECT_DATABASE_URL is not set. Add the direct (session-mode) Supabase connection string to the production environment secrets."
-            exit 1
-          fi
-          case "$DIRECT_DATABASE_URL" in
-            *[Hh]yperdrive*)
-              echo "ERROR: DIRECT_DATABASE_URL looks like a Hyperdrive URL. Migrations must use the direct Supabase connection string, never Hyperdrive."
-              exit 1
-              ;;
-          esac
-          case "$DIRECT_DATABASE_URL" in
-            *neon.tech*)
-              echo "ERROR: DIRECT_DATABASE_URL points at Neon, which was dropped 2026-12-08. Use the direct production Supabase connection string."
-              exit 1
-              ;;
-            *:6543/*|*:6543\?*)
-              echo "ERROR: DIRECT_DATABASE_URL uses the Supabase transaction pooler (port 6543). Migrations need the direct/session-mode connection for advisory locks."
-              exit 1
-              ;;
-          esac
-          echo "DIRECT_DATABASE_URL is set and is not a Hyperdrive/Neon/transaction-pooler URL."
+          GUARD_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          GUARD_LABEL: DIRECT_DATABASE_URL
+        run: node scripts/migration-url-guard.mjs --require-supabase
 
       - name: Verify migration journal and SQL checksums
         run: pnpm run db:check
