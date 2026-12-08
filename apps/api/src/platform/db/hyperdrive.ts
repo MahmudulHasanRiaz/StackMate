@@ -42,7 +42,13 @@ export const defaultNodePostgresClientFactory: SqlClientFactory = async (
 ) => {
   const pgMod = await import("pg");
   const { Client } = pgMod.default ?? pgMod;
-  return new Client({ connectionString }) as unknown as SqlDriverClient;
+  // connectionTimeoutMillis (Neon scale-to-zero wake-up, live
+  // 2026-12-08): bound the connect wait at 10s so a waking Neon is
+  // not failed fast and a hung connect cannot hang the Worker.
+  return new Client({
+    connectionString,
+    connectionTimeoutMillis: 10_000,
+  }) as unknown as SqlDriverClient;
 };
 
 export interface RequestHyperdriveSession {

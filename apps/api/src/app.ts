@@ -224,6 +224,9 @@ export function createStackMateApp(
           const { Client } = await import("pg");
           const probe = new Client({
             connectionString: env.HYPERDRIVE_NO_CACHE.connectionString,
+            // Neon scale-to-zero wake-up (live 2026-12-08): bound the
+            // connect wait at 10s so a waking Neon is not failed fast.
+            connectionTimeoutMillis: 10_000,
           });
           try {
             await probe.connect();
