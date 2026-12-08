@@ -141,6 +141,20 @@ function sortNewestFirst<T extends { id: string; created_at: string }>(
   });
 }
 
+
+const escapeLike = (v: string): string =>
+  v.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+
+type ExecuteDb = {
+  execute: (query: unknown) => Promise<{ rows?: Array<Record<string, unknown>> }>;
+};
+function drizzleDbOf(store: unknown): ExecuteDb | null {
+  const db = (store as { drizzleDb?: unknown }).drizzleDb;
+  return db ? (db as ExecuteDb) : null;
+}
+const toIsoOrNull = (v: unknown): string | null =>
+  v instanceof Date ? v.toISOString() : typeof v === "string" ? v : null;
+
 export function registerAdminPlatformAuditRoutes(app: Hono<AppEnv>): void {
   app.get("/api/v1/admin/audit-logs", async (c) => {
     const store = c.var.store;
@@ -148,63 +162,103 @@ export function registerAdminPlatformAuditRoutes(app: Hono<AppEnv>): void {
     const principal = requirePrincipal(c);
     const requestId = c.var.requestId;
     await assertStaffPermissionAudited(store, principal, "audit_logs.read", requestId);
-    // H-05: server-side filters (like the other list endpoints).
-    // ?q= matches action / resource type / resource id / actor /
-    // display name; ?action=, ?resource=, ?outcome=, ?actor=
-    // filter exact. Unknown params are ignored.
     const query = c.req.query();
     const { q, limit, page } = parseListQuery(query);
     const actionFilter = query.action;
     const resourceFilter = query.resource;
     const outcomeFilter = query.outcome;
     const actorFilter = query.actor;
+    // Round C: actor_type is a real server filter now (SPA already sent it).
+    const actorTypeFilter = query.actor_type;
+    const cursorParam = query.cursor ?? null;
+
+    const db = drizzleDbOf(store);
+    if (db) {
+      // H4 targeted SQL list — complete history, never the capped
+      // full-state window. Display names resolve from the row's own
+      // changes payload only (seed state must never be read here);
+      // the SPA falls back to client maps / short id.
+      const conditions = [sql`TRUE`];
+      if (actionFilter) conditions.push(sql`action = ${actionFilter}`);
+      if (resourceFilter) conditions.push(sql`resource_type = ${resourceFilter}`);
+      if (outcomeFilter) conditions.push(sql`outcome = ${outcomeFilter}`);
+      if (actorFilter) conditions.push(sql`actor_user_id = ${actorFilter}`);
+      if (actorTypeFilter) conditions.push(sql`actor_type = ${actorTypeFilter}`);
+      if (q) {
+        const like = `%${escapeLike(q)}%`;
+        conditions.push(sql`(action ILIKE ${like} OR resource_type ILIKE ${like} OR resource_id ILIKE ${like} OR actor_user_id ILIKE ${like} OR actor_type ILIKE ${like})`);
+      }
+      const where = sql.join(conditions, sql` AND `);
+      let cursorCondition = sql``;
+      if (cursorParam !== null && cursorParam !== "") {
+        let decoded: { created_at: string; id: string };
+        try { decoded = decodeCursor(cursorParam); }
+        catch { throw new AppError("VALIDATION_ERROR", "Malformed pagination cursor.", 400); }
+        cursorCondition = sql` AND (created_at, id) < (${decoded.created_at}::timestamptz, ${decoded.id}::uuid)`;
+      }
+      const offset = cursorParam !== null ? 0 : (page - 1) * limit;
+      const [rowsRes, countRes] = await Promise.all([
+        db.execute(sql`SELECT id, actor_type, actor_user_id, integrated_site_id, action,
+                              resource_type, resource_id, outcome, request_id, changes, created_at
+                         FROM audit_logs WHERE ${where}${cursorCondition}
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT ${limit + 1} OFFSET ${offset}`),
+        db.execute(sql`SELECT count(*)::int AS value FROM audit_logs WHERE ${where}`),
+      ]);
+      const rows = rowsRes.rows ?? [];
+      const hasMore = rows.length > limit;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      const items = pageRows.map((r) => {
+        const createdAt = toIsoOrNull(r.created_at) ?? "";
+        const changes = (r.changes as Record<string, unknown> | null) ?? null;
+        return {
+          id: String(r.id),
+          actor_type: r.actor_type,
+          actor_user_id: r.actor_user_id ?? null,
+          integrated_site_id: r.integrated_site_id ?? null,
+          action: r.action,
+          resource_type: r.resource_type,
+          resource_id: r.resource_id,
+          outcome: r.outcome,
+          request_id: r.request_id ?? null,
+          changes,
+          created_at: createdAt,
+          resource_display_name: resolveAuditResourceDisplayName(
+            new Proxy({}, { get: () => [] }) as never,
+            String(r.resource_type), String(r.resource_id),
+            (r.actor_user_id as string | null) ?? null, changes
+          ),
+          created_date_display: formatDisplayDateTimeDDMMYYYY(createdAt, env.DEFAULT_TIMEZONE),
+        };
+      });
+      const nextCursor = hasMore && items.length > 0
+        ? encodeCursor({ created_at: items[items.length - 1]!.created_at, id: items[items.length - 1]!.id })
+        : null;
+      return collection(c, items, nextCursor, 200, Number(countRes.rows?.[0]?.value ?? 0));
+    }
+
     const items = store.state.audit_logs
       .filter((a) => (!actionFilter ? true : a.action === actionFilter))
       .filter((a) => (!resourceFilter ? true : a.resource_type === resourceFilter))
       .filter((a) => (!outcomeFilter ? true : a.outcome === outcomeFilter))
       .filter((a) => (!actorFilter ? true : a.actor_user_id === actorFilter))
+      .filter((a) => (!actorTypeFilter ? true : a.actor_type === actorTypeFilter))
       .map((a) => ({
         ...a,
-        // Human display name for the resource (F3 follow-up): resolved
-        // server-side from the in-memory state; null when the resource
-        // no longer exists — the SPA falls back to its client-side
-        // maps, then a short id. Additive field, no contract break.
         resource_display_name: resolveAuditResourceDisplayName(
-          store.state,
-          a.resource_type,
-          a.resource_id,
-          a.actor_user_id,
-          // Fix batch #2: the row's own changes carry the identity
-          // of deleted resources (webhook URL, pixel-group label,
-          // bulk feature keys) — the resolver falls back to them.
-          a.changes,
+          store.state, a.resource_type, a.resource_id, a.actor_user_id, a.changes,
         ),
-        created_date_display: formatDisplayDateTimeDDMMYYYY(
-          a.created_at,
-          env.DEFAULT_TIMEZONE
-        ),
+        created_date_display: formatDisplayDateTimeDDMMYYYY(a.created_at, env.DEFAULT_TIMEZONE),
       }))
-      .filter(
-        (a) =>
-          includesQuery(a.action, q) ||
-          includesQuery(a.resource_type, q) ||
-          includesQuery(a.resource_id, q) ||
-          includesQuery(a.actor_user_id, q) ||
-          includesQuery(a.resource_display_name, q),
-      );
-    // B-05: cursor pagination (?cursor=) for this append-heavy
-    // list — offset paging can skip/duplicate rows as new audit
-    // rows are appended. ?cursor= absent keeps the offset path.
-    const cursorParam = query.cursor ?? null;
+      .filter((a) =>
+        includesQuery(a.action, q) || includesQuery(a.resource_type, q) ||
+        includesQuery(a.resource_id, q) || includesQuery(a.actor_user_id, q) ||
+        includesQuery(a.actor_type, q) || includesQuery(a.resource_display_name, q));
     if (cursorParam !== null) {
-      const { page: cursorPage, nextCursor } = applyCursorPage(
-        sortNewestFirst(items),
-        limit,
-        cursorParam
-      );
+      const { page: cursorPage, nextCursor } = applyCursorPage(sortNewestFirst(items), limit, cursorParam);
       return collection(c, cursorPage, nextCursor, 200, items.length);
     }
-    return pagedCollection(c, items, limit, page);
+    return pagedCollection(c, sortNewestFirst(items), limit, page);
   });
 
   // E-21: scheduled-jobs visibility (PRD §22) — runs of the
@@ -224,7 +278,8 @@ export function registerAdminPlatformAuditRoutes(app: Hono<AppEnv>): void {
     const principal = requirePrincipal(c);
     const requestId = c.var.requestId;
     await assertStaffPermissionAudited(store, principal, "audit_logs.read", requestId);
-    const { limit, page } = parseListQuery(c.req.query());
+    const { q, limit, page } = parseListQuery(c.req.query());
+    const statusFilter = c.req.query().status;
     const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
     if (!maybeDrizzle.drizzleDb) {
       throw new AppError(
@@ -240,15 +295,23 @@ export function registerAdminPlatformAuditRoutes(app: Hono<AppEnv>): void {
     let rows: Array<Record<string, unknown>>;
     let total: number;
     try {
+      const conditions = [sql`TRUE`];
+      if (statusFilter) conditions.push(sql`status = ${statusFilter}`);
+      if (q) {
+        const like = `%${escapeLike(q)}%`;
+        conditions.push(sql`(job_key ILIKE ${like} OR status ILIKE ${like} OR error ILIKE ${like})`);
+      }
+      const where = sql.join(conditions, sql` AND `);
       const rowsRes = (await db.execute(
-        sql`SELECT job_key, started_at, finished_at, status, summary
+        sql`SELECT id, job_key, started_at, finished_at, status, summary, error
              FROM scheduled_job_runs
-             ORDER BY started_at DESC
+             WHERE ${where}
+             ORDER BY started_at DESC, id DESC
              LIMIT ${limit} OFFSET ${offset}`
       )) as unknown as { rows?: Array<Record<string, unknown>> };
       rows = rowsRes.rows ?? [];
       const countRes = (await db.execute(
-        sql`SELECT count(*) AS value FROM scheduled_job_runs`
+        sql`SELECT count(*) AS value FROM scheduled_job_runs WHERE ${where}`
       )) as unknown as { rows?: Array<Record<string, unknown>> };
       total = Number(countRes.rows?.[0]?.value ?? 0);
     } catch (err) {
@@ -266,11 +329,13 @@ export function registerAdminPlatformAuditRoutes(app: Hono<AppEnv>): void {
     return collection(
       c,
       rows.map((r) => ({
+        id: r.id ?? null,
         job_key: r.job_key ?? null,
         started_at: toIso(r.started_at),
         finished_at: toIso(r.finished_at),
         status: r.status ?? null,
         summary: (r.summary as Record<string, unknown> | null) ?? null,
+        error: r.error ?? null,
       })),
       null,
       200,

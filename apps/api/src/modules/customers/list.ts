@@ -358,7 +358,7 @@ export interface CustomerActivityResult {
 export async function listCustomerActivity(
   source: ListSource,
   customerId: string,
-  params: { limit: number; page: number },
+  params: { q?: string; limit: number; page: number },
 ): Promise<CustomerActivityResult> {
   const db = drizzleDbOf(source);
   if (!db) {
@@ -377,16 +377,18 @@ export async function listCustomerActivity(
     const licenseIds = new Set(
       state.licenses.filter((l) => l.customer_id === customerId).map((l) => l.id),
     );
+    const q = (params.q ?? "").toLowerCase();
     const filtered = state.audit_logs
       .filter(
         (a) =>
-          a.resource_id === customerId ||
-          (a.resource_type === "order" && orderIds.has(a.resource_id)) ||
-          (a.resource_type === "subscription" && subIds.has(a.resource_id)) ||
-          (a.resource_type === "license" && licenseIds.has(a.resource_id)),
+          (a.resource_id === customerId ||
+            (a.resource_type === "order" && orderIds.has(a.resource_id)) ||
+            (a.resource_type === "subscription" && subIds.has(a.resource_id)) ||
+            (a.resource_type === "license" && licenseIds.has(a.resource_id))) &&
+          (!q || [a.action, a.resource_type, a.resource_id, a.actor_type, a.outcome]
+            .some((v) => (v ?? "").toLowerCase().includes(q))),
       )
-      .slice(-100)
-      .reverse();
+      .sort((a,b)=> a.created_at===b.created_at ? b.id.localeCompare(a.id) : a.created_at<b.created_at?1:-1);
     return {
       items: filtered.slice((page - 1) * limit, page * limit),
       total: filtered.length,
@@ -407,7 +409,7 @@ export async function listCustomerActivity(
 async function listCustomerActivitySql(
   db: ListDb,
   customerId: string,
-  params: { limit: number; page: number },
+  params: { q?: string; limit: number; page: number },
 ): Promise<CustomerActivityResult> {
   const { limit, page } = params;
   const idSets = await db
@@ -447,17 +449,26 @@ async function listCustomerActivitySql(
         )
       : undefined,
   );
-  const where = match ? and(match) : undefined;
-
-  // Oldest 100 matches, oldest first (see doc comment above).
-  const rows = await db
+  const q = (params.q ?? "").toLowerCase();
+  const pattern = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
+  const where = q
+    ? and(match, or(
+        ilike(auditLogs.action, pattern),
+        ilike(auditLogs.resourceType, pattern),
+        ilike(auditLogs.resourceId, pattern),
+        ilike(auditLogs.actorType, pattern),
+        ilike(auditLogs.outcome, pattern),
+      ))
+    : match;
+  const totalRows = await db.select({ value: sql<number>`count(*)` }).from(auditLogs).where(where);
+  const total = Number(totalRows[0]?.value ?? 0);
+  const pageItems = await db
     .select()
     .from(auditLogs)
     .where(where)
-    .orderBy(asc(auditLogs.createdAt), asc(auditLogs.id))
-    .limit(100);
-  const total = rows.length;
-  const pageItems = rows.slice((page - 1) * limit, page * limit);
+    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+    .limit(limit)
+    .offset((page - 1) * limit);
   return {
     items: pageItems.map((row) => ({
       id: row.id,
@@ -483,7 +494,7 @@ async function listCustomerActivitySql(
 export async function listCustomerTickets(
   source: ListSource,
   customerId: string,
-  params: { limit: number; page: number },
+  params: { q?: string; limit: number; page: number },
 ): Promise<{ items: SupportTicketRecord[]; total: number }> {
   const db = drizzleDbOf(source);
   if (!db) {
@@ -491,7 +502,9 @@ export async function listCustomerTickets(
     // (load) order, page-slice after filtering.
     const { limit, page } = params;
     const state = (source as StackMateDataStore).state;
-    const filtered = state.support_tickets.filter((t) => t.customer_id === customerId);
+    const q = (params.q ?? "").toLowerCase();
+    const filtered = state.support_tickets.filter((t) => t.customer_id === customerId &&
+      (!q || [t.ticket_number, t.title, t.status, t.priority].some((v)=>(v??"").toLowerCase().includes(q))));
     return {
       items: filtered.slice((page - 1) * limit, page * limit),
       total: filtered.length,
@@ -503,10 +516,19 @@ export async function listCustomerTickets(
 async function listCustomerTicketsSql(
   db: ListDb,
   customerId: string,
-  params: { limit: number; page: number },
+  params: { q?: string; limit: number; page: number },
 ): Promise<{ items: SupportTicketRecord[]; total: number }> {
   const { limit, page } = params;
-  const where = eq(supportTickets.customerId, customerId);
+  const q = (params.q ?? "").toLowerCase();
+  const pattern = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
+  const where = q
+    ? and(eq(supportTickets.customerId, customerId), or(
+        ilike(supportTickets.ticketNumber, pattern),
+        ilike(supportTickets.title, pattern),
+        ilike(supportTickets.status, pattern),
+        ilike(supportTickets.priority, pattern),
+      ))
+    : eq(supportTickets.customerId, customerId);
   const totalRows = await db
     .select({ value: sql<number>`count(*)` })
     .from(supportTickets)

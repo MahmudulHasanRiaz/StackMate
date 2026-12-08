@@ -44,7 +44,7 @@ function Code({ children }: { children: string }) {
 export function IntegrationGuideSection() {
   return (
     <section aria-labelledby="integration-guide-heading">
-      <PageHeader
+      <PageHeader headingId="integration-guide-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Integration Guide" }]}
         title="Integration Guide"
         help="What every product connected to StackMate must implement"

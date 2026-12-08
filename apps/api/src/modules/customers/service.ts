@@ -485,7 +485,7 @@ export function createCustomerAddressInTx(
   const now = new Date().toISOString();
   if (input.is_default) {
     for (const a of state.customer_addresses) {
-      if (a.customer_id === customerId && a.is_default) a.is_default = false;
+      if (a.customer_id === customerId && a.is_default) a.is_default = false; // one default overall (stricter than DB per-type unique)
     }
   }
   const address: CustomerAddressRecord = {
@@ -964,4 +964,23 @@ export function computeCustomerFinancials(
     credit_balance_minor: bdt.credit_balance_minor,
     by_currency: Object.fromEntries(byCurrency),
   };
+}
+
+/** Refund ceiling for an order: latest refundable transaction
+ *  remaining, capped by paid + customer credit in order currency. */
+export function computeRefundableMinor(
+  state: DatabaseState,
+  order: { id: string; customer_id: string; currency_code: string },
+): number {
+  const tx = state.payment_transactions
+    .filter((t) => t.order_id === order.id && (t.status === "succeeded" || t.status === "partially_refunded"))
+    .sort((a,b)=> a.created_at===b.created_at ? b.id.localeCompare(a.id) : a.created_at<b.created_at?1:-1)[0];
+  if (!tx) return 0;
+  const already = (state.payment_refunds ?? [])
+    .filter((r) => r.payment_transaction_id === tx.id && r.status === "succeeded")
+    .reduce((sum,r)=>sum+r.amount_minor,0);
+  const remaining = Math.max(0, tx.amount_minor - already);
+  const customer = state.customers.find((c)=>c.id===order.customer_id);
+  const credit = customer ? getCreditBalanceMinor(customer, order.currency_code) : 0;
+  return Math.min(remaining, computeOrderPaid(state, order.id) + credit);
 }

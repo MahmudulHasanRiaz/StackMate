@@ -51,9 +51,9 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
     if (!(await customerExists(store, customerId))) {
       throw new AppError("NOT_FOUND", "Customer not found.", 404);
     }
-    const { limit, page } = parseListQuery(url.searchParams);
+    const { q, limit, page } = parseListQuery(url.searchParams);
     const { items, total } = await listOrders(store, {
-      q: "",
+      q,
       limit,
       page,
       customerId,
@@ -61,10 +61,11 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
     });
     return collectionResponse(
       c,
-      items.map(({ order: o, paid_amount_minor, remaining_minor }) => ({
+      items.map(({ order: o, paid_amount_minor, remaining_minor, refundable_minor }) => ({
         ...o,
         paid_amount_minor,
         remaining_minor,
+        refundable_minor,
       })),
       null,
       200,
@@ -88,9 +89,9 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
     if (!(await customerExists(store, customerId))) {
       throw new AppError("NOT_FOUND", "Customer not found.", 404);
     }
-    const { limit, page } = parseListQuery(url.searchParams);
+    const { q, limit, page } = parseListQuery(url.searchParams);
     const { items, total } = await listSubscriptions(store, {
-      q: "",
+      q,
       limit,
       page,
       customerId,
@@ -120,9 +121,9 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
     if (!(await customerExists(store, customerId))) {
       throw new AppError("NOT_FOUND", "Customer not found.", 404);
     }
-    const { limit, page } = parseListQuery(url.searchParams);
+    const { q, limit, page } = parseListQuery(url.searchParams);
     const { items, total } = await listLicenses(store, {
-      q: "",
+      q,
       limit,
       page,
       sort: "asc",
@@ -326,7 +327,8 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
     if (!(await customerExists(store, customerId))) {
       throw new AppError("NOT_FOUND", "Customer not found.", 404);
     }
-    return jsonResponse(c, await listCustomerPayments(store, customerId));
+    const { q, limit, page } = parseListQuery(url.searchParams);
+    return jsonResponse(c, await listCustomerPayments(store, customerId, { q, limit, page }));
   });
   app.get("/api/v1/admin/customers/:customerId/installations", async (c) => {
     const store = c.var.store;
@@ -341,11 +343,11 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "customers.read", requestId);
-    const { limit, page } = parseListQuery(url.searchParams);
+    const { q, limit, page } = parseListQuery(url.searchParams);
     const { items, total } = await listCustomerInstallations(
       store,
       c.req.param("customerId"),
-      { limit, page },
+      { q, limit, page },
     );
     return collectionResponse(c, items, null, 200, total);
   });
@@ -366,8 +368,8 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
     if (!(await customerExists(store, customerId))) {
       throw new AppError("NOT_FOUND", "Customer not found.", 404);
     }
-    const { limit, page } = parseListQuery(url.searchParams);
-    const { items, total } = await listCustomerActivity(store, customerId, { limit, page });
+    const { q, limit, page } = parseListQuery(url.searchParams);
+    const { items, total } = await listCustomerActivity(store, customerId, { q, limit, page });
     return collectionResponse(c, items, null, 200, total);
   });
   app.get("/api/v1/admin/customers/:customerId/tickets", async (c) => {
@@ -383,8 +385,9 @@ export function registerCustomerDetailRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "tickets.view", requestId);
-    const { limit, page } = parseListQuery(url.searchParams);
+    const { q, limit, page } = parseListQuery(url.searchParams);
     const { items, total } = await listCustomerTickets(store, c.req.param("customerId"), {
+      q,
       limit,
       page,
     });

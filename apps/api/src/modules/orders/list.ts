@@ -35,7 +35,7 @@ import type {
   OrderRecord,
   StackMateDataStore,
 } from "../../platform/db/store.ts";
-import { computeOrderPaid, computeOrderRemaining } from "../customers/service.ts";
+import { computeOrderPaid, computeOrderRemaining, computeRefundableMinor } from "../customers/service.ts";
 
 export type ListDb = NodePgDatabase<typeof schema>;
 
@@ -100,6 +100,7 @@ export interface OrderListItem {
   customer: CustomerRecord | null;
   paid_amount_minor: number;
   remaining_minor: number;
+  refundable_minor: number;
 }
 
 export interface OrderListResult {
@@ -118,6 +119,16 @@ const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
  * when any exist, else succeeded transactions.
  */
 const paidExpr = sql<number>`CASE WHEN EXISTS (SELECT 1 FROM "order_installments" WHERE "order_installments"."order_id" = "orders"."id") THEN COALESCE((SELECT SUM("order_installments"."paid_amount_minor") FROM "order_installments" WHERE "order_installments"."order_id" = "orders"."id"), 0) ELSE COALESCE((SELECT SUM("payment_transactions"."amount_minor") FROM "payment_transactions" WHERE "payment_transactions"."order_id" = "orders"."id" AND "payment_transactions"."status" = 'succeeded'), 0) END`;
+
+const refundableExpr = sql<number>`GREATEST(0, LEAST(
+  COALESCE((SELECT pt."amount_minor" - COALESCE((SELECT SUM(pr."amount_minor") FROM "payment_refunds" pr WHERE pr."payment_transaction_id" = pt."id" AND pr."status" = 'succeeded'), 0)
+    FROM "payment_transactions" pt
+    WHERE pt."order_id" = "orders"."id" AND pt."status" IN ('succeeded','partially_refunded')
+    ORDER BY pt."created_at" DESC, pt."id" DESC LIMIT 1), 0),
+  ${paidExpr} + COALESCE((SELECT COALESCE((cu."credit_balances" ->> "orders"."currency_code")::bigint,
+      CASE WHEN "orders"."currency_code" = 'BDT' THEN cu."credit_balance_minor" ELSE 0 END)
+    FROM "customers" cu WHERE cu."id" = "orders"."customer_id"), 0)
+))`;
 
 function buildWhere(params: OrderListParams): SQL | undefined {
   const { q, paymentStatus, openOnly, customerId } = params;
@@ -217,6 +228,7 @@ function listOrdersInMemory(
       customer: state.customers.find((c) => c.id === o.customer_id) ?? null,
       paid_amount_minor: computeOrderPaid(state, o.id),
       remaining_minor: computeOrderRemaining(state, o),
+      refundable_minor: computeRefundableMinor(state, o),
     })),
     total: filtered.length,
   };
@@ -239,7 +251,7 @@ async function listOrdersTargeted(db: ListDb, params: OrderListParams): Promise<
       .from(orders)
       .where(where),
     db
-      .select({ order: orders, paid: paidExpr })
+      .select({ order: orders, paid: paidExpr, refundable: refundableExpr })
       .from(orders)
       .where(where)
       .orderBy(...orderBy)
@@ -394,6 +406,7 @@ async function listOrdersTargeted(db: ListDb, params: OrderListParams): Promise<
         normalized_phone: cu.normalizedPhone,
         whatsapp: cu.whatsapp,
         credit_balance_minor: cu.creditBalanceMinor,
+        credit_balances: (cu.creditBalances ?? {}) as Record<string, number>,
         company_name: cu.companyName,
         website: cu.website,
         country_code: cu.countryCode ?? "BD",
@@ -407,13 +420,14 @@ async function listOrdersTargeted(db: ListDb, params: OrderListParams): Promise<
   }
 
   return {
-    items: pageRows.map(({ order, paid }) => {
+    items: pageRows.map(({ order, paid, refundable }) => {
       const paidAmount = Number(paid);
       return {
         order: orderOf(order, itemsByOrder.get(order.id) ?? [], attributionByOrder.get(order.id) ?? null),
         customer: customersById.get(order.customerId) ?? null,
         paid_amount_minor: paidAmount,
         remaining_minor: Math.max(0, order.totalMinor - paidAmount),
+        refundable_minor: Number(refundable ?? 0),
       };
     }),
     total,

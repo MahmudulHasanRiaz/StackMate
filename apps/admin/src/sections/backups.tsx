@@ -305,7 +305,7 @@ export function BackupsSection() {
 
   return (
     <section aria-labelledby="backups-heading">
-      <PageHeader
+      <PageHeader headingId="backups-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Backups" }]}
         title="Backups"
         help="Database backups — create one now, schedule automatic backups with retention, download a backup file, or restore the database from a stored or uploaded backup."

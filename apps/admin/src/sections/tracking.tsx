@@ -9,7 +9,7 @@
  * `_main` layout route), so a plain-path `from: "/tracking-events"`
  * throws "Invariant failed" at render (jsdom repro 2026-11-15).
  *
- * Endpoint used (`tracking.manage`):
+ * Endpoint used (`tracking.read`):
  *   GET /api/v1/admin/tracking/events
  *   GET /api/v1/admin/integrated-sites (site names for the Site column)
  *
@@ -113,9 +113,7 @@ export function TrackingSection() {
       q: search.q,
       page: search.page,
       pageSize: search.pageSize,
-      // D-01: thread the status filter server-side (the API reads
-      // ?status= once the B-05 half lands; the client filter below
-      // stays as the fallback until then).
+      // Server-side q + status (Round C).
       extra: statusFilter !== "all" ? { status: statusFilter } : undefined,
     },
   );
@@ -140,10 +138,7 @@ export function TrackingSection() {
     navigate({ to: "/tracking-events", search: next });
   };
 
-  const filtered =
-    statusFilter === "all"
-      ? query.data
-      : (query.data ?? []).filter((e) => e.status === statusFilter);
+  const filtered = query.data;
 
   // D-15: memoized — the site-names map is the only changing dep.
   const columns: ListTableColumnDef<TrackingEvent, unknown>[] = useMemo(
@@ -230,7 +225,7 @@ export function TrackingSection() {
 
   return (
     <section aria-labelledby="tracking-heading">
-      <PageHeader
+      <PageHeader headingId="tracking-heading"
         breadcrumb={[{ label: "Administration" }, { label: "Tracking Events" }]}
         title="Tracking Events"
         help="Events received from integrated sites"

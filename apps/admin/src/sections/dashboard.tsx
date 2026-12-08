@@ -99,6 +99,12 @@ interface AnalyticsOverviewDto {
     pending_submissions?: DashboardSubmissionRow[];
     expiring_licenses?: DashboardLicenseRow[];
   } | null;
+  panel_totals?: {
+    recent_orders?: number | null;
+    pending_submissions?: number | null;
+    expiring_licenses?: number | null;
+  } | null;
+  load_truncation?: Record<string, { limit: number; total: number; truncated: boolean }> | null;
   range: { from: string; to: string } | null;
 }
 
@@ -495,20 +501,20 @@ export function DashboardSection() {
   const ordersQuery = useQuery({
     queryKey: [...listKey("orders"), "dashboard", "recent-orders"],
     queryFn: async () => {
-      const res = await apiRequest<{ items: DashboardOrderRow[] }>(
+      const res = await apiRequest<{ items: DashboardOrderRow[]; total?: number }>(
         "/api/v1/admin/orders?limit=100&sort=created_at:desc",
       );
-      return res.items;
+      return { items: res.items, total: res.total ?? res.items.length };
     },
     enabled: stream.status !== "streaming" && !panels?.recent_orders,
   });
   const submissionsQuery = useQuery({
     queryKey: [...listKey("payment-submissions"), "dashboard", "pending-submissions"],
     queryFn: async () => {
-      const res = await apiRequest<{ items: DashboardSubmissionRow[] }>(
+      const res = await apiRequest<{ items: DashboardSubmissionRow[]; total?: number }>(
         "/api/v1/admin/payment-submissions?limit=100&sort=submitted_at:desc",
       );
-      return res.items;
+      return { items: res.items, total: res.total ?? res.items.length };
     },
     enabled: stream.status !== "streaming" && !panels?.pending_submissions,
   });
@@ -520,10 +526,10 @@ export function DashboardSection() {
       // by creation, which silently omitted old licenses expiring
       // next week. Unknown params are ignored by older API builds;
       // the client filter below stays as the fallback.
-      const res = await apiRequest<{ items: DashboardLicenseRow[] }>(
+      const res = await apiRequest<{ items: DashboardLicenseRow[]; total?: number }>(
         "/api/v1/admin/licenses?limit=100&sort=expires_at:asc&expiring_within_days=30",
       );
-      return res.items;
+      return { items: res.items, total: res.total ?? res.items.length };
     },
     enabled: stream.status !== "streaming" && !panels?.expiring_licenses,
   });
@@ -531,7 +537,7 @@ export function DashboardSection() {
   // Recent orders: latest first, scoped to the selected range when bounded
   // (same rule as the range-scoped flow KPIs above).
   const recentOrders = useMemo(() => {
-    const items = panels?.recent_orders ?? ordersQuery.data ?? [];
+    const items = panels?.recent_orders ?? ordersQuery.data?.items ?? [];
     return items
       .filter((o) => isInRange(o.created_at, bounds))
       .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
@@ -539,7 +545,7 @@ export function DashboardSection() {
   }, [panels?.recent_orders, ordersQuery.data, bounds]);
 
   const pendingSubmissions = useMemo(() => {
-    const items = panels?.pending_submissions ?? submissionsQuery.data ?? [];
+    const items = panels?.pending_submissions ?? submissionsQuery.data?.items ?? [];
     return items
       .filter((s) => s.status === "submitted" || s.status === "under_review")
       .sort((a, b) => (a.submitted_at < b.submitted_at ? 1 : -1))
@@ -549,7 +555,7 @@ export function DashboardSection() {
   const expiringLicenses = useMemo(() => {
     const nowMs = Date.now();
     const soonMs = nowMs + EXPIRING_SOON_DAYS * 86_400_000;
-    const items = panels?.expiring_licenses ?? licensesQuery.data ?? [];
+    const items = panels?.expiring_licenses ?? licensesQuery.data?.items ?? [];
     return items
       .filter((l) => {
         if (l.status !== "active" || !l.expires_at) return false;
@@ -560,6 +566,14 @@ export function DashboardSection() {
       .slice(0, PANEL_LIMIT);
   }, [panels?.expiring_licenses, licensesQuery.data]);
 
+  const panelTotals = overviewData?.panel_totals ?? null;
+  const pendingTotal = panelTotals?.pending_submissions ?? null;
+  const expiringTotal = panelTotals?.expiring_licenses ?? null;
+  const fallbackTruncated =
+    (!panels?.recent_orders && (ordersQuery.data?.total ?? 0) > (ordersQuery.data?.items.length ?? 0)) ||
+    (!panels?.pending_submissions && (submissionsQuery.data?.total ?? 0) > (submissionsQuery.data?.items.length ?? 0)) ||
+    (!panels?.expiring_licenses && (licensesQuery.data?.total ?? 0) > (licensesQuery.data?.items.length ?? 0));
+  const attentionMayBeIncomplete = fallbackTruncated;
   const openCustom = () => {
     // Pre-fill with the current range (or the last 30 days when All time).
     const current = bounds ?? presetRange("30d");
@@ -594,7 +608,7 @@ export function DashboardSection() {
 
   return (
     <section aria-labelledby="dash-heading">
-      <PageHeader
+      <PageHeader headingId="dash-heading"
         breadcrumb={[{ label: "Dashboard" }]}
         title="Operational Overview"
         help="Revenue, orders and paid orders reflect the selected period; product, subscription, licence and queue counts are current totals. Recent orders follow the selected period; Needs attention shows what is waiting right now. The product, payment, subscription and source filters scope the renewals and charts below."
@@ -997,6 +1011,9 @@ export function DashboardSection() {
               </button>
             ))
           )}
+          {fallbackTruncated ? (
+            <p className="sm-hint">Showing the newest 100 loaded rows; totals may be higher — panels may be incomplete.</p>
+          ) : null}
         </div>
 
         <div className="sm-dash-panel" aria-label="Needs attention">
@@ -1023,13 +1040,13 @@ export function DashboardSection() {
               </button>
             </p>
           ) : pendingSubmissions.length === 0 && expiringLicenses.length === 0 ? (
-            <p className="sm-hint">Nothing needs attention.</p>
+            <p className="sm-hint">{attentionMayBeIncomplete ? "No attention items in the loaded window — the full list may contain more. Open Payment review to check." : "Nothing needs attention."}</p>
           ) : (
             <>
               {pendingSubmissions.length > 0 && (
                 <div className="sm-dash-group">
                   <div className="sm-dash-group-label">
-                    Payment review ({pendingSubmissions.length})
+                    Payment review ({pendingSubmissions.length}{pendingTotal !== null && pendingTotal > pendingSubmissions.length ? ` of ${pendingTotal}` : ""})
                   </div>
                   {pendingSubmissions.map((s) => (
                     <button
@@ -1055,7 +1072,7 @@ export function DashboardSection() {
               {expiringLicenses.length > 0 && (
                 <div className="sm-dash-group">
                   <div className="sm-dash-group-label">
-                    Licenses expiring soon ({expiringLicenses.length})
+                    Licenses expiring soon ({expiringLicenses.length}{expiringTotal !== null && expiringTotal > expiringLicenses.length ? ` of ${expiringTotal}` : ""})
                   </div>
                   {expiringLicenses.map((l) => (
                     <button

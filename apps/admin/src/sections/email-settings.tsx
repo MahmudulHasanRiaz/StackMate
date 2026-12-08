@@ -65,21 +65,34 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
   const [enabled, setEnabled] = useState(smtp.enabled);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testPending, setTestPending] = useState(false);
+  const [errors, setErrors] = useState<Record<string,string>>({});
+  const validate = (): Record<string,string> => {
+    const e: Record<string,string> = {};
+    const portNum = Number(port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) e.port = "Port must be an integer between 1 and 65535.";
+    else if (portNum === 25) e.port = "Port 25 is blocked. Use 465 or 587.";
+    if (enabled && !host.trim()) e.host = "Host is required to enable SMTP.";
+    if (host.trim().length > 253) e.host = "Host must be at most 253 characters.";
+    if (enabled && !fromAddress.trim()) e.from_address = "From address is required to enable SMTP.";
+    else if (fromAddress.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromAddress.trim())) e.from_address = "Enter a valid email address.";
+    if (username.trim().length > 254) e.username = "Username must be at most 254 characters.";
+    if (password.length > 512) e.password = "Password must be at most 512 characters.";
+    if (fromName.trim().length > 160) e.from_name = "From name must be at most 160 characters.";
+    setErrors(e);
+    return e;
+  };
+  const formBody = () => ({
+    host: host.trim(), port: Number(port), username: username.trim(),
+    ...(password ? { password } : {}),
+    tls_mode: tlsMode, from_address: fromAddress.trim(),
+    from_name: fromName.trim(), enabled,
+  });
   const { toast } = useToast();
   const mutation = useAdminMutation<SmtpSettingsView, void>({
     mutationFn: () =>
       apiRequest<SmtpSettingsView>("/api/v1/admin/auth-config/smtp", {
         method: "PUT",
-        body: JSON.stringify({
-          host,
-          port: Number(port),
-          username,
-          ...(password ? { password } : {}),
-          tls_mode: tlsMode,
-          from_address: fromAddress,
-          from_name: fromName,
-          enabled,
-        }),
+        body: JSON.stringify(formBody()),
       }),
     invalidateKeys: [["auth-config"]],
     successTitle: "SMTP settings saved",
@@ -89,12 +102,13 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
     },
   });
   const sendTest = async () => {
+    if (Object.keys(validate()).length > 0) return;
     setTestPending(true);
     setTestResult(null);
     try {
       await apiRequest<{ sent: boolean; to: string }>("/api/v1/admin/auth-config/smtp/test", {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify(formBody()),
       });
       setTestResult({ ok: true, message: "Test email sent. Check your inbox." });
       toast({ title: "Test email sent", message: "Check your inbox for the StackMate test email." });
@@ -110,6 +124,7 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
     <form
       onSubmit={(e: FormEvent) => {
         e.preventDefault();
+        if (Object.keys(validate()).length > 0) return;
         mutation.mutate();
       }}
     >
@@ -124,7 +139,7 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
         checked={enabled}
         onChange={(e) => setEnabled(e.target.checked)}
       />
-      <Field label="SMTP host" required={enabled} htmlFor="smtp-host">
+      <Field label="SMTP host" required={enabled} htmlFor="smtp-host" error={errors.host ?? ""}>
         <Input
           id="smtp-host"
           name="smtp_host"
@@ -134,7 +149,7 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
           autoComplete="off"
         />
       </Field>
-      <Field label="Port" required={enabled} htmlFor="smtp-port" hint="465 for implicit TLS, 587 for STARTTLS. Port 25 is blocked by Cloudflare Workers.">
+      <Field label="Port" required={enabled} htmlFor="smtp-port" error={errors.port ?? ""} hint="465 for implicit TLS, 587 for STARTTLS. Port 25 is blocked by Cloudflare Workers.">
         <Input
           id="smtp-port"
           name="smtp_port"
@@ -144,7 +159,7 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
           autoComplete="off"
         />
       </Field>
-      <Field label="Username" htmlFor="smtp-username">
+      <Field label="Username" htmlFor="smtp-username" error={errors.username ?? ""}>
         <Input
           id="smtp-username"
           name="smtp_username"
@@ -179,7 +194,7 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
           <option value="none">None (plain, not recommended)</option>
         </Select>
       </Field>
-      <Field label="From address" required={enabled} htmlFor="smtp-from-address">
+      <Field label="From address" required={enabled} htmlFor="smtp-from-address" error={errors.from_address ?? ""}>
         <Input
           id="smtp-from-address"
           name="from_address"
@@ -190,7 +205,7 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
           autoComplete="off"
         />
       </Field>
-      <Field label="From name" htmlFor="smtp-from-name">
+      <Field label="From name" htmlFor="smtp-from-name" error={errors.from_name ?? ""}>
         <Input id="smtp-from-name" name="from_name" value={fromName} onChange={(e) => setFromName(e.target.value)} autoComplete="off" />
       </Field>
       {mutation.isError ? (
@@ -208,12 +223,13 @@ function SmtpForm({ smtp, onSaved }: { smtp: SmtpSettingsView; onSaved: () => vo
         <Button
           type="button"
           variant="secondary"
-          disabled={testPending || !smtp.enabled}
+          disabled={testPending || !enabled}
           onClick={() => void sendTest()}
         >
           {testPending ? "Sending…" : "Send test email"}
         </Button>
       </div>
+      <p className="sm-hint">Send test email uses the values above, even if unsaved. Leave password blank to use the stored password.</p>
     </form>
   );
 }

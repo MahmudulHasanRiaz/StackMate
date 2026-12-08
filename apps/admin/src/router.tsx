@@ -51,6 +51,8 @@ import {
   TwoFactorRecoveryPage,
 } from "./components/public-pages";
 import { DashboardSection } from "./sections/dashboard";
+import { SETTINGS_CATEGORIES } from "./sections/settings";
+import { useAuth } from "./components/shell";
 import { Button, ErrorState, Skeleton, TableSkeleton } from "./components/primitives";
 
 /**
@@ -595,10 +597,26 @@ const settingsIntegrationGuideRoute = makeSettingsListRoute(
 );
 const settingsApiTokensRoute = makeSettingsListRoute("/api-tokens", ApiTokensSection);
 
+function SettingsIndexRedirect() {
+  const { principal } = useAuth();
+  const first = SETTINGS_CATEGORIES.find(
+    (cat) => !cat.permission || principal.permissions.includes(cat.permission),
+  );
+  if (!first) {
+    return (
+      <main style={{ padding: 24 }}>
+        <h1>No settings access</h1>
+        <p className="sm-hint">Your role does not include any settings category.</p>
+        <p><Link to="/">Back to Dashboard</Link></p>
+      </main>
+    );
+  }
+  return <Navigate to={first.to as never} />;
+}
 const settingsIndexRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/",
-  component: () => <Navigate to="/settings/general" />,
+  component: SettingsIndexRedirect,
 });
 
 const routeTree = rootRoute.addChildren([

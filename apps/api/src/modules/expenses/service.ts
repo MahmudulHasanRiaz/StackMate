@@ -212,10 +212,11 @@ function assertCategoryNameAvailable(
   state: DatabaseState,
   name: string,
   excludeId?: string,
+  parentId: string | null = null,
 ): void {
   const needle = name.trim().toLowerCase();
   const clash = expenseCollections(state).categories.find(
-    (c) => c.id !== excludeId && c.name.trim().toLowerCase() === needle,
+    (c) => c.id !== excludeId && (c.parent_id ?? null) === parentId && c.name.trim().toLowerCase() === needle,
   );
   if (clash) {
     throw new AppError(
@@ -338,7 +339,7 @@ export async function createExpenseCategory(
   assertStaffPermission(actor, EXPENSE_PERMISSIONS.categoriesManage);
   const input = CreateExpenseCategorySchema.parse(rawInput);
   return store.withTransaction((state) => {
-    assertCategoryNameAvailable(state, input.name);
+    assertCategoryNameAvailable(state, input.name, undefined, input.parent_id ?? null);
     if (input.parent_id !== undefined && input.parent_id !== null) {
       assertValidParent(state, input.parent_id);
     }
@@ -380,10 +381,7 @@ export async function updateExpenseCategory(
   const input = UpdateExpenseCategorySchema.parse(rawInput);
   return store.withTransaction((state) => {
     const category = requireCategory(state, categoryId);
-    if (input.name !== undefined) {
-      assertCategoryNameAvailable(state, input.name, category.id);
-      category.name = input.name.trim();
-    }
+    if (input.name !== undefined) category.name = input.name.trim();
     if (input.description !== undefined) category.description = input.description;
     if (input.color !== undefined) category.color = input.color;
     if (input.icon !== undefined) category.icon = input.icon;
@@ -395,6 +393,7 @@ export async function updateExpenseCategory(
       }
       category.parent_id = input.parent_id;
     }
+    assertCategoryNameAvailable(state, category.name, category.id, category.parent_id ?? null);
     if (input.is_active !== undefined) category.is_active = input.is_active;
     category.updated_at = new Date().toISOString();
     appendAuditLog(state, {

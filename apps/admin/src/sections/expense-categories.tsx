@@ -379,7 +379,7 @@ export function ExpenseCategoriesSection() {
 
   return (
     <section aria-labelledby="expense-categories-heading">
-      <PageHeader
+      <PageHeader headingId="expense-categories-heading"
         breadcrumb={[{ label: "Finance" }, { label: "Expenses", href: "/expenses" }, { label: "Categories" }]}
         title="Expense Categories"
         help="Categories group expenses for the Profit & Loss report. Nest a category under a parent to organise the tree — a category with expenses or sub-categories cannot be deleted until they move elsewhere."

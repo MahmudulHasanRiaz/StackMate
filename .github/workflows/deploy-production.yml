@@ -5,9 +5,12 @@ name: Deploy Production
 # environment. A live deployment is complete only when this workflow
 # and the post-deployment live smoke checks succeed.
 #
-# Order (ADR-0002): verify -> migrations (session-mode Supabase URL, NEVER
-# Hyperdrive) -> deploy API Worker -> deploy Admin SPA -> live smoke
-# checks. A failed migration blocks all application deployment.
+# Order (ADR-0002): verify -> production-config guard -> migrations
+# (session-mode Supabase URL, NEVER Hyperdrive) -> deploy ONE Worker
+# (API + admin SPA same-origin assets, Round C P0-3; no Pages job)
+# -> DB-backed readiness smoke. A failed migration blocks deployment.
+# The guard runs BEFORE backup/migrations so a placeholder config can
+# never migrate a database and then fail to deploy.
 #
 # There is NO staging deploy path in this file: staging is a
 # separate workflow (deploy-staging.yml) with its own environment,
@@ -137,6 +140,12 @@ jobs:
           GUARD_LABEL: DIRECT_DATABASE_URL
         run: node scripts/migration-url-guard.mjs --require-supabase
 
+      - name: Guard production config (placeholders block BEFORE backup/migrations)
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/check-production-config.mjs
+
       - name: Verify migration journal and SQL checksums
         run: pnpm run db:check
 
@@ -151,6 +160,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
         run: node scripts/pre-deploy-backup.mjs
 
       - name: Execute forward-only SQL migrations against DIRECT_DATABASE_URL
@@ -185,15 +195,11 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Guard Cloudflare config (real Hyperdrive IDs required)
-        # apps/api/wrangler.jsonc ships with REPLACE_WITH_* placeholder
-        # Hyperdrive IDs. A real deploy cannot work until the owner
-        # replaces them with the real Hyperdrive config IDs.
-        run: |
-          if grep -q "REPLACE_WITH_" apps/api/wrangler.jsonc; then
-            echo "ERROR: apps/api/wrangler.jsonc still contains REPLACE_WITH_* placeholder Hyperdrive IDs. Replace them with the real production Hyperdrive config IDs before deploying."
-            exit 1
-          fi
+      - name: Guard production config (placeholders / cached Hyperdrive / buckets / URLs)
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/check-production-config.mjs
 
       - name: Build API bundle and Admin SPA
         run: pnpm run build
@@ -211,56 +217,11 @@ jobs:
             exit 1
           fi
 
-      - name: Live smoke check against the deployed API
-        # Real check against the deployed Worker (not the in-memory
-        # smoke check, which already ran in the verify gate).
-        run: curl -fsS "${{ vars.STACKMATE_API_URL }}/api/v1/health"
-
-  deploy-admin:
-    name: Deploy Admin SPA
-    needs: deploy-api
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.26.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - name: Install dependencies (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-
-      - name: Build Admin SPA
-        run: pnpm --filter @stackmate/admin run build
-
-      - name: Deploy Admin SPA to Cloudflare Pages
-        # wrangler is a devDependency of @stackmate/api ONLY;
-        # @stackmate/admin has no wrangler binary (its own `deploy`
-        # script fails with "Command wrangler not found"), so deploy
-        # through the API package's wrangler. The path is relative to
-        # apps/api (where pnpm --filter executes), hence
-        # ../../apps/admin/dist. Project name `stackmate-admin` is the
-        # name declared in apps/admin/package.json.
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm --filter @stackmate/api exec wrangler pages deploy ../../apps/admin/dist --project-name stackmate-admin
-
-      - name: Guard deployed Admin URL variable
+      - name: Live smoke checks (DB-backed readiness + same-origin admin)
+        # P0-6: /api/v1/ready proves DB + migrations at expected tag;
+        # / proves the admin SPA serves same-origin from this Worker.
         run: |
-          if [ -z "${{ vars.STACKMATE_ADMIN_URL }}" ]; then
-            echo "ERROR: vars.STACKMATE_ADMIN_URL is not set. Set the deployed Admin base URL (e.g. https://stackmate-admin.pages.dev) as a production environment variable."
-            exit 1
-          fi
+          curl -fsS "${{ vars.STACKMATE_API_URL }}/api/v1/health"
+          curl -fsS "${{ vars.STACKMATE_API_URL }}/api/v1/ready"
+          curl -fsS "${{ vars.STACKMATE_API_URL }}/" | grep -qi "<!doctype html\|<html"
 
-      - name: Live smoke check against the deployed Admin SPA
-        run: curl -fsS "${{ vars.STACKMATE_ADMIN_URL }}"

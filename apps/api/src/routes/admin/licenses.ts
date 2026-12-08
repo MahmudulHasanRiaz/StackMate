@@ -528,7 +528,7 @@ export interface InstallationListItem extends LicenseActivationRecord {
 export async function listCustomerInstallations(
   source: ListSource,
   customerId: string,
-  params: { limit: number; page: number },
+  params: { q?: string; limit: number; page: number },
 ): Promise<{ items: InstallationListItem[]; total: number }> {
   const db = drizzleDbOf(source);
   if (!db) {
@@ -546,9 +546,13 @@ export async function listCustomerInstallations(
           product_id: l.product_id,
         })),
       );
+    const q = (params.q ?? "").toLowerCase();
+    const filtered = !q ? all : all.filter((a) =>
+      [a.license_number, a.status, a.domain_normalized, a.environment]
+        .some((v) => String(v ?? "").toLowerCase().includes(q)));
     return {
-      items: all.slice((page - 1) * limit, page * limit),
-      total: all.length,
+      items: filtered.slice((page - 1) * limit, page * limit),
+      total: filtered.length,
     };
   }
   return listCustomerInstallationsTargeted(db, customerId, params);
@@ -557,7 +561,7 @@ export async function listCustomerInstallations(
 async function listCustomerInstallationsTargeted(
   db: LicenseListDb,
   customerId: string,
-  params: { limit: number; page: number },
+  params: { q?: string; limit: number; page: number },
 ): Promise<{ items: InstallationListItem[]; total: number }> {
   const { limit, page } = params;
   const licenseRows = await db
@@ -598,9 +602,13 @@ async function listCustomerInstallationsTargeted(
       });
     }
   }
+  const q = (params.q ?? "").toLowerCase();
+  const filtered = !q ? all : all.filter((a) =>
+    [a.license_number, a.status, a.domain_normalized, a.environment]
+      .some((v) => String(v ?? "").toLowerCase().includes(q)));
   return {
-    items: all.slice((page - 1) * limit, page * limit),
-    total: all.length,
+    items: filtered.slice((page - 1) * limit, page * limit),
+    total: filtered.length,
   };
 }
 

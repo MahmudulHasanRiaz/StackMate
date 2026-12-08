@@ -66,6 +66,8 @@ export interface ProfitLossByCategory {
   totalMinor: number;
   /** This category's own expenses only (excludes descendants). */
   ownTotalMinor: number;
+  parentCategoryId: string | null;
+  depth: number;
   /** This category's own expense count (excludes descendants). */
   count: number;
 }
@@ -95,6 +97,8 @@ export interface ProfitLossResult {
   /** Omitted ([]) when a productId scope is given. */
   byProduct: ProfitLossByProduct[];
   trend: ProfitLossTrendDay[];
+  /** 'month' when the span exceeds 366 days (date = YYYY-MM). */
+  trendGranularity: "day" | "month";
 }
 
 export interface ComputeProfitLossInput {
@@ -266,6 +270,9 @@ export function computeProfitLoss(
       categoryName: categoryName(categoryId),
       totalMinor: row.totalMinor,
       ownTotalMinor: row.ownTotalMinor,
+      parentCategoryId:
+        categories.find((c) => c.id === categoryId)?.parent_id ?? null,
+      depth: ancestorIds(categoryId).length,
       count: row.count,
     }))
     .sort((a, b) => b.totalMinor - a.totalMinor || a.categoryName.localeCompare(b.categoryName));
@@ -339,11 +346,30 @@ export function computeProfitLoss(
     trendDays =
       allDays.length === 0 ? [] : eachDay(allDays[0]!, allDays[allDays.length - 1]!);
   }
-  const trend: ProfitLossTrendDay[] = trendDays.map((date) => {
+  const dailyTrend: ProfitLossTrendDay[] = trendDays.map((date) => {
     const sales = (salesByDay.get(date) ?? 0) - (refundsByDay.get(date) ?? 0);
     const exp = expensesByDay.get(date) ?? 0;
     return { date, salesMinor: sales, expensesMinor: exp, netMinor: sales - exp };
   });
+  // Overflow guard: a multi-year all-time trend must not emit
+  // thousands of daily rows — aggregate to months beyond 366 days.
+  const trendGranularity: "day" | "month" =
+    dailyTrend.length > 366 ? "month" : "day";
+  let trend = dailyTrend;
+  if (trendGranularity === "month") {
+    const byMonth = new Map<string, ProfitLossTrendDay>();
+    for (const point of dailyTrend) {
+      const month = point.date.slice(0, 7);
+      const row = byMonth.get(month) ?? {
+        date: month, salesMinor: 0, expensesMinor: 0, netMinor: 0,
+      };
+      row.salesMinor += point.salesMinor;
+      row.expensesMinor += point.expensesMinor;
+      row.netMinor += point.netMinor;
+      byMonth.set(month, row);
+    }
+    trend = [...byMonth.values()];
+  }
 
   return {
     range,
@@ -354,5 +380,6 @@ export function computeProfitLoss(
     byCategory,
     byProduct,
     trend,
+    trendGranularity,
   };
 }

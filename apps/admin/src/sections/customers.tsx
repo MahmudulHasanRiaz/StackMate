@@ -36,8 +36,8 @@
  * and written with navigate({ search }) cast to never — both resolve
  * by path at runtime (see the same note in orders.tsx).
  */
-import { useState, type FormEvent, useMemo} from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent, useMemo, useEffect} from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { ListTableColumnDef } from "../lib/section-kit";
 import type { RowData } from "@tanstack/react-table";
@@ -85,6 +85,7 @@ import {
   StatusBadge,
   TableSkeleton,
   Tabs,
+  tabPanelProps,
   Textarea,
 } from "../components/primitives";
 
@@ -758,7 +759,7 @@ export function CustomersSection() {
 
   return (
     <section aria-labelledby="customers-heading">
-      <PageHeader
+      <PageHeader headingId="customers-heading"
         breadcrumb={[{ label: "Commerce" }, { label: "Customers" }]}
         title="Customers"
         help="People and businesses who have ordered"
@@ -899,13 +900,8 @@ const mutation = useAdminMutation<CustomerDto, Record<string, unknown>>({
 /* ------------------------------------------------------------------ */
 /* Customer detail — tabs (PRD §9 + Issues + Reports)                  */
 /* ------------------------------------------------------------------ */
-// Detail-tab related lists have no server search (?q= is not threaded
-// here), so server paging would shrink the client-side search to one
-// page. They keep the ?limit=100 window instead: the whole window is
-// searchable and pageable client-side, and the old API-default cap of
-// 25 rows (which silently truncated a customer's orders at 25) is gone.
-// D-04: RelatedList states the cap when the window is full, so the
-// list never silently ends at 100 rows.
+// Round C: related lists are server-searched + server-paginated
+// (q/page/limit + total) so records beyond 100 are reachable.
 function useCustomerCollection<T>(
   customerId: string,
   key: string,
@@ -913,83 +909,143 @@ function useCustomerCollection<T>(
   opts?: { enabled?: boolean },
 ) {
   return useQuery({
-    queryKey: ["admin", "customers", "detail", customerId, key],
+    queryKey: ["admin", "customers", "detail", customerId, key, "count"],
     queryFn: async () => {
-      const res = await apiRequest<{ items: T[] }>(
-        `${path}${path.includes("?") ? "&" : "?"}limit=100`,
+      const res = await apiRequest<{ items: T[]; total?: number }>(
+        `${path}${path.includes("?") ? "&" : "?"}limit=1&page=1`,
       );
-      return res.items;
+      return { items: res.items, total: res.total ?? res.items.length };
     },
-    // Streaming round: a tab's collection fetches only when its tab
-    // is first opened — not all 7 on mount. The tab counts fall
-    // back to the detail payload's embedded arrays until then.
     enabled: opts?.enabled ?? true,
   });
 }
 
-/** One related-records table inside a tab, with its own search + paging. */
+/** One related-records table: server search + pagination. */
 function RelatedList<T extends RowData>({
-  columns,
-  data,
-  isLoading,
-  isError,
-  error,
-  onRetry,
-  emptyTitle,
-  emptyBody,
-  getRowId,
+  columns, path, queryKey, emptyTitle, emptyBody, getRowId,
 }: {
   columns: ListTableColumnDef<T, unknown>[];
-  data: T[] | undefined;
-  isLoading: boolean;
-  isError: boolean;
-  error: unknown;
-  onRetry: () => void;
+  path: string;
+  queryKey: unknown[];
   emptyTitle: string;
   emptyBody: string;
   getRowId: (row: T) => string;
 }) {
   const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  // D-04: these detail endpoints have no server search (?q= is not
-  // threaded here), so server paging would shrink the client-side
-  // search to one page. They keep the ?limit=100 window instead — and
-  // when the window is full the cap is now stated, instead of the
-  // list silently ending at 100 rows.
-  const windowFull = (data?.length ?? 0) >= 100;
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebounced(search.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
+  const query = useQuery({
+    queryKey: [...queryKey, debounced, page, pageSize],
+    queryFn: async () => {
+      const params = new URLSearchParams({ limit: String(pageSize), page: String(page) });
+      if (debounced) params.set("q", debounced);
+      const sep = path.includes("?") ? "&" : "?";
+      const res = await apiRequest<{ items: T[]; total?: number }>(`${path}${sep}${params}`);
+      return { items: res.items, total: res.total ?? res.items.length };
+    },
+    placeholderData: keepPreviousData,
+  });
   return (
-    <>
-      {windowFull ? (
-        <p className="sm-hint" style={{ margin: "0 0 8px" }}>
-          Showing the first 100 records — use search to narrow down.
-        </p>
-      ) : null}
-      <ListTable<T>
+    <ListTable<T>
+      columns={columns}
+      data={query.data?.items}
+      serverSearch
+      serverPagination
+      total={query.data?.total ?? 0}
+      search={search}
+      onSearchChange={(q) => { setSearch(q); setPage(1); }}
+      page={page}
+      onPageChange={setPage}
+      pageSize={pageSize}
+      onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+      isLoading={query.isPending}
+      isError={query.isError}
+      error={query.error}
+      onRetry={() => void query.refetch()}
+      emptyIcon={UserRound}
+      emptyTitle={emptyTitle}
+      emptyBody={emptyBody}
+      getRowId={getRowId}
+    />
+  );
+}
+
+function CustomerPaymentsTab({ id, columns }: {
+  id: string;
+  columns: ListTableColumnDef<CustomerPaymentSubmissionDto, unknown>[];
+}) {
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebounced(search.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
+  const query = useQuery({
+    queryKey: ["admin","customers","detail",id,"payments",debounced,page,pageSize],
+    queryFn: async () => {
+      const params = new URLSearchParams({ limit: String(pageSize), page: String(page) });
+      if (debounced) params.set("q", debounced);
+      return apiRequest<{
+        submissions: CustomerPaymentSubmissionDto[];
+        transactions: CustomerPaymentTransactionDto[];
+        submissions_total?: number;
+        transactions_total?: number;
+      }>(`/api/v1/admin/customers/${id}/payments?${params}`);
+    },
+    placeholderData: keepPreviousData,
+  });
+  return (
+    <div>
+      <ListTable<CustomerPaymentSubmissionDto>
         columns={columns}
-        data={data}
+        data={query.data?.submissions}
+        serverSearch
+        serverPagination
+        total={query.data?.submissions_total ?? query.data?.submissions.length ?? 0}
         search={search}
-        onSearchChange={(q) => {
-          setSearch(q);
-          setPage(1);
-        }}
+        onSearchChange={(q) => { setSearch(q); setPage(1); }}
         page={page}
         onPageChange={setPage}
         pageSize={pageSize}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(1);
-        }}
-        isLoading={isLoading}
-        isError={isError}
-        error={error}
-        onRetry={onRetry}
+        onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+        isLoading={query.isPending}
+        isError={query.isError}
+        error={query.error}
+        onRetry={() => void query.refetch()}
         emptyIcon={UserRound}
-        emptyTitle={emptyTitle}
-        emptyBody={emptyBody}
-        getRowId={getRowId}
+        emptyTitle="No payment submissions yet"
+        emptyBody="No manual payment claim has been submitted for this customer."
+        getRowId={(row) => row.id}
       />
-    </>
+      <Card title={`Verified transactions${query.data?.transactions_total !== undefined ? ` (${query.data.transactions.length} of ${query.data.transactions_total} for this page)` : ""}`}>
+        {(query.data?.transactions.length ?? 0) === 0 ? (
+          <p className="sm-hint">No verified transactions for this page.</p>
+        ) : (
+          <div className="sm-table-wrap">
+            <table className="sm-table">
+              <thead><tr><th scope="col">Paid at</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Source</th></tr></thead>
+              <tbody>
+                {(query.data?.transactions ?? []).map((t) => (
+                  <tr key={t.id}>
+                    <td><DateTimeCell value={t.paid_at} /></td>
+                    <td><MoneyCell currency={t.currency_code} minor={t.amount_minor} /></td>
+                    <td><StatusBadge status={t.status} /></td>
+                    <td>{t.verification_source.replace(/_/g, " ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -1030,7 +1086,9 @@ export function CustomerDetailSection({ id }: { id: string }) {
       apiRequest<{
         submissions: CustomerPaymentSubmissionDto[];
         transactions: CustomerPaymentTransactionDto[];
-      }>(`/api/v1/admin/customers/${id}/payments`),
+        submissions_total?: number;
+        transactions_total?: number;
+      }>(`/api/v1/admin/customers/${id}/payments?limit=1&page=1`),
     enabled: tab === "payments",
   });
   const installationsQuery = useCustomerCollection<CustomerInstallationDto>(
@@ -1048,10 +1106,10 @@ export function CustomerDetailSection({ id }: { id: string }) {
   const issuesQuery = useQuery({
     queryKey: ["admin", "customers", "detail", id, "issues"],
     queryFn: async () => {
-      const res = await apiRequest<{ items: CustomerTicketDto[] }>(
-        `/api/v1/admin/tickets?customer_id=${id}&limit=100`,
+      const res = await apiRequest<{ items: CustomerTicketDto[]; total?: number }>(
+        `/api/v1/admin/customers/${id}/tickets?limit=1&page=1`,
       );
-      return res.items;
+      return { items: res.items, total: res.total ?? res.items.length };
     },
     enabled: tab === "issues",
   });
@@ -1068,7 +1126,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
       }));
     return (
       <section aria-labelledby="customer-heading">
-        <PageHeader
+        <PageHeader headingId="customer-heading"
           breadcrumb={[{ label: "Customers", href: "/customers" }, { label: "…" }]}
           title="Customer"
         />
@@ -1096,7 +1154,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
               )}
             />
           </Card>
-          <Tabs
+          <Tabs idPrefix="customer-detail-skeleton-tabs"
             tabs={[
               { key: "orders", label: "Orders (…)" },
               { key: "subscriptions", label: "Subscriptions (…)" },
@@ -1110,6 +1168,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
             active="orders"
             onChange={() => {}}
           />
+          <div {...tabPanelProps("customer-detail-skeleton-tabs", "orders")}>
           <TableSkeleton
             rows={5}
             columns={[
@@ -1122,6 +1181,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
               { label: "Created" },
             ]}
           />
+          </div>
         </DetailLayout>
       </section>
     );
@@ -1130,7 +1190,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="customer-heading">
-        <PageHeader
+        <PageHeader headingId="customer-heading"
           breadcrumb={[{ label: "Customers", href: "/customers" }, { label: "Customer" }]}
           title="Customer"
         />
@@ -1157,15 +1217,15 @@ export function CustomerDetailSection({ id }: { id: string }) {
   // customer.payments.submissions.length threw "Cannot read properties
   // of undefined (reading 'length')" on first load while the
   // sub-query was still pending — warm cache on reload hid it).
-  const orderCount = ordersQuery.data?.length ?? customer.orders?.length ?? 0;
-  const subCount = subsQuery.data?.length ?? customer.subscriptions?.length ?? 0;
-  const licenseCount = licensesQuery.data?.length ?? customer.licenses?.length ?? 0;
+  const orderCount = ordersQuery.data?.total ?? customer.orders?.length ?? 0;
+  const subCount = subsQuery.data?.total ?? customer.subscriptions?.length ?? 0;
+  const licenseCount = licensesQuery.data?.total ?? customer.licenses?.length ?? 0;
   const paymentCount =
-    paymentsQuery.data?.submissions.length ?? customer.payments?.submissions?.length ?? 0;
+    paymentsQuery.data?.submissions_total ?? customer.payments?.submissions?.length ?? 0;
   const installationCount =
-    installationsQuery.data?.length ?? customer.installations?.length ?? 0;
-  const activityCount = activityQuery.data?.length ?? customer.activity?.length ?? 0;
-  const issueCount = issuesQuery.data?.length ?? customer.tickets?.length ?? 0;
+    installationsQuery.data?.total ?? customer.installations?.length ?? 0;
+  const activityCount = activityQuery.data?.total ?? customer.activity?.length ?? 0;
+  const issueCount = issuesQuery.data?.total ?? customer.tickets?.length ?? 0;
   const reportCount = customer.reports?.length ?? 0;
   const secondaryContacts = (customer.contacts ?? []).filter((c) => !c.is_primary);
   const hasConcern = (customer.reports ?? []).some((r) => r.type === "concern");
@@ -1448,7 +1508,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
 
   return (
     <section aria-labelledby="customer-heading">
-      <PageHeader
+      <PageHeader headingId="customer-heading"
         breadcrumb={[{ label: "Customers", href: "/customers" }, { label: customer.name }]}
         title={customer.name}
         subtitle={`${customer.customer_number} · ${customer.customer_type === "business" ? "Business" : "Person"}`}
@@ -1610,7 +1670,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
             </div>
           )}
         </Card>
-        <Tabs
+        <Tabs idPrefix="customer-detail-tabs"
           tabs={[
             { key: "orders", label: `Orders (${orderCount})` },
             { key: "subscriptions", label: `Subscriptions (${subCount})` },
@@ -1624,14 +1684,12 @@ export function CustomerDetailSection({ id }: { id: string }) {
           active={tab}
           onChange={setTab}
         />
+        <div {...tabPanelProps("customer-detail-tabs", tab)}>
         {tab === "orders" ? (
           <RelatedList<CustomerOrderDto>
             columns={orderColumns}
-            data={ordersQuery.data}
-            isLoading={ordersQuery.isPending}
-            isError={ordersQuery.isError}
-            error={ordersQuery.error}
-            onRetry={() => void ordersQuery.refetch()}
+            path={`/api/v1/admin/customers/${id}/orders`}
+            queryKey={["admin","customers","detail",id,"orders"]}
             emptyTitle="No orders yet"
             emptyBody="This customer has not placed an order."
             getRowId={(row) => row.id}
@@ -1640,11 +1698,8 @@ export function CustomerDetailSection({ id }: { id: string }) {
         {tab === "subscriptions" ? (
           <RelatedList<CustomerSubscriptionDto>
             columns={subscriptionColumns}
-            data={subsQuery.data}
-            isLoading={subsQuery.isPending}
-            isError={subsQuery.isError}
-            error={subsQuery.error}
-            onRetry={() => void subsQuery.refetch()}
+            path={`/api/v1/admin/customers/${id}/subscriptions`}
+            queryKey={["admin","customers","detail",id,"subscriptions"]}
             emptyTitle="No subscriptions yet"
             emptyBody="This customer has no subscriptions."
             getRowId={(row) => row.id}
@@ -1653,73 +1708,21 @@ export function CustomerDetailSection({ id }: { id: string }) {
         {tab === "licenses" ? (
           <RelatedList<CustomerLicenseDto>
             columns={licenseColumns}
-            data={licensesQuery.data}
-            isLoading={licensesQuery.isPending}
-            isError={licensesQuery.isError}
-            error={licensesQuery.error}
-            onRetry={() => void licensesQuery.refetch()}
+            path={`/api/v1/admin/customers/${id}/licenses`}
+            queryKey={["admin","customers","detail",id,"licenses"]}
             emptyTitle="No licenses yet"
             emptyBody="This customer has no licenses. License keys are never shown here — only the key hint."
             getRowId={(row) => row.id}
           />
         ) : null}
         {tab === "payments" ? (
-          <div>
-            <RelatedList<CustomerPaymentSubmissionDto>
-              columns={paymentSubmissionColumns}
-              data={paymentsQuery.data?.submissions}
-              isLoading={paymentsQuery.isPending}
-              isError={paymentsQuery.isError}
-              error={paymentsQuery.error}
-              onRetry={() => void paymentsQuery.refetch()}
-              emptyTitle="No payment submissions yet"
-              emptyBody="No manual payment claim has been submitted for this customer."
-              getRowId={(row) => row.id}
-            />
-            <Card title="Verified transactions">
-              {(paymentsQuery.data?.transactions.length ?? 0) === 0 ? (
-                <p className="sm-hint">No verified transactions yet.</p>
-              ) : (
-                <div className="sm-table-wrap">
-                  <table className="sm-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Paid at</th>
-                        <th scope="col">Amount</th>
-                        <th scope="col">Status</th>
-                        <th scope="col">Source</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(paymentsQuery.data?.transactions ?? []).map((t) => (
-                        <tr key={t.id}>
-                          <td>
-                            <DateTimeCell value={t.paid_at} />
-                          </td>
-                          <td>
-                            <MoneyCell currency={t.currency_code} minor={t.amount_minor} />
-                          </td>
-                          <td>
-                            <StatusBadge status={t.status} />
-                          </td>
-                          <td>{t.verification_source.replace(/_/g, " ")}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Card>
-          </div>
+          <CustomerPaymentsTab id={id} columns={paymentSubmissionColumns} />
         ) : null}
         {tab === "installations" ? (
           <RelatedList<CustomerInstallationDto>
             columns={installationColumns}
-            data={installationsQuery.data}
-            isLoading={installationsQuery.isPending}
-            isError={installationsQuery.isError}
-            error={installationsQuery.error}
-            onRetry={() => void installationsQuery.refetch()}
+            path={`/api/v1/admin/customers/${id}/installations`}
+            queryKey={["admin","customers","detail",id,"installations"]}
             emptyTitle="No installations yet"
             emptyBody="No license has been activated from this customer's devices."
             getRowId={(row) => row.id}
@@ -1728,11 +1731,8 @@ export function CustomerDetailSection({ id }: { id: string }) {
         {tab === "activity" ? (
           <RelatedList<CustomerActivityDto>
             columns={activityColumns}
-            data={activityQuery.data}
-            isLoading={activityQuery.isPending}
-            isError={activityQuery.isError}
-            error={activityQuery.error}
-            onRetry={() => void activityQuery.refetch()}
+            path={`/api/v1/admin/customers/${id}/activity`}
+            queryKey={["admin","customers","detail",id,"activity"]}
             emptyTitle="No activity yet"
             emptyBody="Audit entries touching this customer, their orders, subscriptions or licenses will appear here."
             getRowId={(row) => row.id}
@@ -1741,11 +1741,8 @@ export function CustomerDetailSection({ id }: { id: string }) {
         {tab === "issues" ? (
           <RelatedList<CustomerTicketDto>
             columns={issueColumns}
-            data={issuesQuery.data}
-            isLoading={issuesQuery.isPending}
-            isError={issuesQuery.isError}
-            error={issuesQuery.error}
-            onRetry={() => void issuesQuery.refetch()}
+            path={`/api/v1/admin/customers/${id}/tickets`}
+            queryKey={["admin","customers","detail",id,"issues"]}
             emptyTitle="No issues yet"
             emptyBody="Support tickets for this customer will appear here."
             getRowId={(row) => row.id}
@@ -1806,6 +1803,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
             </Card>
           </div>
         ) : null}
+        </div>
         {editOpen ? (
           <EditCustomerDialog customer={customer} onClose={() => setEditOpen(false)} />
         ) : null}

@@ -46,7 +46,7 @@ const STEPS: { title: string; to: string; linkLabel: string; body: string }[] = 
 export function GettingStartedPage() {
   return (
     <section aria-labelledby="getting-started-heading">
-      <PageHeader
+      <PageHeader headingId="getting-started-heading"
         breadcrumb={[{ label: "Getting Started" }]}
         title="Getting Started"
         help="Five steps from an empty StackMate to a first paid order"

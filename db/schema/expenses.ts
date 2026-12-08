@@ -21,7 +21,7 @@ import { mediaAssets } from "./media.ts";
  * Expense module (migration 0018).
  *
  * `expense_categories` is the admin-managed lookup for expense
- * categories (name is unique; color defaults to the StackMate green
+ * categories (name is unique per parent, case-insensitive — migration 0033; color defaults to the StackMate green
  * #00E599; icon holds a Lucide icon name). `expenses` records one
  * business expense: a positive amount in minor units, the date it
  * was incurred, its category (RESTRICT — a category in use cannot
@@ -43,7 +43,7 @@ export const expenseCategories = pgTable(
   "expense_categories",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    name: varchar("name", { length: 120 }).notNull().unique(),
+    name: varchar("name", { length: 120 }).notNull(), // unique per parent, case-insensitive (migration 0033 partial uniques)
     description: text("description"),
     color: varchar("color", { length: 7 }).default("#00E599"),
     icon: varchar("icon", { length: 60 }),

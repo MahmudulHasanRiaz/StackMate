@@ -29,25 +29,12 @@ import { Alert, DateTimeCell, StatusBadge } from "../components/primitives";
 
 export interface ScheduledJob {
   id: string;
-  /** Job key, e.g. "outbox-drain" / "renewal-sweep". */
-  key?: string | null;
-  name?: string | null;
-  /** Cron schedule, e.g. "* * * * *". */
-  schedule?: string | null;
-  status?: string | null;
-  last_run_at?: string | null;
-  last_run_status?: string | null;
-  /** Per-run report counts, when the endpoint returns them. */
-  last_run_report?: {
-    claimed?: number | null;
-    delivered?: number | null;
-    simulated?: number | null;
-    skipped?: number | null;
-    errors?: number | null;
-  } | null;
-  last_error?: string | null;
-  next_run_at?: string | null;
-  created_at?: string | null;
+  job_key: string;
+  started_at: string | null;
+  finished_at: string | null;
+  status: string | null;
+  summary: Record<string, unknown> | null;
+  error: string | null;
 }
 
 export function JobsSection() {
@@ -80,16 +67,19 @@ export function JobsSection() {
   const columns: ListTableColumnDef<ScheduledJob, unknown>[] = useMemo(
     () => [
       {
-        accessorKey: "key",
+        accessorKey: "job_key",
         header: "Job",
-        cell: ({ row }) => (
-          <strong>{row.original.name ?? row.original.key ?? row.original.id}</strong>
-        ),
+        cell: ({ row }) => <strong>{row.original.job_key}</strong>,
       },
       {
-        accessorKey: "schedule",
-        header: "Schedule",
-        cell: ({ row }) => <span className="sm-mono">{row.original.schedule ?? "—"}</span>,
+        accessorKey: "started_at",
+        header: "Started",
+        cell: ({ row }) => <DateTimeCell value={row.original.started_at} />,
+      },
+      {
+        accessorKey: "finished_at",
+        header: "Finished",
+        cell: ({ row }) => <DateTimeCell value={row.original.finished_at} />,
       },
       {
         accessorKey: "status",
@@ -98,60 +88,36 @@ export function JobsSection() {
           row.original.status ? <StatusBadge status={row.original.status} /> : "—",
       },
       {
-        accessorKey: "last_run_at",
-        header: "Last run",
-        cell: ({ row }) => <DateTimeCell value={row.original.last_run_at ?? null} />,
-      },
-      {
-        accessorKey: "last_run_status",
-        header: "Last run result",
+        accessorKey: "summary",
+        header: "Summary",
         cell: ({ row }) => {
-          const report = row.original.last_run_report;
-          const bits: string[] = [];
-          if (report?.claimed !== undefined && report.claimed !== null)
-            bits.push(`claimed ${report.claimed}`);
-          if (report?.delivered !== undefined && report.delivered !== null)
-            bits.push(`delivered ${report.delivered}`);
-          if (report?.simulated !== undefined && report.simulated !== null)
-            bits.push(`simulated ${report.simulated}`);
-          if (report?.errors !== undefined && report.errors !== null)
-            bits.push(`errors ${report.errors}`);
-          return (
-            <span>
-              {row.original.last_run_status ? (
-                <StatusBadge status={row.original.last_run_status} />
-              ) : (
-                "—"
-              )}
-              {bits.length > 0 ? <span className="sm-hint"> {bits.join(" · ")}</span> : null}
-              {row.original.last_error ? (
-                <span className="sm-hint"> {row.original.last_error}</span>
-              ) : null}
-            </span>
-          );
+          const summary = row.original.summary;
+          if (!summary) return "—";
+          const bits = Object.entries(summary)
+            .filter(([, v]) => typeof v === "number" || typeof v === "boolean")
+            .map(([k, v]) => `${k} ${String(v)}`);
+          return bits.length > 0 ? <span className="sm-hint">{bits.join(" · ")}</span> : "—";
         },
       },
       {
-        accessorKey: "next_run_at",
-        header: "Next run",
-        cell: ({ row }) => <DateTimeCell value={row.original.next_run_at ?? null} />,
+        accessorKey: "error",
+        header: "Error",
+        cell: ({ row }) => row.original.error ?? "—",
       },
-  ],
+    ],
     [],
-  )
+  );
 
   return (
     <section aria-labelledby="jobs-heading">
-      <PageHeader
+      <PageHeader headingId="jobs-heading"
         breadcrumb={[{ label: "Administration" }, { label: "Scheduled Jobs" }]}
         title="Scheduled Jobs"
         help="Background jobs (outbox drain, renewal sweep) and their runs — failed-job inspection lives here, not hidden in the cron"
       />
       {notLive ? (
         <Alert variant="warning">
-          The jobs endpoint is not available yet — scheduled-job visibility is
-          being built on the API side. The cron itself keeps running; only
-          this view is missing.
+          The jobs endpoint returned 404 — scheduled-job runs are unavailable. The cron itself keeps running.
         </Alert>
       ) : null}
       <ListTable<ScheduledJob>

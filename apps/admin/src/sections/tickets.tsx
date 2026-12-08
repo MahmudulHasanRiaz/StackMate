@@ -285,7 +285,7 @@ export function TicketsSection() {
 
   return (
     <section aria-labelledby="tickets-heading">
-      <PageHeader
+      <PageHeader headingId="tickets-heading"
         breadcrumb={[{ label: "Support" }, { label: "Support Tickets" }]}
         title="Support Tickets"
         help="Issues customers report by phone, email or WhatsApp, tracked to resolution"
@@ -813,7 +813,7 @@ const commentMutation = useAdminMutation<TicketCommentDto, Record<string, unknow
   if (query.isPending) {
     return (
       <section aria-labelledby="ticket-heading">
-        <PageHeader
+        <PageHeader headingId="ticket-heading"
           breadcrumb={[{ label: "Support Tickets", href: "/tickets" }, { label: "…" }]}
           title="Ticket"
         />
@@ -825,7 +825,7 @@ const commentMutation = useAdminMutation<TicketCommentDto, Record<string, unknow
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="ticket-heading">
-        <PageHeader
+        <PageHeader headingId="ticket-heading"
           breadcrumb={[{ label: "Support Tickets", href: "/tickets" }, { label: "Ticket" }]}
           title="Ticket"
         />
@@ -866,7 +866,7 @@ const commentMutation = useAdminMutation<TicketCommentDto, Record<string, unknow
 
   return (
     <section aria-labelledby="ticket-heading">
-      <PageHeader
+      <PageHeader headingId="ticket-heading"
         breadcrumb={[
           { label: "Support Tickets", href: "/tickets" },
           { label: ticket.ticket_number },

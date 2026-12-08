@@ -20,7 +20,7 @@ import { AppError } from "../../shared/errors.ts";
 import { assertStaffPermissionAudited } from "../../modules/identity/service.ts";
 import { listOrders } from "../../modules/orders/list.ts";
 import { saveOrderAsPackage } from "../../modules/catalog/service.ts";
-import { computeOrderPaid, computeOrderRemaining } from "../../modules/customers/service.ts";
+import { computeOrderPaid, computeOrderRemaining, computeRefundableMinor } from "../../modules/customers/service.ts";
 import { cancelOrderByAdmin, completeOrderByAdmin, createOrderByAdmin } from "../../modules/commerce/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
@@ -61,13 +61,14 @@ export function registerAdminOrdersRoutes(app: Hono<AppEnv>): void {
     });
     return collectionResponse(
       c,
-      items.map(({ order: o, customer, paid_amount_minor, remaining_minor }) => ({
+      items.map(({ order: o, customer, paid_amount_minor, remaining_minor, refundable_minor }) => ({
         ...o,
         customer,
         // Paid/remaining are computed from verified payments
         // (ADR-0009) — never denormalized, so they cannot drift.
         paid_amount_minor,
         remaining_minor,
+        refundable_minor,
         created_date_display: formatDisplayDateDDMMYYYY(
           o.created_at,
           env.DEFAULT_TIMEZONE,
@@ -153,6 +154,7 @@ export function registerAdminOrdersRoutes(app: Hono<AppEnv>): void {
       customer: store.state.customers.find((c) => c.id === order.customer_id) ?? null,
       paid_amount_minor: computeOrderPaid(store.state, order.id),
       remaining_minor: computeOrderRemaining(store.state, order),
+      refundable_minor: computeRefundableMinor(store.state, order),
       installments: store.state.order_installments
         .filter((i) => i.order_id === order.id)
         .sort((a, b) => a.installment_number - b.installment_number)

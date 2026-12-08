@@ -185,6 +185,27 @@ describe("useDashboardStream", () => {
     expect(latest?.overview?.total_customers).toBe(7);
   });
 
+  it("falls back when a never-completing stream times out (HIGH1)", async () => {
+    vi.useFakeTimers();
+    try {
+      const stream = mockStreamingFetch();
+      // Abort-aware fetch: timeout abort rejects like a real fetch.
+      vi.stubGlobal("fetch", vi.fn((_input: unknown, init?: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")));
+        })));
+      void stream;
+      await act(async () => { root!.render(<Probe />); });
+      expect(latest?.status).toBe("streaming");
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_001); });
+      expect(latest?.status).toBe("fallback");
+      expect(latest?.error).toBeInstanceOf(Error);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("falls back when the stream ends without a totals event", async () => {
     const stream = mockStreamingFetch();
     await act(async () => {

@@ -283,9 +283,9 @@ export const NAVIGATION_GROUPS: ReadonlyArray<{
     items: [
       { to: "/staff", label: "Staff & Roles", icon: ShieldCheck, permission: "users.manage" },
       { to: "/audit-logs", label: "Audit Log", icon: ScrollText, permission: "audit_logs.read" },
-      { to: "/tracking-events", label: "Tracking Events", icon: BarChart3, permission: "tracking.manage" },
+      { to: "/tracking-events", label: "Tracking Events", icon: BarChart3, permission: "tracking.read" },
       { to: "/outbox", label: "Outbox & Deliveries", icon: Send, permission: "integrations.manage" },
-      { to: "/jobs", label: "Scheduled Jobs", icon: CalendarClock, permission: "integrations.manage" },
+      { to: "/jobs", label: "Scheduled Jobs", icon: CalendarClock, permission: "audit_logs.read" },
     ],
   },
 ];
@@ -634,6 +634,7 @@ interface QuickNavItem {
   label: string;
   group: string;
   icon: LucideIcon;
+  search?: Record<string, string>;
 }
 
 function QuickNav() {
@@ -655,10 +656,12 @@ function QuickNav() {
       for (const item of group.items) {
         if (can(item.permission)) {
           list.push({ to: item.to, label: item.label, group: group.group, icon: item.icon });
-          for (const child of item.children ?? []) {
-            if (can(child.permission)) {
-              list.push({ to: child.to, label: child.label, group: group.group, icon: child.icon });
-            }
+        }
+        // Children gate independently — a permitted child must not
+        // vanish because its parent item is not permitted.
+        for (const child of item.children ?? []) {
+          if (can(child.permission)) {
+            list.push({ to: child.to, label: child.label, group: group.group, icon: child.icon });
           }
         }
       }
@@ -670,10 +673,19 @@ function QuickNav() {
         list.push({ to: cat.to, label: cat.label, group: "Settings", icon: cat.icon });
       }
     }
-    list.push({ to: "/settings", label: "Settings", group: "System", icon: SettingsIcon });
-    list.push({ to: "/products", label: "Create product", group: "Actions", icon: Package });
-    list.push({ to: "/payment-review", label: "Record payment", group: "Actions", icon: ClipboardCheck });
-    list.push({ to: "/staff", label: "Invite staff member", group: "Actions", icon: ShieldCheck });
+    const firstSettings = SETTINGS_CATEGORIES.find((cat) => can(cat.permission));
+    if (firstSettings) {
+      list.push({ to: firstSettings.to, label: "Settings", group: "System", icon: SettingsIcon });
+    }
+    if (can("products.create")) {
+      list.push({ to: "/products", label: "Create product", group: "Actions", icon: Package, search: { create: "1" } });
+    }
+    if (can("payments.approve")) {
+      list.push({ to: "/payment-review", label: "Record payment", group: "Actions", icon: ClipboardCheck, search: { record: "1" } });
+    }
+    if (can("users.manage")) {
+      list.push({ to: "/staff", label: "Invite staff member", group: "Actions", icon: ShieldCheck, search: { invite: "1" } });
+    }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [principal.permissions]);
@@ -741,7 +753,7 @@ function QuickNav() {
   // A group's "See all" entry follows its items, so arrows/Enter track
   // the rendered order exactly (audit L-03).
   const flat = useMemo(() => {
-    const list: { to: string; key: string; search?: { q: string } }[] = [];
+    const list: { to: string; key: string; search?: Record<string,string> }[] = [];
     const q = query.trim();
     for (const group of searchGroups) {
       for (const item of group.items) {
@@ -753,12 +765,12 @@ function QuickNav() {
       }
     }
     for (const item of pageResults) {
-      list.push({ to: item.to, key: `page:${item.to}:${item.label}` });
+      list.push({ to: item.to, key: `page:${item.to}:${item.label}`, ...(item.search ? { search: item.search } : {}) });
     }
     return list;
   }, [searchGroups, pageResults, query]);
 
-  const go = (to: string, search?: { q: string }) => {
+  const go = (to: string, search?: Record<string,string>) => {
     setOpen(false);
     setQuery("");
     setSearchGroups([]);

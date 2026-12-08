@@ -4,10 +4,12 @@ Place Drizzle table definitions here, grouped by domain where practical. Keep sc
 
 ## Hand-maintained SQL — `drizzle-kit generate` will never reproduce these
 
-Verified 2026-11-25 by running `drizzle-kit generate` into a temp directory
-and diffing against the committed migrations (audit 2026-11-25 C-08;
-migrations 0000–0024, 85 tables): the generated SQL matches the
-schema except for the items below, which live ONLY in the SQL migrations.
+Originally verified 2026-11-25 by running `drizzle-kit generate` into a
+temp directory and diffing against the committed migrations (audit
+2026-11-25 C-08). Refreshed in Audit Round C (2026-12-08): migrations
+now run 0000–0034 and the live schema has 81 tables (dead tables were
+dropped in 0027). The generated SQL matches the schema except for the
+items below, which live ONLY in the SQL migrations.
 Do not "fix" the schema to make generate emit them — that would be wrong;
 keep them in SQL and keep this note accurate.
 
@@ -51,14 +53,33 @@ keep them in SQL and keep this note accurate.
   is a PostgreSQL contrib extension — see the portability note in the
   migration 0022 header (Postgres-only; the MySQL second-dialect
   direction needs its own full-text index).
-- **Known generate-diff exception (pre-existing, found by the 2026-11-25
-  re-run, NOT fixed here — follow-up migration owed)**: the schema
-  declares `idx_sent_reminders_reference` on `sent_reminders`
-  (`reminders.ts`), but no committed migration creates it and the live
-  DB does not have it. Everything else in the generate diff is
-  accounted for above (inline-CHECK form, SQL-only FKs/triggers, and
-  `unique()` declarations, which generate emits as CONSTRAINTs rather
-  than CREATE INDEX statements).
+- **`idx_sent_reminders_reference`** (schema-declared in
+  `reminders.ts`) is created by migration 0025 — the 2026-11-25
+  generate-diff exception is closed. Everything else in the generate
+  diff is accounted for above (inline-CHECK form, SQL-only
+  FKs/triggers, and `unique()` declarations, which generate emits as
+  CONSTRAINTs rather than CREATE INDEX statements).
+- **Audit Round C SQL-only items (migrations 0032–0034)**:
+  hot-list `(created_at,id)` indexes, remaining FK indexes and
+  pg_trgm search indexes (0032); cross-column money/period CHECKs
+  (added NOT VALID then VALIDATEd), case-insensitive functional
+  uniques on `users.email` / `site_domains.domain` / `products.slug`,
+  expense-category name unique per parent (two partial uniques; the
+  old global name unique is dropped), one-default-address partial
+  unique, singleton `id='default'` CHECKs, and
+  `api_tokens.created_by` widened uuid→text (0033); RLS deny-all +
+  PUBLIC/anon/authenticated grant revocation on every table (0034 —
+  the app role must bypass RLS; see the live check in that file and
+  `docs/operations/PRODUCTION-CHECKLIST.md`). Customer contacts keep
+  their GLOBAL unique `(kind, normalized_value)` deliberately:
+  cross-customer dedupe is a product rule, not a bug.
+- **Full-state load caps (Round C H4)**: audit/tracking/webhook/
+  outbox/license-event/session history loaded into `DatabaseState`
+  is capped (non-terminal work always loads; sessions unexpired
+  only) with an honest `load_truncation` flag — the targeted SQL
+  lists are the complete views. Retention pruning is config-gated
+  (`RETENTION_*_DAYS`, default off); audit logs are never pruned by
+  the job (immutability trigger + legal retention decision).
 - **Migration race + CHECK-drop by prefix (audit C-09, ACCEPTED)**:
   the check-then-create unique-index steps in 0014/0015/0020 can race
   a concurrent app insert of a duplicate (the migration transaction
@@ -81,6 +102,9 @@ keep them in SQL and keep this note accurate.
   `db/schema/rate-limit.ts`, and this note is the correction.
 - **No UUID defaults** on either side: inserts must supply `id`.
 - **No meta snapshots are committed**, so `drizzle-kit check` cannot run;
-  `scripts/check-migrations.mjs` is the consistency gate instead (it verifies
-  all 85 tables against the union of migrations 0000–0024, including a
-  column-list compare added in audit C-08).
+  `scripts/check-migrations.mjs` is the consistency gate instead. Since
+  Round C it replays migrations 0000–0034 in journal order into a final
+  SQL model (create/drop table+column, type/nullability changes,
+  indexes, FKs) and compares it against the Drizzle declarations
+  (including the `char` builder), with the SQL-only exceptions above
+  allowlisted explicitly in the script.

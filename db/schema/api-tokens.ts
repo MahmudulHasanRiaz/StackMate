@@ -36,7 +36,7 @@ export const apiTokens = pgTable(
     tokenPrefix: text("token_prefix").notNull(),
     tokenHash: text("token_hash").notNull(),
     scopes: jsonb("scopes").$type<string[]>().notNull(),
-    createdBy: uuid("created_by").notNull(),
+    createdBy: text("created_by").notNull(), // staff user id (text, migration 0033)
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),

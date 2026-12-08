@@ -27,11 +27,9 @@
  * The detail page therefore reads the endpoint from the webhook list
  * and shows "Webhook endpoint not found" when the id is absent.
  *
- * HONESTY NOTE — outbound webhook delivery in production is still
- * simulated (the outbox dispatcher's default transport never makes a
- * real HTTP call). Only the test endpoint performs a real fetch (10s
- * timeout) and its result is shown verbatim. This UI never claims a
- * production delivery reached its destination.
+ * HONESTY NOTE — outbound deliveries are sent by the outbox drain;
+ * rows marked simulated/skipped were not sent and are labelled as
+ * such in Outbox & Deliveries.
  */
 import { useState, type FormEvent, useMemo} from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -403,7 +401,7 @@ export function WebhooksSection() {
 
   return (
     <section aria-labelledby="webhooks-heading">
-      <PageHeader
+      <PageHeader headingId="webhooks-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Webhooks" }]}
         title="Webhooks"
         help="Outbound webhook endpoints"
@@ -433,8 +431,7 @@ export function WebhooksSection() {
         />
       ) : null}
       <Alert variant="info">
-        Production delivery is still simulated — only the Test button makes a
-        real HTTP call (10s timeout).
+        Deliveries are sent by the outbox drain. Rows marked simulated or skipped in Outbox &amp; Deliveries were not sent.
       </Alert>
       <ListTable<WebhookEndpoint>
         columns={columns}
@@ -809,7 +806,7 @@ export function WebhookDetailSection({ id }: { id: string }) {
   if (listQuery.isPending) {
     return (
       <section aria-labelledby="webhook-detail-heading">
-        <PageHeader
+        <PageHeader headingId="webhook-detail-heading"
           breadcrumb={[
             { label: "Settings" },
             { label: "Webhooks", href: "/settings/webhooks" },
@@ -824,7 +821,7 @@ export function WebhookDetailSection({ id }: { id: string }) {
   if (listQuery.isError || !endpoint) {
     return (
       <section aria-labelledby="webhook-detail-heading">
-        <PageHeader
+        <PageHeader headingId="webhook-detail-heading"
           breadcrumb={[
             { label: "Settings" },
             { label: "Webhooks", href: "/settings/webhooks" },
@@ -847,7 +844,7 @@ export function WebhookDetailSection({ id }: { id: string }) {
 
   return (
     <section aria-labelledby="webhook-detail-heading">
-      <PageHeader
+      <PageHeader headingId="webhook-detail-heading"
         breadcrumb={[
           { label: "Settings" },
           { label: "Webhooks", href: "/settings/webhooks" },
@@ -886,8 +883,7 @@ export function WebhookDetailSection({ id }: { id: string }) {
           />
         ) : null}
         <Alert variant="info">
-          Production delivery is still simulated — only the Test button makes a
-          real HTTP call (10s timeout).
+          Deliveries are sent by the outbox drain. Rows marked simulated or skipped in Outbox &amp; Deliveries were not sent.
         </Alert>
         <Toolbar>
           <StatusBadge status={endpoint.status} />

@@ -314,3 +314,27 @@ owner-side (dashboard / GitHub Settings) setup:
    the `confirm` input → approve the `staging` environment prompt —
    but the workflow file is not on `main`, so it can only be
    triggered via API dispatch for ref `staging`, not from the UI.)
+
+## Round C production-prep update (2026-12-08)
+
+- Production is **not provisioned**; see
+  [PRODUCTION-CHECKLIST.md](PRODUCTION-CHECKLIST.md) for exact Boss
+  actions/secrets. Placeholders in `apps/api/wrangler.jsonc` block the
+  production workflow via `scripts/check-production-config.mjs`, which
+  runs before pre-deploy backup/migrations.
+- Production mirrors staging: one Worker serves API + admin SPA
+  same-origin assets; there is no Pages job in
+  `deploy-production.yml`. No `HYPERDRIVE_CACHED` binding in
+  production; only `HYPERDRIVE_NO_CACHE` (caching disabled).
+- Smoke is DB-backed: `/api/v1/health` (liveness), `/api/v1/ready`
+  (database + latest migration tag), `/` (admin HTML).
+- Observability: Workers Logs persisted, query strings redacted,
+  traces off until Boss opts in.
+- Migrations 0032–0034: hot-list/FK/trigram indexes; constraints,
+  case-insensitive uniques, singleton/default-address rules,
+  `api_tokens.created_by` text; RLS deny-all + grant revocation.
+  After applying, run the RLS/app-role live check in the checklist.
+- Retention pruning is config-gated and off by default
+  (`RETENTION_*_DAYS=0`); audit logs are never pruned by the job.
+- Backup restore disables 2FA (audited) and redacted passwords
+  require reset; users re-enrol 2FA after restore.

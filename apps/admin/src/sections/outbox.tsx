@@ -193,7 +193,7 @@ export function OutboxSection() {
 
   return (
     <section aria-labelledby="outbox-heading">
-      <PageHeader
+      <PageHeader headingId="outbox-heading"
         breadcrumb={[
           { label: "Administration" },
           { label: "Outbox & Deliveries" },

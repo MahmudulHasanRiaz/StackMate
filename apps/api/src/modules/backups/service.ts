@@ -957,7 +957,24 @@ export async function restoreFromBytes(
   const unknownMigrations = manifestMigrations.filter(
     (tag) => !targetTags.has(tag)
   );
-  if (targetTags.size > 0 && unknownMigrations.length > 0) {
+  // M8: numeric schema-version comparison as a second guard — a
+  // manifest whose migrations list was trimmed must not bypass the
+  // newer-schema rejection via schema_version alone. A fresh target
+  // (no applied migrations) may restore any backup: the manifest DDL
+  // recreates the schema, then migrations run forward.
+  const versionIdx = (tag: string | null | undefined): number => {
+    const m = /^(\d+)_/.exec(tag ?? "");
+    return m ? Number.parseInt(m[1]!, 10) : -1;
+  };
+  const manifestIdx = Math.max(
+    versionIdx(parsed.manifest.schema_version),
+    ...manifestMigrations.map(versionIdx)
+  );
+  const targetIdx = Math.max(-1, ...targetMigrations.map((r) => versionIdx(r.tag)));
+  if (
+    targetTags.size > 0 &&
+    (unknownMigrations.length > 0 || manifestIdx > targetIdx)
+  ) {
     throw new AppError(
       "VALIDATION_ERROR",
       `This backup was made by a newer StackMate schema (${parsed.manifest.schema_version ?? "unknown"}) than this installation. Upgrade this installation first, then restore. Database untouched.`,

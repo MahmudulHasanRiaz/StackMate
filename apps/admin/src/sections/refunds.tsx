@@ -141,7 +141,7 @@ export function RefundsSection() {
 
   return (
     <section aria-labelledby="refunds-heading">
-      <PageHeader
+      <PageHeader headingId="refunds-heading"
         breadcrumb={[{ label: "Commerce" }, { label: "Refunds" }]}
         title="Refunds"
         help="Manual refunds recorded against payments — no gateway (D-4). New refunds are recorded from Payment Review."

@@ -538,7 +538,7 @@ export function ExpensesSection() {
 
   return (
     <section aria-labelledby="expenses-heading">
-      <PageHeader
+      <PageHeader headingId="expenses-heading"
         breadcrumb={[{ label: "Finance" }, { label: "Expenses" }]}
         title="Expenses"
         help="Money spent running the business — grouped by category and product, and reported in Profit & Loss."

@@ -55,6 +55,7 @@ import {
   DetailSkeleton,
   StatusBadge,
   Tabs,
+  tabPanelProps,
   Textarea,
   ErrorState,
   useConfirm,
@@ -248,7 +249,7 @@ export function PaymentMethodsSection() {
 
   return (
     <section aria-labelledby="payment-methods-heading">
-      <PageHeader
+      <PageHeader headingId="payment-methods-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Payment Methods" }]}
         title="Payment Methods"
         help="Manual MFS / bank accounts and automated checkout methods"
@@ -264,7 +265,7 @@ export function PaymentMethodsSection() {
           )
         }
       />
-      <Tabs
+      <Tabs idPrefix="payment-methods-tabs"
         tabs={[
           { key: "methods", label: "Methods" },
           { key: "providers", label: "Providers" },
@@ -272,6 +273,7 @@ export function PaymentMethodsSection() {
         active={tab}
         onChange={(key) => setTab(key as "methods" | "providers")}
       />
+      <div {...tabPanelProps("payment-methods-tabs", tab)}>
       {tab === "methods" ? (
         <ListTable<PaymentMethod>
           columns={columns}
@@ -309,6 +311,7 @@ export function PaymentMethodsSection() {
           onCreate={() => setCreateProviderOpen(true)}
         />
       )}
+      </div>
       {createMethodOpen ? (
         <Dialog
           open
@@ -631,7 +634,7 @@ const mutation = useAdminMutation<PaymentMethod, Record<string, unknown>>({
     if (methodKind === "bank_account" && rails.length === 0)
       next.transfer_rails = "Bank methods need at least one rail.";
     const sort = Number(sortOrder);
-    if (!Number.isInteger(sort) || sort < 0 || sort > 10000)
+    if (sortOrder.trim() === "" || !Number.isInteger(sort) || sort < 0 || sort > 10000)
       next.sort_order = "Sort order must be 0–10000.";
     setErrors(next);
     if (Object.keys(next).length > 0) return;
@@ -858,7 +861,7 @@ const toggleMutation = useAdminMutation<PaymentMethod, { enabled: boolean }>({
   if (detail.isPending) {
     return (
       <section aria-labelledby="method-detail-heading">
-        <PageHeader breadcrumb={[{ label: "Settings" }, { label: "Payment Methods", href: "/settings/payment-methods" }, { label: "…" }]} title="Payment method" />
+        <PageHeader headingId="method-detail-heading" breadcrumb={[{ label: "Settings" }, { label: "Payment Methods", href: "/settings/payment-methods" }, { label: "…" }]} title="Payment method" />
         <DetailSkeleton />
       </section>
     );
@@ -866,7 +869,7 @@ const toggleMutation = useAdminMutation<PaymentMethod, { enabled: boolean }>({
   if (detail.isError || !detail.data) {
     return (
       <section aria-labelledby="method-detail-heading">
-        <PageHeader breadcrumb={[{ label: "Settings" }, { label: "Payment Methods", href: "/settings/payment-methods" }, { label: "Not found" }]} title="Payment method" />
+        <PageHeader headingId="method-detail-heading" breadcrumb={[{ label: "Settings" }, { label: "Payment Methods", href: "/settings/payment-methods" }, { label: "Not found" }]} title="Payment method" />
         <div className="sm-table-wrap">
           <ErrorState
             message={detail.error instanceof Error ? detail.error.message : "Payment method not found."}
@@ -881,7 +884,7 @@ const toggleMutation = useAdminMutation<PaymentMethod, { enabled: boolean }>({
   const cfg = method.configuration;
   return (
     <section aria-labelledby="method-detail-heading">
-      <PageHeader
+      <PageHeader headingId="method-detail-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Payment Methods", href: "/settings/payment-methods" }, { label: method.display_name }]}
         title={method.display_name}
         subtitle={`${KIND_LABELS[method.method_kind]} · ${providerById.get(method.provider_id)?.display_name ?? "—"}`}
@@ -993,7 +996,7 @@ function MethodEditForm({
     if (method.method_kind === "bank_account" && rails.length === 0)
       next.transfer_rails = "Bank methods need at least one rail.";
     const sort = Number(sortOrder);
-    if (!Number.isInteger(sort) || sort < 0 || sort > 10000)
+    if (sortOrder.trim() === "" || !Number.isInteger(sort) || sort < 0 || sort > 10000)
       next.sort_order = "Sort order must be 0–10000.";
     setErrors(next);
     if (Object.keys(next).length > 0) return;

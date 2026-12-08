@@ -16,6 +16,17 @@
 > tests in `apps/api/test/money-calculations-audit.test.ts`. CI-gated
 > merge to staging; no production deploy in this round.
 >
+> **Audit fix Round C (2026-12-08, DB/SPA/production-prep):**
+> implemented on a feature branch from staging `e3575af`; CI-gated
+> merge to staging only — **no staging/production deploy ordered in
+> this round, production not provisioned**. Migrations 0032–0034,
+> backup/restore hardening, targeted audit/jobs/tracking, load caps +
+> config-gated retention, SPA DTO/permission/pagination/a11y fixes,
+> production placeholders + guard. Remaining P0 Boss actions:
+> docs/operations/PRODUCTION-CHECKLIST.md (Supabase prod, Hyperdrive
+> NO_CACHE ID, distinct R2 + BACKUP_R2_BUCKET, origin/URL vars,
+> secrets, RLS live check, retention opt-in).
+>
 > This file replaced the ZIP's false "Stages 0–10 complete/verified" claim on
 > 2026-11-15. Every status below is grounded in a command actually run on
 > branch `feat/stackmate-full-implementation` (see "Verification evidence").

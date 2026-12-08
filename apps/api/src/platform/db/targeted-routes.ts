@@ -130,6 +130,11 @@ export const TARGETED_ONLY_ROUTES: TargetedRouteEntry[] = [
   { path: "/api/v1/admin/customers/:customerId/installations" },
   { path: "/api/v1/admin/customers/:customerId/activity" },
   { path: "/api/v1/admin/customers/:customerId/tickets" },
+  // Round C H4/HIGH3/HIGH4: targeted SQL lists (audit actor_type/q,
+  // jobs DTO, tracking q/status) — success path reads no store.state.
+  { path: "/api/v1/admin/audit-logs" },
+  { path: "/api/v1/admin/jobs" },
+  { path: "/api/v1/admin/tracking/events" },
 ];
 
 function normalizePath(path: string): string {

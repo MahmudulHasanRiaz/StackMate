@@ -19,6 +19,15 @@
  *            checksum, format, and manifest BEFORE touching the DB;
  *            a corrupt/incompatible file is rejected untouched.
  *
+ * SNAPSHOT (Round C H1): the whole dump runs inside ONE
+ * REPEATABLE READ, READ ONLY transaction, so schema, counts and
+ * rows are one consistent snapshot even while the app writes.
+ * Rows are keyset-paginated on the primary key (never ctid/OFFSET,
+ * which can skip/duplicate under concurrent updates); tables with
+ * no single-column PK fall back to a single ordered scan inside
+ * the same snapshot. Manifest row_count is validated against the
+ * rows actually emitted (dump) and actually present (parse).
+ *
  * RESTORE — full clean rewrite, one transaction:
  *   BEGIN → create missing extensions/sequences/tables from the
  *   manifest DDL (fresh-install case) → TRUNCATE every table in the
@@ -71,6 +80,12 @@ export interface BackupFileEntry {
   content_type: string | null;
 }
 
+export interface BackupTrigger {
+  name: string;
+  table: string;
+  definition: string;
+}
+
 export interface BackupManifest {
   type: "manifest";
   format: string;
@@ -87,6 +102,8 @@ export interface BackupManifest {
   secrets_excluded?: string[];
   /** Tables dumped empty (sessions/tokens — restore invalidates them). */
   emptied_tables?: string[];
+  /** User triggers (immutability guards) — recreated on restore. */
+  triggers?: BackupTrigger[];
 }
 
 /**
@@ -155,6 +172,13 @@ async function loadMigrationInfo(
   db: BackupDb
 ): Promise<{ schemaVersion: string | null; migrations: string[] }> {
   try {
+    // to_regclass first: a missing table error would abort the
+    // surrounding REPEATABLE READ dump transaction (25P02).
+    const exists = await queryRows<{ reg: string | null }>(
+      db,
+      sql`SELECT to_regclass('"__stackmate_migrations"')::text AS reg`
+    );
+    if (!exists[0]?.reg) return { schemaVersion: null, migrations: [] };
     const rows = await queryRows<{ tag: string }>(
       db,
       sql`SELECT tag FROM "__stackmate_migrations" ORDER BY id ASC`
@@ -173,6 +197,8 @@ async function loadSchema(db: BackupDb): Promise<{
   extensions: string[];
   sequences: BackupManifest["sequences"];
   tables: BackupTableSchema[];
+  triggers: BackupTrigger[];
+  primaryKeys: Map<string, string[]>;
 }> {
   const extRows = await queryRows<{ extname: string }>(
     db,
@@ -215,7 +241,18 @@ async function loadSchema(db: BackupDb): Promise<{
         WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
         ORDER BY table_name`
   );
+  const triggerRows = await queryRows<BackupTrigger>(
+    db,
+    sql`SELECT t.tgname AS name, c.relname AS table,
+               pg_get_triggerdef(t.oid) AS definition
+        FROM pg_trigger t
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND NOT t.tgisinternal
+        ORDER BY c.relname, t.tgname`
+  ).catch(() => [] as BackupTrigger[]);
   const tables: BackupTableSchema[] = [];
+  const primaryKeys = new Map<string, string[]>();
   for (const { table_name } of tableRows) {
     const columns = await queryRows<{
       name: string;
@@ -249,6 +286,16 @@ async function loadSchema(db: BackupDb): Promise<{
           WHERE conrelid = ${`public.${table_name}`}::regclass
           ORDER BY contype, conname`
     );
+    const pk = constraints.find((c) => c.kind === "p");
+    if (pk) {
+      const m = /PRIMARY KEY \(([^)]*)\)/i.exec(pk.definition);
+      if (m?.[1]) {
+        primaryKeys.set(
+          table_name,
+          m[1].split(",").map((c) => c.trim().replace(/^"|"$/g, ""))
+        );
+      }
+    }
     const indexes = await queryRows<{ name: string; definition: string }>(
       db,
       sql`SELECT indexname AS name, indexdef AS definition
@@ -287,6 +334,8 @@ async function loadSchema(db: BackupDb): Promise<{
       is_called: r.is_called,
     })),
     tables,
+    triggers: triggerRows,
+    primaryKeys,
   };
 }
 
@@ -328,8 +377,15 @@ export async function dumpDatabase(
     await write(bytes);
   };
 
-  const { schemaVersion, migrations } = await loadMigrationInfo(db);
-  const schema = await loadSchema(db);
+  // H1: one consistent snapshot for schema + counts + rows.
+  let schema: Awaited<ReturnType<typeof loadSchema>>;
+  let schemaVersion: string | null = null;
+  await db.execute(sql.raw("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"));
+  try {
+  const migrationInfo = await loadMigrationInfo(db);
+  schemaVersion = migrationInfo.schemaVersion;
+  const migrations = migrationInfo.migrations;
+  schema = await loadSchema(db);
   const secretsExcluded: string[] = [];
   for (const table of schema.tables) {
     for (const col of table.columns) {
@@ -337,6 +393,9 @@ export async function dumpDatabase(
         secretsExcluded.push(`${table.name}.${col.name}`);
       }
     }
+  }
+  for (const table of schema.tables) {
+    if (EMPTIED_TABLES.has(table.name)) table.row_count = 0;
   }
   const manifest: BackupManifest = {
     type: "manifest",
@@ -349,6 +408,7 @@ export async function dumpDatabase(
     sequences: schema.sequences,
     tables: schema.tables,
     files: files.map((f) => ({ key: f.key, content_type: f.contentType })),
+    triggers: schema.triggers,
     secrets_excluded: secretsExcluded,
     emptied_tables: schema.tables
       .map((t) => t.name)
@@ -361,19 +421,40 @@ export async function dumpDatabase(
     const cols = table.columns
       .map((c) => `${quoteIdent(c.name)}::text AS ${quoteIdent(c.name)}`)
       .join(", ");
-    let offset = 0;
+    const pkCols = schema.primaryKeys.get(table.name) ?? [];
+    const keysetCol =
+      pkCols.length === 1 &&
+      table.columns.some((c) => c.name === pkCols[0])
+        ? pkCols[0]!
+        : null;
+    const keysetUdt = keysetCol
+      ? table.columns.find((c) => c.name === keysetCol)!.udt
+      : null;
+    let emitted = 0;
+    let lastKey: string | null = null;
     for (;;) {
-      const rows = await queryRows<Record<string, string | null>>(
-        db,
-        sql.raw(
-          `SELECT ${cols} FROM ${quoteIdent(table.name)} ORDER BY ctid LIMIT ${BACKUP_BATCH_ROWS} OFFSET ${offset}`
-        )
-      );
+      // Keyset pagination on the PK in its NATIVE type (a text
+      // compare would mis-order numeric PKs: '10' < '2'). No PK:
+      // one scan — still
+      // inside the REPEATABLE READ snapshot, never OFFSET/ctid.
+      const rows: Array<Record<string, string | null>> = keysetCol
+        ? await queryRows<Record<string, string | null>>(
+            db,
+            lastKey === null
+              ? sql.raw(
+                  `SELECT ${cols} FROM ${quoteIdent(table.name)} ORDER BY ${quoteIdent(keysetCol)} LIMIT ${BACKUP_BATCH_ROWS}`
+                )
+              : sql`SELECT ${sql.raw(cols)} FROM ${sql.raw(quoteIdent(table.name))} WHERE ${sql.raw(quoteIdent(keysetCol))} > ${lastKey}::${sql.raw(keysetUdt!)} ORDER BY ${sql.raw(quoteIdent(keysetCol))} LIMIT ${BACKUP_BATCH_ROWS}`
+          )
+        : await queryRows<Record<string, string | null>>(
+            db,
+            sql.raw(`SELECT ${cols} FROM ${quoteIdent(table.name)}`)
+          );
       if (rows.length === 0) break;
       const values = rows.map((row, rowIdx) =>
         table.columns.map((c) => {
           if (isSecretColumn(table.name, c.name)) {
-            return c.not_null ? `REDACTED-${offset + rowIdx}` : null;
+            return c.not_null ? `REDACTED-${emitted + rowIdx}` : null;
           }
           const value = row[c.name] ?? null;
           return value !== null && c.udt === "jsonb" ? redactJsonbSecrets(value) : value;
@@ -383,9 +464,23 @@ export async function dumpDatabase(
         JSON.stringify({ type: "rows", table: table.name, rows: values })
       );
       totalRows += rows.length;
-      offset += rows.length;
-      if (rows.length < BACKUP_BATCH_ROWS) break;
+      emitted += rows.length;
+      if (!keysetCol || rows.length < BACKUP_BATCH_ROWS) break;
+      lastKey = rows[rows.length - 1]?.[keysetCol] ?? null;
+      if (lastKey === null) break;
     }
+    if (emitted !== table.row_count) {
+      throw new AppError(
+        "BACKUP_FAILED",
+        `Backup snapshot inconsistency in table ${table.name}: manifest count ${table.row_count} but emitted ${emitted} rows. Backup aborted; no file was finalized.`,
+        500
+      );
+    }
+  }
+  await db.execute(sql.raw("COMMIT"));
+  } catch (err) {
+    await db.execute(sql.raw("ROLLBACK")).catch(() => {});
+    throw err;
   }
 
   for (const file of files) {
@@ -441,6 +536,156 @@ export async function dumpDatabase(
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* H3: restore DDL allowlist. A backup file is untrusted input: its   */
+/* manifest DDL (types, defaults, constraints, indexes, extensions,  */
+/* triggers) is validated against strict allowlists in              */
+/* parseBackupFile, BEFORE any DB write. Anything outside the shapes */
+/* pg_catalog actually emits for this schema is rejected outright —  */
+/* a tampered manifest cannot smuggle arbitrary SQL into restore.    */
+/* ------------------------------------------------------------------ */
+
+const ALLOWED_EXTENSIONS = new Set(["pg_trgm", "pgcrypto"]);
+const ALLOWED_UDT = new Set([
+  "uuid", "text", "varchar", "bpchar", "bool", "int2", "int4", "int8",
+  "numeric", "float4", "float8", "date", "timestamptz", "timestamp",
+  "jsonb", "json", "bytea", "_text", "_varchar", "_uuid", "_int4", "_int8",
+]);
+const ALLOWED_TYPE_RE =
+  /^(uuid|text|boolean|integer|bigint|smallint|date|jsonb|json|bytea|double precision|real|character varying\(\d+\)|character\(\d+\)|numeric(\(\d+(,\s*\d+)?\))?|timestamp (with|without) time zone)(\[\])?$/;
+const ALLOWED_DEFAULT_RES = [
+  /^now\(\)$/i,
+  /^CURRENT_TIMESTAMP$/i,
+  /^gen_random_uuid\(\)$/i,
+  /^(true|false)$/i,
+  /^-?\d+(\.\d+)?$/,
+  /^'(?:[^']|'')*'(::[a-z_][a-z0-9_]*( [a-z_][a-z0-9_]*)*(\[\])?)?$/,
+  /^nextval\('[a-z_][a-z0-9_]*'::regclass\)$/,
+  /^'[^']*'::timestamp( with time zone)?$/,
+];
+const IDENT_LIST_RE = /^"?[a-z_][a-z0-9_]*"?(\s*,\s*"?[a-z_][a-z0-9_]*"?)*$/;
+
+function ddlReject(what: string): never {
+  throw new AppError(
+    "VALIDATION_ERROR",
+    `Backup manifest contains disallowed DDL (${what}). Database untouched.`,
+    422
+  );
+}
+
+function validateCheckExpr(expr: string): void {
+  if (/;|--|\/\*|\bSELECT\b|\bINSERT\b|\bUPDATE\b|\bDELETE\b|\bDROP\b/i.test(expr)) {
+    ddlReject("check constraint");
+  }
+  // Only pure scalar functions this schema uses in CHECKs.
+  for (const m of expr.matchAll(/\b([a-z_][a-z0-9_]*)\s*\(/gi)) {
+    if (!["lower", "upper", "length", "btrim", "coalesce", "abs", "any", "array", "and", "or", "not", "in", "is", "between", "case", "when"].includes(m[1]!.toLowerCase())) {
+      ddlReject(`check function ${m[1]}`);
+    }
+  }
+}
+
+export function validateManifestDdl(manifest: BackupManifest): void {
+  for (const ext of manifest.extensions ?? []) {
+    if (!ALLOWED_EXTENSIONS.has(ext)) ddlReject(`extension ${ext}`);
+  }
+  for (const seq of manifest.sequences ?? []) {
+    if (!IDENT_RE.test(seq.name)) ddlReject(`sequence ${seq.name}`);
+    if (
+      seq.last_value !== null &&
+      seq.last_value !== undefined &&
+      !/^-?\d+$/.test(String(seq.last_value))
+    ) {
+      ddlReject(`sequence value ${seq.name}`);
+    }
+  }
+  const tableNames = new Set(manifest.tables.map((t) => t.name));
+  for (const table of manifest.tables) {
+    if (!Number.isInteger(table.row_count) || table.row_count < 0) {
+      ddlReject(`row_count ${table.name}`);
+    }
+    const colNames = new Set<string>();
+    for (const col of table.columns) {
+      if (colNames.has(col.name)) ddlReject(`duplicate column ${table.name}.${col.name}`);
+      colNames.add(col.name);
+      if (!ALLOWED_UDT.has(col.udt)) ddlReject(`column type ${table.name}.${col.name}:${col.udt}`);
+      if (!ALLOWED_TYPE_RE.test(col.type)) ddlReject(`column type ${table.name}.${col.name}:${col.type}`);
+      if (col.default !== null && col.default !== undefined) {
+        if (!ALLOWED_DEFAULT_RES.some((re) => re.test(col.default!.trim()))) {
+          ddlReject(`column default ${table.name}.${col.name}`);
+        }
+      }
+    }
+    for (const con of table.constraints ?? []) {
+      if (!IDENT_RE.test(con.name)) ddlReject(`constraint name ${con.name}`);
+      const def = con.definition.trim();
+      if (con.kind === "p" || con.kind === "u") {
+        const m = /^(PRIMARY KEY|UNIQUE) \(([^)]*)\)$/i.exec(def);
+        if (!m || !IDENT_LIST_RE.test(m[2]!)) ddlReject(`constraint ${con.name}`);
+      } else if (con.kind === "f") {
+        const m =
+          /^FOREIGN KEY \(([^)]*)\) REFERENCES (?:public\.)?"?([a-z_][a-z0-9_]*)"?\(([^)]*)\)( ON DELETE (CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION))?( ON UPDATE (CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION))?( DEFERRABLE( INITIALLY (DEFERRED|IMMEDIATE))?)?$/i.exec(def);
+        if (!m || !IDENT_LIST_RE.test(m[1]!) || !IDENT_LIST_RE.test(m[3]!)) {
+          ddlReject(`foreign key ${con.name}`);
+        }
+        // Referenced table must be in the backup (self-reference ok).
+        if (!tableNames.has(m[2]!)) ddlReject(`foreign key target ${con.name}`);
+      } else if (con.kind === "c") {
+        const m = /^CHECK \((.+)\)$/is.exec(def);
+        if (!m) ddlReject(`check ${con.name}`);
+        validateCheckExpr(m[1]!);
+      } else {
+        ddlReject(`constraint kind ${con.kind}`);
+      }
+    }
+    for (const idx of table.indexes ?? []) {
+      if (!IDENT_RE.test(idx.name)) ddlReject(`index name ${idx.name}`);
+      const m =
+        /^CREATE (UNIQUE )?INDEX "?([a-z_][a-z0-9_]*)"? ON (?:public\.)?"?([a-z_][a-z0-9_]*)"? USING (btree|gin) \((.+?)\)( WHERE (.+))?$/i.exec(
+          idx.definition.trim()
+        );
+      if (!m || m[2] !== idx.name || m[3] !== table.name) {
+        ddlReject(`index ${idx.name}`);
+      }
+      for (const part of m[5]!.split(",")) {
+        const item = part.trim();
+        if (
+          !/^"?[a-z_][a-z0-9_]*"?( (ASC|DESC))?( NULLS (FIRST|LAST))?( gin_trgm_ops)?$/i.test(item) &&
+          !/^lower\(\(?\"?[a-z_][a-z0-9_]*\"?\)?(::text)?\)$/i.test(item) &&
+          !/^\(true\)$/i.test(item) &&
+          !/^"?[a-z_][a-z0-9_]*"?::text( gin_trgm_ops)?$/i.test(item)
+        ) {
+          ddlReject(`index column ${idx.name}:${item}`);
+        }
+      }
+      if (m[7]) validateCheckExpr(m[7]);
+    }
+  }
+  for (const trg of manifest.triggers ?? []) {
+    if (!KNOWN_IMMUTABLE_TRIGGERS[trg.name] || KNOWN_IMMUTABLE_TRIGGERS[trg.name] !== trg.table) {
+      ddlReject(`trigger ${trg.name}`);
+    }
+    if (
+      !new RegExp(
+        `^CREATE TRIGGER ${trg.name} BEFORE (UPDATE OR DELETE|DELETE OR UPDATE) ON (public\\.)?"?${trg.table}"? FOR EACH ROW EXECUTE (FUNCTION|PROCEDURE) (public\\.)?prevent_immutable_record_mutation\\(\\)$`,
+        "i"
+      ).test(trg.definition.trim())
+    ) {
+      ddlReject(`trigger definition ${trg.name}`);
+    }
+  }
+}
+
+/** Immutability triggers from migration 0000 (name -> table). */
+export const KNOWN_IMMUTABLE_TRIGGERS: Record<string, string> = {
+  trg_immutable_order_item_snapshots: "order_item_entitlement_snapshots",
+  trg_immutable_order_item_snapshot_items: "order_item_entitlement_snapshot_items",
+  trg_immutable_license_snapshots: "license_entitlement_snapshots",
+  trg_immutable_license_snapshot_items: "license_entitlement_snapshot_items",
+  trg_immutable_payment_verification_logs: "payment_verification_logs",
+  trg_immutable_audit_logs: "audit_logs",
+};
+
 export interface ParsedBackup {
   manifest: BackupManifest;
   rowsByTable: Map<string, Array<Array<string | null>>>;
@@ -488,6 +733,7 @@ export function parseBackupFile(bytes: Uint8Array): ParsedBackup {
     }
     for (const col of table.columns) quoteIdent(col.name);
   }
+  validateManifestDdl(manifest);
 
   let checksumLine: { type: string; sha256: string; tables: number; rows: number };
   try {
@@ -567,6 +813,17 @@ export function parseBackupFile(bytes: Uint8Array): ParsedBackup {
   }
   if (checksumLine.rows !== totalRows || checksumLine.tables !== manifest.tables.length) {
     throw new AppError("VALIDATION_ERROR", "Backup file row/table counts do not match its checksum line.", 422);
+  }
+  // H1: per-table manifest row_count must match the rows present.
+  for (const table of manifest.tables) {
+    const present = rowsByTable.get(table.name)?.length ?? 0;
+    if (present !== table.row_count) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        `Backup manifest row_count for ${table.name} is ${table.row_count} but the file carries ${present} rows. Database untouched.`,
+        422
+      );
+    }
   }
   const files: ParsedBackup["files"] = [];
   for (const entry of manifest.files ?? []) {
@@ -654,6 +911,7 @@ export async function restoreDatabase(
   parsed: ParsedBackup
 ): Promise<RestoreResult> {
   const { manifest, rowsByTable } = parsed;
+  validateManifestDdl(manifest);
   await db.execute(sql.raw("BEGIN"));
   try {
     for (const ext of manifest.extensions ?? []) {
@@ -765,6 +1023,139 @@ export async function restoreDatabase(
       if (seq.last_value !== null && seq.last_value !== undefined) {
         await db.execute(
           sql`SELECT setval(${`public.${seq.name}`}::regclass, ${seq.last_value}::bigint, ${seq.is_called})`
+        );
+      }
+    }
+
+    // M8: redacted 2FA handling. two_factor.secret/backup_codes are
+    // dumped as REDACTED placeholders, so restored enrolments can
+    // never verify. Disable 2FA for everyone and drop the placeholder
+    // enrolments; users re-enrol after signing in with a reset
+    // password. Recorded in the audit log (insert is allowed by the
+    // immutability trigger; update/delete are not).
+    const manifestTables = new Set(manifest.tables.map((t) => t.name));
+    let twoFactorDisabled = 0;
+    if (manifestTables.has("users")) {
+      const enabled = await queryRows<{ n: number }>(
+        db,
+        sql`SELECT count(*)::int AS n FROM "users" WHERE two_factor_enabled = true`
+      ).catch(() => [{ n: 0 }]);
+      twoFactorDisabled = enabled[0]?.n ?? 0;
+      if (manifestTables.has("two_factor")) {
+        await db.execute(sql.raw(`DELETE FROM "two_factor"`));
+      }
+      await db.execute(
+        sql.raw(`UPDATE "users" SET two_factor_enabled = false WHERE two_factor_enabled = true`)
+      );
+      if (manifestTables.has("audit_logs")) {
+        await db.execute(sql.raw("SAVEPOINT backup_2fa_audit"));
+        try {
+          await db.execute(
+            sql`INSERT INTO "audit_logs"
+                  (id, actor_type, actor_user_id, action, resource_type, resource_id,
+                   outcome, changes, created_at)
+                VALUES (gen_random_uuid(), 'system', NULL,
+                        'backup.restore.two_factor_disabled', 'backup', NULL,
+                        'success',
+                        ${JSON.stringify({ users_disabled: twoFactorDisabled, reason: "2FA secrets are redacted in backups; enrolments must be recreated after restore." })}::jsonb,
+                        now())`
+          );
+          await db.execute(sql.raw("RELEASE SAVEPOINT backup_2fa_audit"));
+        } catch {
+          await db.execute(sql.raw("ROLLBACK TO SAVEPOINT backup_2fa_audit"));
+          await db.execute(sql.raw("RELEASE SAVEPOINT backup_2fa_audit"));
+        }
+      }
+    }
+
+    // H1: FK re-validation before commit. Replica mode disabled FK
+    // triggers during insert, and pre-existing FK constraints were
+    // never re-checked against the restored rows. Anti-join every
+    // manifest FK; any orphan aborts the whole restore (rollback).
+    if (replicaMode) {
+      await db.execute(sql.raw("SET LOCAL session_replication_role = origin"));
+    }
+    for (const table of manifest.tables) {
+      for (const con of table.constraints) {
+        if (con.kind !== "f") continue;
+        const m =
+          /^FOREIGN KEY \(([^)]*)\) REFERENCES (?:public\.)?"?([a-z_][a-z0-9_]*)"?\(([^)]*)\)/i.exec(
+            con.definition.trim()
+          );
+        if (!m) continue;
+        const childCols = m[1]!.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+        const refTable = m[2]!;
+        const refCols = m[3]!.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+        if (childCols.length !== refCols.length) continue;
+        const notNull = childCols
+          .map((c) => `c.${quoteIdent(c)} IS NOT NULL`)
+          .join(" AND ");
+        const join = childCols
+          .map((c, i) => `p.${quoteIdent(refCols[i]!)} = c.${quoteIdent(c)}`)
+          .join(" AND ");
+        const orphans = await queryRows<{ n: number }>(
+          db,
+          sql.raw(
+            `SELECT count(*)::int AS n FROM ${quoteIdent(table.name)} c
+             WHERE ${notNull}
+               AND NOT EXISTS (SELECT 1 FROM ${quoteIdent(refTable)} p WHERE ${join})`
+          )
+        );
+        if ((orphans[0]?.n ?? 0) > 0) {
+          throw new AppError(
+            "RESTORE_FAILED",
+            `Restore aborted: ${orphans[0]!.n} orphan row(s) violate foreign key ${con.name} on ${table.name}. Database rolled back to its pre-restore state.`,
+            422
+          );
+        }
+      }
+    }
+
+    // M8/S1: recreate immutability triggers + RLS deny-all on a
+    // fresh restore (manifest DDL creates bare tables). Known
+    // triggers only — validated above; old backups without a
+    // triggers list still get the guards for tables they carry.
+    const presentTables = new Set(allTables);
+    const immutableTables = Object.entries(KNOWN_IMMUTABLE_TRIGGERS).filter(
+      ([, table]) => presentTables.has(table)
+    );
+    if (immutableTables.length > 0) {
+      await db.execute(
+        sql.raw(
+          `CREATE OR REPLACE FUNCTION prevent_immutable_record_mutation()
+           RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+             RAISE EXCEPTION 'immutable record: % on % is not allowed', TG_OP, TG_TABLE_NAME
+               USING ERRCODE = 'raise_exception';
+           END;
+           $$`
+        )
+      );
+      for (const [trigger, table] of immutableTables) {
+        await db.execute(
+          sql.raw(`DROP TRIGGER IF EXISTS ${quoteIdent(trigger)} ON ${quoteIdent(table)}`)
+        );
+        await db.execute(
+          sql.raw(
+            `CREATE TRIGGER ${quoteIdent(trigger)}
+             BEFORE UPDATE OR DELETE ON ${quoteIdent(table)}
+             FOR EACH ROW EXECUTE FUNCTION prevent_immutable_record_mutation()`
+          )
+        );
+      }
+    }
+    const roleRows = await queryRows<{ rolname: string }>(
+      db,
+      sql`SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')`
+    ).catch(() => [] as Array<{ rolname: string }>);
+    for (const name of allTables) {
+      await db.execute(
+        sql.raw(`ALTER TABLE ${quoteIdent(name)} ENABLE ROW LEVEL SECURITY`)
+      );
+      await db.execute(sql.raw(`REVOKE ALL ON TABLE ${quoteIdent(name)} FROM PUBLIC`));
+      for (const role of roleRows) {
+        await db.execute(
+          sql.raw(`REVOKE ALL ON TABLE ${quoteIdent(name)} FROM ${quoteIdent(role.rolname)}`)
         );
       }
     }
