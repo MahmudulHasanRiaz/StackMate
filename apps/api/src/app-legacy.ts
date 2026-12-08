@@ -3169,7 +3169,7 @@ export function createStackMateApp(
           const driver = await resolveStorageDriver(driverDepsForRequest(store, env));
           const obj = await driver.get(key);
           if (!obj) throw new AppError("NOT_FOUND", "Avatar not found.", 404);
-          return new Response(obj.bytes, {
+          return new Response(obj.bytes as BodyInit, {
             status: 200,
             headers: { ...avatarHeaders, "Content-Type": obj.contentType },
           });
@@ -5964,7 +5964,7 @@ export function createStackMateApp(
           // instead of inline preview.
           const safeFilename = asset.original_filename.replace(/["\\\r\n]/g, "");
           const evidenceDownload = url.searchParams.get("download") === "1";
-          return new Response(obj.bytes, {
+          return new Response(obj.bytes as BodyInit, {
             status: 200,
             headers: {
               "Content-Type": asset.content_type,

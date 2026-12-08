@@ -240,7 +240,7 @@ export function registerAdminPlatformRoutes(app: Hono<AppEnv>): void {
     // instead of inline preview.
     const safeFilename = asset.original_filename.replace(/["\\\r\n]/g, "");
     const evidenceDownload = c.req.query("download") === "1";
-    return new Response(obj.bytes, {
+    return new Response(obj.bytes as BodyInit, {
       status: 200,
       headers: {
         "Content-Type": asset.content_type,

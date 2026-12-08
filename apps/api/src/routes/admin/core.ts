@@ -213,7 +213,7 @@ export function registerAdminCoreRoutes(app: Hono<AppEnv>): void {
     const driver = await resolveStorageDriver(driverDepsForRequest(store, env));
     const obj = await driver.get(key);
     if (!obj) throw new AppError("NOT_FOUND", "Avatar not found.", 404);
-    return new Response(obj.bytes, {
+    return new Response(obj.bytes as BodyInit, {
       status: 200,
       headers: { ...avatarHeaders, "Content-Type": obj.contentType },
     });

@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Centralized product, licensing, subscription and commerce platform",
-  "packageManager": "pnpm@10.6.1",
+  "packageManager": "pnpm@10.34.9",
   "engines": {
     "node": ">=18.20.0",
     "pnpm": ">=9.0.0"
@@ -29,8 +29,8 @@
     "smoke:api": "node scripts/smoke-check.mjs"
   },
   "devDependencies": {
-    "@types/node": "22.13.10",
-    "typescript": "5.8.2",
-    "vitest": "3.0.8"
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
   }
 }

@@ -12,19 +12,19 @@
     "test": "node ../../scripts/run-tests.mjs"
   },
   "dependencies": {
-    "@better-auth/drizzle-adapter": "1.7.23",
+    "@better-auth/drizzle-adapter": "1.7.30",
     "@stackmate/contracts": "workspace:*",
     "@stackmate/db": "workspace:*",
-    "better-auth": "1.7.23",
+    "better-auth": "1.7.30",
     "drizzle-orm": "0.45.4",
     "graphql": "17.1.0",
     "graphql-yoga": "6.1.1",
-    "hono": "4.13.18",
-    "pg": "8.20.0"
+    "hono": "4.13.23",
+    "pg": "8.23.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261115.1",
-    "@types/pg": "8.11.11",
-    "wrangler": "4.161.0"
+    "@cloudflare/workers-types": "5.20261205.1",
+    "@types/pg": "8.23.1",
+    "wrangler": "4.171.1"
   }
 }

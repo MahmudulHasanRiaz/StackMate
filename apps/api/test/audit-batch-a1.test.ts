@@ -542,7 +542,7 @@ describe("Audit Batch A1 — Auth + Security (in-memory)", () => {
     ) as { dependencies?: Record<string, string> };
     assert.equal(
       pkg.dependencies?.hono,
-      "4.13.18",
+      "4.13.23",
       "hono must be a pinned dependency (Hono migration)"
     );
     const honoAppSrc = readFileSync(
