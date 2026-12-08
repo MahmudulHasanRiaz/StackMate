@@ -35,6 +35,27 @@ jobs:
   verify:
     name: Pre-Deployment Verification Gate
     runs-on: ubuntu-latest
+    # Ephemeral Postgres, mirrored exactly from ci.yml: the M-16
+    # signing-key cache suite (api-core-m16.test.ts) defaults to
+    # postgresql://postgres:postgres@127.0.0.1:5432/stackmate_test
+    # and does NOT skip without a server, so this gate needs the
+    # same service container CI provides or it fails ECONNREFUSED.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          # The database name MUST contain "test": the integration suite
+          # refuses to apply migrations to any other database name.
+          POSTGRES_DB: stackmate_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Confirm production deployment was explicitly typed
         run: |
@@ -63,9 +84,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run repository, migration, lint, typecheck, test, and build gates
-        # pnpm test here runs unit tests only (no DATABASE_URL, so the
-        # Postgres integration suite skips cleanly). The integration
-        # suite runs, unskipped, in CI on the same commit.
+        # pnpm test here runs as in CI: no DATABASE_URL is set, so
+        # the DATABASE_URL-gated suites skip cleanly, while the M-16
+        # signing-key cache suite runs for real against the ephemeral
+        # postgres:16 service above (its default localhost URL). The
+        # DrizzleStore integration suite runs, unskipped, in CI on
+        # the same commit.
         run: |
           pnpm run validate:repo
           pnpm run db:check
