@@ -172,11 +172,22 @@ export function AuthProvider({
   onSignedOut: () => void;
   children: ReactNode;
 }) {
+  const { toast } = useToast();
   const signOut = async () => {
     try {
       await apiRequest("/api/auth/sign-out", { method: "POST" });
     } catch {
-      /* best-effort: clear local state either way */
+      // Honest failure (live bug 2026-12-08, round 2): clearing local
+      // state after a FAILED sign-out only bounced through the auth
+      // skeleton back to the dashboard when /me refetched with the
+      // still-live cookie — no error shown, session untouched. Stay
+      // signed in and say so; the user can retry.
+      toast({
+        title: "Sign out failed",
+        message: "You are still signed in. Please try again.",
+        variant: "danger",
+      });
+      return;
     }
     queryClient.clear();
     onSignedOut();

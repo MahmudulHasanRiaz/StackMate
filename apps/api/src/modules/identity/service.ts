@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { hashPassword as hashPasswordBetterAuth } from "better-auth/crypto";
 import type * as schema from "../../../../../db/schema/index.ts";
@@ -1246,24 +1246,54 @@ function extractStackmateSessionCookie(cookieHeader: string | null | undefined):
 }
 
 /**
- * Raw session token behind the Better Auth cookie. The cookie value is
- * signed (`<raw token>.<signature>`) and, on staging/production, the
- * cookie name carries the `__Secure-` prefix. The `sessions` table
- * stores the raw token, so strip the signature.
+ * EVERY session token the Cookie header carries, under every name a
+ * session cookie has ever had (round-2 live bug 2026-12-08: sign-out
+ * still left the live session alive after the round-1 fix).
+ *
+ * The round-1 extractor returned only the FIRST Better Auth cookie.
+ * A browser can legitimately present several: the plain and
+ * `__Secure-` names side by side (sign-ins from before/after
+ * useSecureCookies), duplicate names at different domain scopes, and
+ * the legacy stackmate_session / __Host-stackmate_session pair.
+ * Better Auth's own cookie parser keeps the LAST duplicate
+ * (parseCookies Map.set) and URL-decodes values, so first-match
+ * extraction can revoke a stale session while /me keeps resolving
+ * the current one. Revoking by every presented token is safe: each
+ * token is a credential the caller already holds, and deleting its
+ * row only ends that session.
  */
-function extractBetterAuthSessionToken(cookieHeader: string | null | undefined): string | null {
-  if (!cookieHeader) return null;
+function extractAllSessionTokens(cookieHeader: string | null | undefined): Set<string> {
+  const tokens = new Set<string>();
+  if (!cookieHeader) return tokens;
   for (const part of cookieHeader.split(";")) {
-    const [rawName, ...rest] = part.trim().split("=");
+    const eqIndex = part.indexOf("=");
+    if (eqIndex === -1) continue;
+    const rawName = part.slice(0, eqIndex).trim();
+    let value = part.slice(eqIndex + 1).trim();
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      value = value.slice(1, -1);
+    }
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // Malformed %-encoding: keep the raw value; it simply will not
+      // match a session row.
+    }
+    if (!value) continue;
     if (
       rawName === "better-auth.session_token" ||
       rawName === "__Secure-better-auth.session_token"
     ) {
-      const value = rest.join("=").trim();
-      return value ? value.split(".")[0]! || null : null;
+      const token = value.split(".")[0];
+      if (token) tokens.add(token);
+    } else if (
+      rawName === "stackmate_session" ||
+      rawName === "__Host-stackmate_session"
+    ) {
+      tokens.add(value);
     }
   }
-  return null;
+  return tokens;
 }
 
 /**
@@ -1310,24 +1340,47 @@ export async function signOutStaffSession(
   // deleting it is what actually ends the session. Previously only
   // the legacy stackmate_session cookie fed this delete, so a failed
   // Better Auth sign-out left the live session untouched.
-  const tokens = new Set(
-    [
-      input.bearerToken?.trim(),
-      extractStackmateSessionCookie(input.cookieHeader),
-      extractBetterAuthSessionToken(input.cookieHeader),
-    ].filter((t): t is string => Boolean(t))
-  );
+  const tokens = extractAllSessionTokens(input.cookieHeader);
+  if (input.bearerToken?.trim()) tokens.add(input.bearerToken.trim());
   if (tokens.size > 0) {
+    // Direct row delete first (round 2): the sessions table is the
+    // authority /me reads through Better Auth, so delete there
+    // explicitly instead of relying solely on the full-state diff
+    // persist noticing the filtered mirror row. The withTransaction
+    // filter below still runs for the in-memory/test store and to
+    // keep the mirror consistent.
+    const drizzleDb = storeSupportsBetterAuth(store)
+      ? drizzleDbOf(store)
+      : null;
+    if (drizzleDb && typeof drizzleDb.delete === "function") {
+      await drizzleDb
+        .delete(baSessions)
+        .where(inArray(baSessions.token, [...tokens]));
+    }
     await store.withTransaction((state) => {
       state.sessions = state.sessions.filter((s) => !tokens.has(s.token));
     });
   }
-  // Always clear both cookie names ourselves — never depend on Better
-  // Auth's Set-Cookie surviving the internal call.
-  for (const name of ["better-auth.session_token", "__Secure-better-auth.session_token"]) {
+  // Always clear every session cookie name ourselves — never depend
+  // on Better Auth's Set-Cookie surviving the internal call. The
+  // __Host- legacy name and the session_data cache cookie are
+  // included: a surviving legacy cookie re-authenticates /me through
+  // the raw-token fallback even after the Better Auth cookie is gone.
+  for (const name of [
+    "better-auth.session_token",
+    "__Secure-better-auth.session_token",
+    "better-auth.session_data",
+    "__Secure-better-auth.session_data",
+    "stackmate_session",
+    "__Host-stackmate_session",
+  ]) {
     if (!setCookie.some((c) => c.startsWith(`${name}=`))) {
+      const secure =
+        name.startsWith("__Secure-") || name.startsWith("__Host-")
+          ? "; Secure"
+          : "";
       setCookie.push(
-        `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${name.startsWith("__Secure-") ? "; Secure" : ""}`
+        `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`
       );
     }
   }
