@@ -5,7 +5,7 @@ name: Deploy Staging
 # A staging deployment is complete only when this workflow and the
 # post-deployment live smoke checks succeed.
 #
-# Order (ADR-0002): verify -> migrations (direct STAGING Supabase URL,
+# Order (ADR-0002): verify -> migrations (session-mode STAGING Supabase URL,
 # NEVER Hyperdrive, NEVER Neon — dropped 2026-12-08) -> deploy API Worker
 # (env staging, with the admin SPA served as static assets from the
 # same Worker so relative /api calls and Better Auth cookies stay
@@ -112,7 +112,7 @@ jobs:
           pnpm run build
 
   migrate-staging:
-    name: Apply Forward-Only PostgreSQL Migrations (Direct Staging Supabase URL)
+    name: Apply Forward-Only PostgreSQL Migrations (Session-Mode Staging Supabase URL)
     needs: verify
     runs-on: ubuntu-latest
     environment: staging
@@ -134,45 +134,21 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Guard STAGING_DIRECT_DATABASE_URL (must be set, direct Supabase, never Hyperdrive, never Neon)
-        # Migrations use the DIRECT staging Supabase connection, NEVER
-        # Hyperdrive (Hyperdrive transaction pooling breaks DDL
-        # advisory locks), NEVER the Supabase transaction pooler
-        # (port 6543), and NEVER Neon (dropped 2026-12-08). The
-        # migrate runner itself also fails closed when the URL is
-        # unset or points at Neon; this guard additionally rejects a
-        # Hyperdrive/Neon/transaction-pooler URL pasted into the
-        # secret by mistake. The secret value is never printed.
+      - name: Guard STAGING_DIRECT_DATABASE_URL (session-mode Supabase, never Hyperdrive/Neon/transaction pooler)
+        # Migrations + pre-deploy backup use a SESSION-MODE Supabase
+        # connection: direct db.<ref>.supabase.co:5432 OR session
+        # pooler *.pooler.supabase.com:5432 (Supavisor session mode).
+        # The session pooler is the IPv4 option and is REQUIRED from
+        # GitHub Actions (no IPv6; direct host is IPv6-only — Deploy
+        # Staging run 48060749047 failed ENETUNREACH 2026-12-08).
+        # NEVER Hyperdrive / transaction pooler 6543 (breaks DDL
+        # advisory locks), NEVER Neon (dropped 2026-12-08). Guard
+        # logic + tests: scripts/migration-url-guard.mjs. The secret
+        # value is never printed.
         env:
-          STAGING_DIRECT_DATABASE_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
-        run: |
-          if [ -z "$STAGING_DIRECT_DATABASE_URL" ]; then
-            echo "ERROR: secrets.STAGING_DIRECT_DATABASE_URL is not set. Add the direct (session-mode) staging Supabase connection string to the staging environment secrets."
-            exit 1
-          fi
-          case "$STAGING_DIRECT_DATABASE_URL" in
-            *[Hh]yperdrive*)
-              echo "ERROR: STAGING_DIRECT_DATABASE_URL looks like a Hyperdrive URL. Migrations must use the direct Supabase connection string, never Hyperdrive."
-              exit 1
-              ;;
-          esac
-          case "$STAGING_DIRECT_DATABASE_URL" in
-            *neon.tech*)
-              echo "ERROR: STAGING_DIRECT_DATABASE_URL points at Neon, which was dropped 2026-12-08. Update the secret to the direct staging Supabase connection string."
-              exit 1
-              ;;
-            *:6543/*|*:6543\?*)
-              echo "ERROR: STAGING_DIRECT_DATABASE_URL uses the Supabase transaction pooler (port 6543). Migrations need the direct/session-mode connection for advisory locks."
-              exit 1
-              ;;
-            *supabase.co*|*pooler.supabase.com*)
-              ;;
-            *)
-              echo "ERROR: STAGING_DIRECT_DATABASE_URL does not look like a Supabase connection string. Refusing to migrate an unknown database from the staging workflow."
-              exit 1
-              ;;
-          esac
-          echo "STAGING_DIRECT_DATABASE_URL is set, is a Supabase URL, and is not a Hyperdrive/Neon/transaction-pooler URL."
+          GUARD_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+          GUARD_LABEL: STAGING_DIRECT_DATABASE_URL
+        run: node scripts/migration-url-guard.mjs --require-supabase
 
       - name: Verify migration journal and SQL checksums
         run: pnpm run db:check
