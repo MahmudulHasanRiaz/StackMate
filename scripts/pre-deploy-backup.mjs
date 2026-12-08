@@ -14,7 +14,9 @@
  * snapshot is exactly what this step exists to prevent.
  *
  * Env:
- *   DATABASE_MIGRATION_URL / DATABASE_URL  direct DB connection (required)
+ *   DATABASE_MIGRATION_URL / DATABASE_URL  session-mode DB connection
+ *                           (required; Supabase direct :5432 or
+ *                           session pooler *.pooler.supabase.com:5432)
  *   CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID  for wrangler R2 upload
  *   BACKUP_R2_BUCKET        default stackmate-private-assets
  *   BACKUP_ENCRYPTION_PASSWORD  optional; when set the pre-deploy
@@ -30,14 +32,16 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { checkMigrationUrl } from "./migration-url-guard.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const connectionString =
   process.env.DATABASE_MIGRATION_URL || process.env.DATABASE_URL;
-if (!connectionString) {
-  console.error(
-    "ERROR: DATABASE_MIGRATION_URL or DATABASE_URL is required for the pre-deploy backup."
-  );
+const guardError = checkMigrationUrl(connectionString, {
+  label: "DATABASE_MIGRATION_URL/DATABASE_URL (pre-deploy backup)",
+});
+if (guardError) {
+  console.error(guardError);
   process.exit(1);
 }
 const bucket = process.env.BACKUP_R2_BUCKET || "stackmate-private-assets";
