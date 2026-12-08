@@ -182,3 +182,43 @@
 15. **2026-11-22 "finish everything" batch (see PLAN §37) — CLOSED 2026-11-23 00:48:** (a) Site name on order detail — DTO + SPA render. (b) SMTP length caps (422 over 253/254/512/160/254). (c) Outbox server `?q=` (4 fields, case-insensitive) + event_key follow-up (see below). (d) Standalone `/refunds` route + Commerce nav. (e) Dashboard ordering beyond 100 rows — newest-first + id tiebreak, server-side. (f) Q2 mechanism found live; visible-validation fix built (autofill hypothesis still untested). (g) Notifications STOPPED — no spec; needs the owner's design call on templates/triggers/recipients/channels. Pushed feat 7a6d31c3 / staging f19cc465 (14 files, SHAs 14/14), LIVE version fe2e6189 (16:04). Live re-test 16:07–16:09: 5/6 PASS (error-fix, site name, /refunds, Q2 validation, dashboard); FAIL: Outbox "purchase" → 0 rows (server filter never matched `event_key`). **Follow-up fix CLOSED 2026-11-23 00:48:** `?q=` also matches `event_key`; feat a7750197 / staging 01694318 (3 files, SHAs 3/3); LIVE version 8cead548 (Ready 1m 29s, Active 100%); live re-test 00:47–00:48 PASS — "purchase" → exactly 1 row (meta_capi.purchase:191806c1…, Simulated), full list 19 rows intact (15 Delivered, 3 Skipped, 1 Simulated), no errors.
 
 16. **Expense Module + P&L Analytics (2026-11-25, see PLAN §38) — BUILT + VERIFIED LOCALLY, NOT pushed / NOT live.** Categories + expenses CRUD (API + Admin UI) with migration 0018 tables, migration 0019 permissions (`expenses.read` / `expenses.manage` / `expense_categories.manage`; finance_manager all three, support_staff + read_only read-only), first-class Drizzle persistence (load query + SyncSpecs — the API worker's lazy in-memory path is replaced), and P&L analytics (derived verified-revenue sales − succeeded refunds, BDT-only, global + product-wise, daily trend table, no chart lib). Local verify 2026-11-25 (Node v24.22.1, local PostgreSQL 16 `stackmate_test`): **vitest 454/454 (54 files)** — expenses 13/13 in-memory + 2/2 Drizzle round-trip (create → reload → update → reload → delete → reload, P&L from reloaded state, migration 0019 grants through loaded roles); tsc clean contracts + db + api + admin; admin vite build exit 0; lint-repo 270 files; check-migrations 83 tables / 20 migrations; wrangler dry-run --env staging exit 0; smoke-check PASS. Fixes found on the way: smoke-script parameter properties (pre-existing), `refundSpec` double `updated_at` (latent, insert-only so never fired), stale permission-count test (v) updated 33→36 / 122→133. **Push pending owner approval; live verify baki** (staging: finance_manager create + reload persistence, P&L totals, read_only 403 on create, category delete 409 while in use; migration 0019 in deploy log).
+
+17. **Audit fix ROUND B — API/auth/integrations (2026-12-08, final audit before production).**
+    Idempotency: one shared dispatcher (canonical hash, actor-bound scopes,
+    24h expiry enforced, 2-min processing lease/recovery); the
+    payments-approvals/sites-credentials copies deleted. Body-shape guards
+    (shared `assertBodyFields`) across sign-in/bootstrap/settings/media/
+    backup lenient bodies → 422 not 500; malformed multipart → 400; error
+    handler logs structured 500s (secret-redacted). Targeted-store allowlist
+    is method-aware. GraphQL: 128KB body cap, alias/field/depth limits,
+    standard error envelope, 2FA gate + CSRF + rate limit, dashboardKpis
+    panels gated by payments/customers/licenses (same gating on REST
+    overview/stream; counts null when gated). Sort/filter strictness:
+    invalid sort/filter → 422, licenses `expires_at` sort +
+    `expiring_within_days` honoured (dashboard), orders payment_status
+    enum. OpenAPI check gated in CI (`check:openapi`, regenerated).
+    Auth: backup redaction covers `encrypted_private_jwk` + jsonb secret
+    scan; license usable-status allowlist (active, or expired-in-grace),
+    entitlement exp capped at license effective expiry; avatar IDOR
+    (own key/own media only); APP_ENV validated, license/checkout secrets
+    ≥32 chars in staging/production; customer.website http(s)/bare-domain
+    only. **Legacy handler deleted**: `app-legacy.ts` + `HONO_ENABLED`
+    flag removed — Hono is live-verified on staging (sign-in/sign-out/
+    dashboard/orders/customers), rollback no longer needed.
+    **Role policy unchanged (Boss decision, documented only)**:
+    `backups.manage` / `users.manage` grants were NOT changed in this round.
+    Integrations: cron lease atomic via unique partial index (migration
+    0031) + release-by-id + fail-closed; outbox claim lease 15min +
+    `locked_by` ownership on terminal writes + manual dispatch lease;
+    per-endpoint delivery recorded before retry (retry skips delivered
+    endpoints); SSRF DoH filters A/AAAA (CNAME-safe); webhook redirects
+    never re-POST signed body cross-origin; CAPI rejected = terminal
+    dead-letter, failed = retryable; reminder catch-up grace 3 days
+    (latest offset only, deduped); backup failure retries next tick,
+    next-run shows "now" when due; SMTP CRLF strip + RFC2047; integration
+    credential `expires_at` enforced (column existed, load mapping dropped
+    it — fixed), signature verified before scope; evidence order-binding
+    (object-key prefix) + reuse rejection + 5MB cap + per-order rate;
+    approval re-checks cancelled/refunded; TrxID duplicate scope
+    per-provider at claim and approval; media/avatar cache
+    immutable → must-revalidate.

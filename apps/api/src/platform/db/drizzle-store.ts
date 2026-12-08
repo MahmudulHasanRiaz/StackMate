@@ -3141,7 +3141,7 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
        FROM integrated_sites` },
     { key: "credentials", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, integrated_site_id, key_id, credential_type, secret_hash,
             secret_ciphertext, encryption_key_version, scopes, status,
-            created_at, revoked_at, last_used_at
+            created_at, expires_at, revoked_at, last_used_at
        FROM site_credentials` },
     { key: "nonces", orderBy: "t.created_at ASC, t.credential_id ASC, t.nonce ASC", sql: `SELECT credential_id, nonce, expires_at, created_at FROM request_nonces` },
     { key: "attributions", orderBy: null, sql: `SELECT order_id, utm_source, utm_medium, utm_campaign, utm_content,
@@ -3760,6 +3760,7 @@ async function loadStateInternalImpl(
       "active"
     ),
     created_at: reqIso(row, "created_at", "site_credentials"),
+    expires_at: iso(row, "expires_at"),
     revoked_at: iso(row, "revoked_at"),
     last_used_at: iso(row, "last_used_at"),
   }));

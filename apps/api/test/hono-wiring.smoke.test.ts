@@ -15,10 +15,9 @@
  *    (middleware chain + route + store): bootstrap super admin, sign
  *    in, GET /api/v1/admin/me → 200 with the user.
  * 3. Unknown route → 404 NOT_FOUND envelope (Hono notFound).
- * 4. The HONO_ENABLED rollback flag switches implementations:
- *    POST /api/v1/graphql (unauthenticated) is 401 on the Hono path
- *    (the route exists, auth required) and 404 on the legacy path
- *    (the old handler has no GraphQL route).
+ * 4. POST /api/v1/graphql (unauthenticated) is 401 — the Hono
+ *    GraphQL route exists and requires auth. (The legacy handler +
+ *    HONO_ENABLED flag were deleted in audit Round B.)
  * 5. (Informational) per-request Hono app creation cost, logged —
  *    the wiring creates a Hono app per fetch call (the entrypoint
  *    already creates the app per request); this measures that cost.
@@ -130,27 +129,12 @@ describe("Hono wiring — live path goes through Hono", () => {
     assert.match(res.body.error.message, /not found/i);
   });
 
-  it("HONO_ENABLED flag switches implementations (GraphQL exists only on Hono)", async () => {
-    // Default (Hono ON): the GraphQL route exists — unauthenticated
-    // is 401 (route found, auth required).
-    const honoRes = await apiRequest("/api/v1/graphql", {
+  it("GraphQL route exists on the Hono path (unauthenticated is 401)", async () => {
+    const res = await apiRequest("/api/v1/graphql", {
       method: "POST",
       body: { query: "{ __typename }" },
     });
-    assert.equal(honoRes.status, 401, JSON.stringify(honoRes.body));
-    // Legacy (HONO_ENABLED=0): the old handler has no GraphQL route.
-    const legacyEnv = resolveRuntimeConfig({
-      APP_ENV: "test",
-      SETUP_TOKEN: TEST_SETUP_TOKEN,
-      HONO_ENABLED: "0",
-    });
-    const legacyRes = await apiRequest("/api/v1/graphql", {
-      method: "POST",
-      body: { query: "{ __typename }" },
-      env: legacyEnv,
-    });
-    assert.equal(legacyRes.status, 404, JSON.stringify(legacyRes.body));
-    assert.equal(legacyRes.body.error.code, "NOT_FOUND");
+    assert.equal(res.status, 401, JSON.stringify(res.body));
   });
 
   it("site key alone on an admin route is 403 (not 401) — public keys never authenticate admin", async () => {

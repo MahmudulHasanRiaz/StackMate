@@ -102,14 +102,6 @@ export interface StackMateBindings {
    * resolveRuntimeConfig throws otherwise (fail-closed at boot).
    */
   SETUP_TOKEN?: string | undefined;
-  /**
-   * Hono wiring rollback flag (temporary, Hono migration).
-   * When explicitly "0" or "false" the Worker entrypoint falls back to
-   * the pre-Hono handler (apps/api/src/app-legacy.ts). Default (unset
-   * or any other value) is Hono ON. Delete with app-legacy.ts after
-   * the Hono path is live-verified.
-   */
-  HONO_ENABLED?: string | undefined;
   LICENSE_SIGNING_PRIVATE_JWK?: string | undefined;
   LICENSE_SIGNING_PUBLIC_JWK?: string | undefined;
   LICENSE_SIGNING_KEY_ID: string;
@@ -132,7 +124,13 @@ export interface StackMateBindings {
 }
 
 export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): StackMateBindings {
-  const appEnv = (rawEnv.APP_ENV ?? process.env.APP_ENV ?? "local") as StackMateBindings["APP_ENV"];
+  const appEnvRaw = rawEnv.APP_ENV ?? process.env.APP_ENV ?? "local";
+  if (!["local", "test", "staging", "production"].includes(appEnvRaw)) {
+    // An unrecognised APP_ENV (e.g. "prod") must never fall through
+    // to the local dev-secret defaults.
+    throw new Error(`APP_ENV '${appEnvRaw}' is invalid. Use local, test, staging, or production.`);
+  }
+  const appEnv = appEnvRaw as StackMateBindings["APP_ENV"];
   const isProd = appEnv === "production" || appEnv === "staging";
 
   // H-7: APP_ENV defaults to "local" — which silently enables the
@@ -193,8 +191,11 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
     if (!encryptionKeyV1 || encryptionKeyV1.length < 32) {
       throw new Error("ENCRYPTION_KEY_V1 must be set in staging/production.");
     }
-    if (!licenseVerifierSecret || !checkoutTokenSecret) {
-      throw new Error("LICENSE_VERIFIER_SECRET and CHECKOUT_TOKEN_SECRET must be set in staging/production.");
+    if (!licenseVerifierSecret || licenseVerifierSecret.length < 32) {
+      throw new Error("LICENSE_VERIFIER_SECRET must be set and at least 32 characters in staging/production.");
+    }
+    if (!checkoutTokenSecret || checkoutTokenSecret.length < 32) {
+      throw new Error("CHECKOUT_TOKEN_SECRET must be set and at least 32 characters in staging/production.");
     }
     // A-09: the URL vars are validated HERE, at boot/config time —
     // never per-request. A staging/production deploy that still
@@ -275,7 +276,6 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
     LICENSE_VERIFIER_SECRET: licenseVerifierSecret,
     CHECKOUT_TOKEN_SECRET: checkoutTokenSecret,
     SETUP_TOKEN: setupToken || undefined,
-    HONO_ENABLED: rawEnv.HONO_ENABLED ?? process.env.HONO_ENABLED,
     LICENSE_SIGNING_PRIVATE_JWK:
       rawEnv.LICENSE_SIGNING_PRIVATE_JWK ?? process.env.LICENSE_SIGNING_PRIVATE_JWK,
     LICENSE_SIGNING_PUBLIC_JWK:
@@ -293,13 +293,3 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
   };
 }
 
-/**
- * True unless HONO_ENABLED is explicitly "0" or "false".
- * Default is Hono ON. Temporary rollback switch for the Hono
- * migration (see apps/api/src/app.ts) — delete with app-legacy.ts
- * after the Hono path is live-verified.
- */
-export function isHonoEnabled(env: StackMateBindings): boolean {
-  const v = env.HONO_ENABLED?.trim().toLowerCase();
-  return v !== "0" && v !== "false";
-}

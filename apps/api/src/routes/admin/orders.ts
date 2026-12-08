@@ -15,7 +15,7 @@
  * envelope mapping.
  */
 
-import { formatDisplayDateDDMMYYYY } from "../../../../../packages/contracts/src/index.ts";
+import { formatDisplayDateDDMMYYYY, ORDER_PAYMENT_STATUSES } from "../../../../../packages/contracts/src/index.ts";
 import { AppError } from "../../shared/errors.ts";
 import { assertStaffPermissionAudited } from "../../modules/identity/service.ts";
 import { listOrders } from "../../modules/orders/list.ts";
@@ -24,7 +24,7 @@ import { computeOrderPaid, computeOrderRemaining } from "../../modules/customers
 import { cancelOrderByAdmin, completeOrderByAdmin, createOrderByAdmin } from "../../modules/commerce/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
-import { collectionResponse, jsonResponse, parseListQuery, parseTimestampSort, readJsonBody, readJsonBodyLenient } from "../../shared/http.ts";
+import { collectionResponse, jsonResponse, parseListQuery, parseEnumFilter, parseTimestampSort, readJsonBody, assertBodyFields, readJsonBodyLenient } from "../../shared/http.ts";
 import { runIdempotentCommand } from "../../shared/idempotency.ts";
 
 export function registerAdminOrdersRoutes(app: Hono<AppEnv>): void {
@@ -41,11 +41,15 @@ export function registerAdminOrdersRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "orders.read", requestId);
-    const statusFilter = url.searchParams.get("payment_status");
+    const statusFilter = parseEnumFilter(url.searchParams, "payment_status", ORDER_PAYMENT_STATUSES);
     // H-03: ?open_only=true narrows to orders with a balance due
     // (remaining > 0 from verified payments) — the payment-review
     // order picker. Unknown params are ignored.
-    const openOnly = url.searchParams.get("open_only") === "true";
+    const openOnlyRaw = url.searchParams.get("open_only");
+    if (openOnlyRaw !== null && openOnlyRaw !== "true" && openOnlyRaw !== "false") {
+      throw new AppError("VALIDATION_ERROR", "open_only must be true or false.", 422);
+    }
+    const openOnly = openOnlyRaw === "true";
     const { q, limit, page } = parseListQuery(url.searchParams);
     const { items, total } = await listOrders(store, {
       q,
@@ -204,7 +208,7 @@ export function registerAdminOrdersRoutes(app: Hono<AppEnv>): void {
     // M-9: the mutation maps to its write permission at the
     // dispatcher (audited variant, so a denial is recorded).
     await assertStaffPermissionAudited(store, principal, "orders.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as { reason?: string };
+    const body = assertBodyFields(await readJsonBodyLenient(c), { reason: "string" }) as { reason?: string };
     const cancelled = await cancelOrderByAdmin(
       store,
       principal,

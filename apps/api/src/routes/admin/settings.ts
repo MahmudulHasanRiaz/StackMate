@@ -24,7 +24,7 @@ import { appendAuditLog } from "../../modules/audit/service.ts";
 import { getReminderSettings, saveReminderSettings } from "../../modules/reminders/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
-import { jsonResponse, readJsonBody, readJsonBodyLenient } from "../../shared/http.ts";
+import { assertBodyFields, jsonResponse, readJsonBody, readJsonBodyLenient } from "../../shared/http.ts";
 
 function requireMediaDb(store: StackMateDataStore) {
   const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
@@ -64,10 +64,9 @@ export function registerAdminSettingsRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as {
-      driver?: "r2" | "local";
-      local_path?: string | null;
-    };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      driver: "string", local_path: "string|null",
+    }) as { driver?: "r2" | "local"; local_path?: string | null };
     const saved = await saveStorageSettings(requireMediaDb(store), body);
     await store
       .withTransaction((state) => {
@@ -113,7 +112,9 @@ export function registerAdminSettingsRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = await readJsonBody(c);
+    const body = assertBodyFields(await readJsonBody(c), {
+      due_offsets_days: "array", overdue_offsets_days: "array", overdue_enabled: "boolean",
+    });
     const db = (store as unknown as { drizzleDb?: unknown }).drizzleDb as
       | Parameters<typeof saveReminderSettings>[0]
       | undefined;

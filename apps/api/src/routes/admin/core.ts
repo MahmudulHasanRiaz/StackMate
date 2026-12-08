@@ -91,6 +91,10 @@ export function registerAdminCoreRoutes(app: Hono<AppEnv>): void {
           );
         }
         if (body.avatar_url.startsWith("avatars/")) {
+          // IDOR guard: only the caller's OWN avatar objects.
+          if (!body.avatar_url.startsWith(`avatars/${principal.user.id}/`)) {
+            throw new AppError("FORBIDDEN", "Avatar key does not belong to you.", 403);
+          }
           key = body.avatar_url;
         } else {
           const mediaMatch = body.avatar_url.match(
@@ -106,6 +110,12 @@ export function registerAdminCoreRoutes(app: Hono<AppEnv>): void {
           const asset = store.state.media_assets.find((a) => a.id === mediaMatch[1]);
           if (!asset) {
             throw new AppError("NOT_FOUND", "Media asset not found.", 404);
+          }
+          // IDOR guard: only own uploads, unless media.manage.
+          if (asset.uploaded_by_user_id !== principal.user.id &&
+              !principal.roles.includes("super_admin") &&
+              !principal.permissions.includes("media.manage")) {
+            throw new AppError("FORBIDDEN", "Media asset does not belong to you.", 403);
           }
           if (!asset.mime_type.startsWith("image/")) {
             throw new AppError("VALIDATION_ERROR", "Avatar must be an image.", 422);
@@ -198,7 +208,7 @@ export function registerAdminCoreRoutes(app: Hono<AppEnv>): void {
     // itself only reads one user row + one object.)
     const etag = `"${createHash("sha256").update(key, "utf8").digest("hex")}"`;
     const avatarHeaders: Record<string, string> = {
-      "Cache-Control": "private, max-age=3600, immutable",
+      "Cache-Control": "private, max-age=0, must-revalidate",
       "X-Content-Type-Options": "nosniff",
       ETag: etag,
     };

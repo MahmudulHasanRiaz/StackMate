@@ -24,7 +24,7 @@ import { createInvoiceForOrderByAdmin, voidInvoiceByAdmin } from "../../modules/
 import { updateInstallmentByAdmin } from "../../modules/payments/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
-import { collectionResponse, jsonResponse, parseListQuery, readJsonBody, readJsonBodyLenient } from "../../shared/http.ts";
+import { collectionResponse, jsonResponse, parseListQuery, readJsonBody, assertBodyFields, readJsonBodyLenient } from "../../shared/http.ts";
 
 export function registerAdminInvoicesRoutes(app: Hono<AppEnv>): void {
   app.get("/api/v1/admin/invoices", async (c) => {
@@ -187,7 +187,7 @@ export function registerAdminInvoicesRoutes(app: Hono<AppEnv>): void {
     // M-9: the mutation maps to its write permission at the
     // dispatcher (audited variant, so a denial is recorded).
     await assertStaffPermissionAudited(store, principal, "orders.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as { reason?: string };
+    const body = assertBodyFields(await readJsonBodyLenient(c), { reason: "string" }) as { reason?: string };
     const voided = await voidInvoiceByAdmin(
       store,
       principal,

@@ -210,19 +210,48 @@ class SmtpLineReader {
   }
 }
 
+
+/** Strip CR/LF/control chars so a header value can never inject
+ * extra headers (Round B). */
+export function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** RFC 2047 encoded-word for non-ASCII header text (UTF-8 B-encoding,
+ * chunked so each encoded word stays within 75 chars). */
+export function encodeHeaderText(value: string): string {
+  const clean = sanitizeHeaderValue(value);
+  if (/^[\x20-\x7e]*$/.test(clean)) return clean;
+  const bytes = new TextEncoder().encode(clean);
+  const words: string[] = [];
+  // 45 raw bytes -> 60 base64 chars; word = "=?UTF-8?B?" + 60 + "?=" = 72.
+  for (let i = 0; i < bytes.length; i += 45) {
+    let binary = "";
+    for (const b of bytes.subarray(i, i + 45)) binary += String.fromCharCode(b);
+    words.push(`=?UTF-8?B?${btoa(binary)}?=`);
+  }
+  return words.join("\r\n ");
+}
+
+/** Envelope/header address: no whitespace, brackets or CRLF, ever. */
+export function sanitizeAddress(value: string): string {
+  return value.replace(/[\s<>\r\n\u0000-\u001f\u007f]+/g, "");
+}
+
 function buildMimeMessage(message: SmtpMessage): string {
   // SMTP DATA is CRLF-delimited: normalize any bare LF in the body
   // first, otherwise dot-stuffing (which splits on CRLF) misses a
   // line that starts with a dot after a bare LF.
   const text = message.text.replace(/\r\n/g, "\n").replace(/\n/g, CRLF);
   const html = message.html?.replace(/\r\n/g, "\n").replace(/\n/g, CRLF);
+  const fromAddress = sanitizeAddress(message.from);
   const from = message.fromName
-    ? `${message.fromName} <${message.from}>`
-    : message.from;
+    ? `${encodeHeaderText(message.fromName)} <${fromAddress}>`
+    : fromAddress;
   const headers = [
     `From: ${from}`,
-    `To: ${message.to}`,
-    `Subject: ${message.subject}`,
+    `To: ${sanitizeAddress(message.to)}`,
+    `Subject: ${encodeHeaderText(message.subject)}`,
     "MIME-Version: 1.0",
   ];
   if (!html) {
@@ -412,8 +441,8 @@ export async function sendMailViaSmtp(
         await expect(base64(config.password), [235]);
       }
 
-      await expect(`MAIL FROM:<${message.from}>`, [250]);
-      await expect(`RCPT TO:<${message.to}>`, [250]);
+      await expect(`MAIL FROM:<${sanitizeAddress(message.from)}>`, [250]);
+      await expect(`RCPT TO:<${sanitizeAddress(message.to)}>`, [250]);
       await expect("DATA", [354]);
       const data = `${dotStuff(buildMimeMessage(message))}${CRLF}.${CRLF}`;
       // Bounded DATA write (was unbounded — same hang class as commands).

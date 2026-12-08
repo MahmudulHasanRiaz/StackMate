@@ -204,8 +204,19 @@ function buildSignedEntitlementToken(
 
   const activeCount = license.activations.filter((a) => a.status === "active").length;
   const nowSec = Math.floor(Date.now() / 1000);
-  const expSec = nowSec + ttlSeconds;
-  const refreshSec = nowSec + Math.floor(ttlSeconds / 2);
+  // Entitlement exp is capped at the license's effective expiry
+  // (grace_until when later, else expires_at) — a token must never
+  // outlive the license it attests.
+  const licenseCapMs = license.grace_until
+    ? new Date(license.grace_until).getTime()
+    : license.expires_at
+      ? new Date(license.expires_at).getTime()
+      : null;
+  const capSec = licenseCapMs !== null && Number.isFinite(licenseCapMs)
+    ? Math.floor(licenseCapMs / 1000)
+    : null;
+  const expSec = capSec !== null ? Math.min(nowSec + ttlSeconds, capSec) : nowSec + ttlSeconds;
+  const refreshSec = Math.min(nowSec + Math.floor(ttlSeconds / 2), expSec);
 
   const claims: EntitlementTokenClaims = {
     iss: issuerUrl,
@@ -269,11 +280,19 @@ function assertLicenseIsUsable(
       403
     );
   }
+  // Allowlist (Round B): only active — or expired-but-in-grace —
+  // licenses are usable. pending/unknown statuses never pass.
   if (license.status === "revoked") {
     throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
   }
   if (license.status === "suspended") {
     throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);
+  }
+  if (license.status !== "active" && license.status !== "expired") {
+    throw new AppError("LICENSE_INVALID", `License status '${license.status}' is not usable.`, 403);
+  }
+  if (license.status === "expired" && !license.expires_at) {
+    throw new AppError("LICENSE_EXPIRED", "This license has expired.", 403);
   }
   if (new Date(license.valid_from).getTime() > nowMs) {
     throw new AppError("LICENSE_NOT_YET_VALID", "This license is not yet valid.", 403);
@@ -603,11 +622,19 @@ export async function validateLicenseInstallationTargeted(
       403
     );
   }
+  // Allowlist (Round B): only active — or expired-but-in-grace —
+  // licenses are usable. pending/unknown statuses never pass.
   if (license.status === "revoked") {
     throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
   }
   if (license.status === "suspended") {
     throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);
+  }
+  if (license.status !== "active" && license.status !== "expired") {
+    throw new AppError("LICENSE_INVALID", `License status '${license.status}' is not usable.`, 403);
+  }
+  if (license.status === "expired" && !license.expires_at) {
+    throw new AppError("LICENSE_EXPIRED", "This license has expired.", 403);
   }
   if (new Date(license.valid_from).getTime() > nowMs) {
     throw new AppError("LICENSE_NOT_YET_VALID", "This license is not yet valid.", 403);

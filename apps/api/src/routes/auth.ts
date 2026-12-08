@@ -27,7 +27,7 @@ import type { StackMateDataStore } from "../platform/db/store.ts";
 import { appendAuditLog } from "../modules/audit/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../types/context.ts";
-import { jsonResponse, jsonResponseWithCookies, readJsonBody, getClientIp, extractBearerToken, setupTokenMatches, assertSameSiteCookieMutation, getBetterAuth } from "../shared/http.ts";
+import { assertBodyFields, jsonResponse, jsonResponseWithCookies, readJsonBody, getClientIp, extractBearerToken, setupTokenMatches, assertSameSiteCookieMutation, getBetterAuth } from "../shared/http.ts";
 import { capTokenAttempts } from "../shared/idempotency.ts";
 
 /**
@@ -106,12 +106,9 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
         404
       );
     }
-    const body = (await readJsonBody(c)) as {
-      name?: string;
-      email?: string;
-      password?: string;
-      setupToken?: string;
-    };
+    const body = assertBodyFields(await readJsonBody(c), {
+      name: "string", email: "string", password: "string", setupToken: "string",
+    }) as { name?: string; email?: string; password?: string; setupToken?: string };
     // L-13(b): a non-string setupToken used to reach
     // setupTokenMatches and throw a bare TypeError (500). A
     // wrong-typed token is simply an invalid token — 403, no hint.
@@ -183,7 +180,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     const method = c.req.method;
     const pathname = url.pathname.replace(/\/+$/, "") || "/";
     const clientIp = getClientIp(request);
-    const body = (await readJsonBody(c)) as { email?: string; password?: string };
+    const body = assertBodyFields(await readJsonBody(c), { email: "string", password: "string" }) as { email?: string; password?: string };
     if (!body.email || !body.password) {
       throw new AppError("VALIDATION_ERROR", "email and password are required.", 422);
     }

@@ -75,7 +75,7 @@ interface AnalyticsOverviewDto {
   currency_code: string;
   total_products: number;
   active_products: number;
-  total_customers: number;
+  total_customers: number | null;
   // F-02: the API nulls these three counts for roles without
   // payments.read (same canSeeRevenue gate as verified_revenue_minor)
   // — the cards below are hidden when null, never shown as 0.
@@ -83,8 +83,8 @@ interface AnalyticsOverviewDto {
   paid_orders: number | null;
   pending_payment_submissions: number | null;
   active_subscriptions: number;
-  active_licenses: number;
-  expired_or_revoked_licenses: number;
+  active_licenses: number | null;
+  expired_or_revoked_licenses: number | null;
   verified_revenue_minor: number | null;
   pending_outbox_events: number;
   // E-11: rendered when the API sends it (the count is not in the
@@ -780,10 +780,10 @@ export function DashboardSection() {
               {overviewData.active_subscriptions}
             </KpiCard>
             <KpiCard label="Active licenses" icon={KeyRound} tone="plain">
-              {overviewData.active_licenses}
+              {overviewData.active_licenses ?? "—"}
             </KpiCard>
             <KpiCard label="Expired/revoked licenses" icon={ShieldAlert} tone="muted">
-              {overviewData.expired_or_revoked_licenses}
+              {overviewData.expired_or_revoked_licenses ?? "—"}
             </KpiCard>
             <KpiCard label="Pending outbox events" icon={Send} tone="soft">
               {overviewData.pending_outbox_events}
@@ -794,9 +794,9 @@ export function DashboardSection() {
               icon={Users}
               tone="plain"
               onClick={() => goTo("/customers")}
-              ariaLabel={`Total customers: ${overviewData.total_customers}. Open customers`}
+              ariaLabel={`Total customers: ${overviewData.total_customers ?? "hidden"}. Open customers`}
             >
-              {overviewData.total_customers}
+              {overviewData.total_customers ?? "—"}
             </KpiCard>
             {overviewData.upcoming_renewals !== undefined &&
             overviewData.upcoming_renewals !== null ? (

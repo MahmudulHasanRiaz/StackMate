@@ -37,7 +37,7 @@ export function twoFactorGate(): MiddlewareHandler<AppEnv> {
     const isTwoFactorAllowedPath =
       method === "GET" && pathname === "/api/v1/admin/me";
     if (
-      pathname.startsWith("/api/v1/admin") &&
+      (pathname.startsWith("/api/v1/admin") || pathname === "/api/v1/graphql") &&
       principal?.two_factor_setup_required &&
       !isTwoFactorAllowedPath
     ) {

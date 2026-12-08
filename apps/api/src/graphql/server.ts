@@ -9,7 +9,8 @@
  * Queries only in v1; mutations stay REST. Resolvers call the SAME
  * service helpers and store reads as the REST handlers in `../app.ts`.
  */
-import { GraphQLError } from "graphql";
+import { GraphQLError, Kind, parse, visit } from "graphql";
+import { createErrorEnvelope } from "../../../../packages/contracts/src/index.ts";
 import { createSchema, createYoga } from "graphql-yoga";
 import { typeDefs } from "./schema.ts";
 import { resolvers, type GraphQLContext } from "./resolvers.ts";
@@ -67,10 +68,62 @@ export function createGraphQLYogaServer(context: GraphQLContext) {
  * default, so the first error's status is lifted onto the response.
  * A successful query (or a partial-data response) keeps 200.
  */
+export const GRAPHQL_MAX_BODY_BYTES = 128 * 1024;
+export const GRAPHQL_MAX_ALIASES = 10;
+export const GRAPHQL_MAX_FIELDS = 200;
+export const GRAPHQL_MAX_DEPTH = 12;
+
+function envelopeError(status: number, code: "PAYLOAD_TOO_LARGE" | "VALIDATION_ERROR", message: string, requestId: string): Response {
+  return new Response(JSON.stringify(createErrorEnvelope(code, message, requestId)), {
+    status, headers: { "Content-Type": "application/json" },
+  });
+}
+
 export async function handleGraphQLRequest(
   request: Request,
   context: GraphQLContext,
 ): Promise<Response> {
+  // M2: body cap + alias/complexity limits BEFORE execution. A
+  // dashboard query is a few KB; 128 KB / 10 aliases / 200 fields /
+  // depth 12 is generous headroom, not a functional limit.
+  const declared = Number(request.headers.get("Content-Length") ?? "0");
+  if (declared > GRAPHQL_MAX_BODY_BYTES) {
+    return envelopeError(413, "PAYLOAD_TOO_LARGE", "GraphQL request body exceeds limit.", context.requestId);
+  }
+  const requestBodyText = await request.clone().text().catch(() => "");
+  if (new TextEncoder().encode(requestBodyText).byteLength > GRAPHQL_MAX_BODY_BYTES) {
+    return envelopeError(413, "PAYLOAD_TOO_LARGE", "GraphQL request body exceeds limit.", context.requestId);
+  }
+  try {
+    const payload: unknown = JSON.parse(requestBodyText);
+    if (Array.isArray(payload)) {
+      return envelopeError(400, "VALIDATION_ERROR", "Batched GraphQL requests are not supported.", context.requestId);
+    }
+    const query = (payload as { query?: unknown } | null)?.query;
+    if (typeof query === "string") {
+      const doc = parse(query);
+      let aliases = 0; let fields = 0; let maxDepth = 0; let depth = 0;
+      visit(doc, {
+        [Kind.FIELD]: {
+          enter(node) {
+            fields += 1;
+            if (node.alias) aliases += 1;
+            depth += 1;
+            maxDepth = Math.max(maxDepth, depth);
+          },
+          leave() { depth -= 1; },
+        },
+      });
+      if (aliases > GRAPHQL_MAX_ALIASES || fields > GRAPHQL_MAX_FIELDS || maxDepth > GRAPHQL_MAX_DEPTH) {
+        return envelopeError(400, "VALIDATION_ERROR",
+          `GraphQL query exceeds complexity limits (aliases ${aliases}/${GRAPHQL_MAX_ALIASES}, fields ${fields}/${GRAPHQL_MAX_FIELDS}, depth ${maxDepth}/${GRAPHQL_MAX_DEPTH}).`,
+          context.requestId);
+      }
+    }
+  } catch {
+    // Malformed JSON / unparseable query: Yoga answers its standard
+    // GraphQL error; the caps above already bounded the work.
+  }
   const yoga = createGraphQLYogaServer(context);
   const yogaResponse = await yoga.fetch(request);
   const bodyText = await yogaResponse.text();

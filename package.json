@@ -22,11 +22,12 @@
     "lint": "node scripts/lint-repo.mjs",
     "format:check": "node scripts/lint-repo.mjs --format-check",
     "test": "node scripts/run-tests.mjs",
-    "check": "node scripts/validate-repo.mjs && node scripts/check-migrations.mjs && node scripts/lint-repo.mjs && node scripts/typecheck.mjs && node scripts/run-tests.mjs",
+    "check": "node scripts/validate-repo.mjs && node scripts/check-migrations.mjs && node scripts/check-openapi.mjs && node scripts/lint-repo.mjs && node scripts/typecheck.mjs && node scripts/run-tests.mjs",
     "build": "node scripts/build-all.mjs",
     "deploy:production": "pnpm --filter @stackmate/api run deploy && pnpm --filter @stackmate/admin run deploy",
     "smoke:check": "node scripts/smoke-check.mjs",
-    "smoke:api": "node scripts/smoke-check.mjs"
+    "smoke:api": "node scripts/smoke-check.mjs",
+    "check:openapi": "node scripts/check-openapi.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

@@ -382,10 +382,10 @@ describe("API-core batch", () => {
     // binding. The dummy connection string is never dialled — the
     // app under test holds the in-memory store.
     const stagingSecrets = {
-      BETTER_AUTH_SECRET: "staging-better-auth-secret-at-least-32-chars",
+      BETTER_AUTH_SECRET: "staging-test-secret-at-least-32-chars!!",
       ENCRYPTION_KEY_V1: "staging-aes-256-gcm-master-key-32-bytes!!",
-      LICENSE_VERIFIER_SECRET: "staging-license-verifier-secret",
-      CHECKOUT_TOKEN_SECRET: "staging-checkout-token-secret",
+      LICENSE_VERIFIER_SECRET: "staging-test-secret-at-least-32-chars!!",
+      CHECKOUT_TOKEN_SECRET: "staging-test-secret-at-least-32-chars!!",
       HYPERDRIVE_NO_CACHE: {
         connectionString: "postgresql://postgres:postgres@127.0.0.1:5432/stackmate_test",
       },
@@ -959,7 +959,7 @@ describe("API-core batch", () => {
       );
       return { status: res.status, body: JSON.parse(await res.text()) };
     };
-    // A non-string setupToken is an invalid token (403), never a 500.
+    // Round B H2: a non-string setupToken is a body-shape 422, never a 500.
     {
       const { s, e, a } = fresh();
       void s;
@@ -969,7 +969,7 @@ describe("API-core batch", () => {
         password: "FreshPass123!",
         setupToken: 12345,
       });
-      assert.equal(res.status, 403, JSON.stringify(res.body));
+      assert.equal(res.status, 422, JSON.stringify(res.body));
     }
     // An invalid email is 422.
     {

@@ -24,7 +24,7 @@ import { assertStaffPermissionAudited, type StaffPrincipal } from "../../modules
 import { appendAuditLog } from "../../modules/audit/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
-import { jsonResponse, readJsonBodyLenient, readCappedMultipartFormData, driverDepsForRequest } from "../../shared/http.ts";
+import { jsonResponse, assertBodyFields, readJsonBodyLenient, readCappedMultipartFormData, driverDepsForRequest } from "../../shared/http.ts";
 
 function requireMediaDb(store: StackMateDataStore) {
   const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
@@ -289,7 +289,7 @@ export function registerAdminMediaRoutes(app: Hono<AppEnv>): void {
       "Content-Disposition": download
         ? `attachment; filename="${safeFilename}"`
         : `inline; filename="${safeFilename}"`,
-      "Cache-Control": "private, max-age=3600, immutable",
+      "Cache-Control": "private, max-age=0, must-revalidate",
       "X-Content-Type-Options": "nosniff",
       "Accept-Ranges": "bytes",
       ETag: content.etag,
@@ -353,11 +353,9 @@ export function registerAdminMediaRoutes(app: Hono<AppEnv>): void {
     }
     const mediaId = c.req.param("id");
     await assertStaffPermissionAudited(store, principal, "media.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as {
-      original_filename?: string;
-      folder?: string;
-      tags?: string[];
-    };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      original_filename: "string", folder: "string|null", tags: "string[]",
+    }) as { original_filename?: string; folder?: string; tags?: string[] };
     const db = requireMediaDb(store);
     let view = mediaViewOf(await requireMediaAsset(db, mediaId));
     const changes: Record<string, unknown> = {};

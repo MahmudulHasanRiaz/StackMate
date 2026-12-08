@@ -99,7 +99,30 @@ export interface BackupManifest {
  * must be re-entered.
  */
 const SECRET_COLUMN_RE =
-  /(^|_)(secret|password|private_key|access_token|refresh_token|id_token)(_|$)|token_hash|ciphertext|backup_codes/i;
+  /(^|_)(secret|password|private_key|private_jwk|access_token|refresh_token|id_token)(_|$)|token_hash|ciphertext|backup_codes|(^|_)encrypted_/i;
+
+/**
+ * Jsonb secret scan: recursively redact values whose KEY looks like
+ * a secret (same regex as columns) inside a jsonb text value, so a
+ * secret nested in payload/configuration/changes never rides along.
+ * Non-JSON text passes through unchanged (it is not jsonb-shaped).
+ */
+export function redactJsonbSecrets(text: string): string {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return text; }
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v !== null && typeof v === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        out[k] = isSecretColumn("", k) ? null : walk(val);
+      }
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(walk(parsed));
+}
 const SECRET_COLUMN_ALLOW_RE = /version|type|prefix|expires|policy|enabled/i;
 export function isSecretColumn(table: string, column: string): boolean {
   if (table === "backup_settings" && column === "encryption_password_ciphertext") return true;
@@ -352,7 +375,8 @@ export async function dumpDatabase(
           if (isSecretColumn(table.name, c.name)) {
             return c.not_null ? `REDACTED-${offset + rowIdx}` : null;
           }
-          return row[c.name] ?? null;
+          const value = row[c.name] ?? null;
+          return value !== null && c.udt === "jsonb" ? redactJsonbSecrets(value) : value;
         })
       );
       await emit(

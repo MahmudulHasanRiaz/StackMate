@@ -83,8 +83,9 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  let parsedBody: unknown;
   try {
-    return JSON.parse(text);
+    parsedBody = JSON.parse(text);
   } catch {
     throw new AppError(
       "VALIDATION_ERROR",
@@ -92,6 +93,10 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  if (parsedBody === null || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+    throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object.", 422);
+  }
+  return parsedBody;
 }
 
 // Lenient variant for handlers that treat a missing/malformed body
@@ -102,7 +107,7 @@ async function readJsonBodyLenient(c: Context<AppEnv>): Promise<any> {
   try {
     return await readJsonBody(c);
   } catch (error) {
-    if (error instanceof AppError && error.code === "PAYLOAD_TOO_LARGE") throw error;
+    if (error instanceof AppError && (error.code === "PAYLOAD_TOO_LARGE" || error.statusCode === 422)) throw error;
     return {};
   }
 }
@@ -156,10 +161,11 @@ export function registerAdminSiteDomainsRoutes(app: Hono<AppEnv>): void {
     // M-9: the mutation maps to its write permission at the
     // dispatcher (audited variant, so a denial is recorded).
     await assertStaffPermissionAudited(store, principal, "integrations.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as {
-      method?: string;
-      reviewer_note?: string;
-    };
+    const body = (await readJsonBodyLenient(c)) as { method?: unknown; reviewer_note?: unknown };
+    if ((body.method !== undefined && typeof body.method !== "string") ||
+        (body.reviewer_note !== undefined && typeof body.reviewer_note !== "string")) {
+      throw new AppError("VALIDATION_ERROR", "method and reviewer_note must be strings.", 422);
+    }
     const updated = await verifySiteDomainByAdmin(
       store,
       principal,

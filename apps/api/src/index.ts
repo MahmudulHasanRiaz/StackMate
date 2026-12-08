@@ -81,7 +81,8 @@ import type { StackMateDataStore } from "./platform/db/store.ts";
  */
 export async function createRequestStore(
   env: StackMateBindings,
-  path?: string
+  path?: string,
+  method?: string
 ): Promise<StackMateDataStore> {
   const connectionString = env.HYPERDRIVE_NO_CACHE.connectionString;
   const opts = {
@@ -93,7 +94,7 @@ export async function createRequestStore(
     encryptionSecret: env.ENCRYPTION_KEY_V1,
     appEnv: env.APP_ENV,
   };
-  const targeted = path ? isTargetedOnlyRoute(path) : null;
+  const targeted = path ? isTargetedOnlyRoute(path, method) : null;
   if (targeted) {
     return DrizzleStore.createTargeted({
       ...opts,
@@ -175,7 +176,7 @@ function createRequestApp() {
     // `ensureRequestStore`) so `createRequestStore` can decide
     // targeted vs full-load per route.
     storeFactory: async (factoryEnv, _ctx, factoryOpts) =>
-      createRequestStore(factoryEnv, factoryOpts?.path),
+      createRequestStore(factoryEnv, factoryOpts?.path, factoryOpts?.method),
   });
 }
 

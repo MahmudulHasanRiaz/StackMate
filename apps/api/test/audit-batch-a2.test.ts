@@ -779,7 +779,7 @@ describe("Audit Batch A2 — dispatcher, lists, dashboard, E routes", () => {
     assert.ok(res.status === 401 || res.status === 403, `status ${res.status}`);
   });
 
-  it("B-07: avatar upload then GET serves ETag + immutable; If-None-Match is 304", async () => {
+  it("B-07: avatar upload then GET serves ETag + revalidate (Round B); If-None-Match is 304", async () => {
     const pngBytes = new Uint8Array([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
     ]);
@@ -797,7 +797,7 @@ describe("Audit Batch A2 — dispatcher, lists, dashboard, E routes", () => {
     assert.equal(got.status, 200);
     const etag = got.headers.get("ETag");
     assert.ok(etag, "ETag present");
-    assert.ok((got.headers.get("Cache-Control") ?? "").includes("immutable"));
+    assert.ok((got.headers.get("Cache-Control") ?? "").includes("must-revalidate"));
     assert.equal(got.headers.get("X-Content-Type-Options"), "nosniff");
     const notModified = await apiRequest("/api/v1/admin/me/avatar", {
       cookie: superCookie,

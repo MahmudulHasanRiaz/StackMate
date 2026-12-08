@@ -310,7 +310,7 @@ export async function ensureRequestStore(
     // `ctx` is not available here (Hono's execution context is not
     // forwarded to middleware), so the second arg stays undefined —
     // the factory type keeps it optional and backward compatible.
-    store = await factory(env, undefined, { path: c.req.path });
+    store = await factory(env, undefined, { path: c.req.path, method: c.req.method });
   } catch (error) {
     console.error(
       "[stackmate] store creation failed",

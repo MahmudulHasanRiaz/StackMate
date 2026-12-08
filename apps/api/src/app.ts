@@ -18,11 +18,9 @@
  *   lifecycle (open lazily, close in `requestStore`'s `finally`) —
  *   this file never closes a Hono-path store itself, so there is no
  *   double-close.
- * - Rollback flag (temporary): `HONO_ENABLED=0` / `false` in env
- *   falls back to the pre-Hono handler (`./app-legacy.ts`, the old
- *   7,952-line app.ts preserved verbatim). Default is Hono ON.
- *   Delete app-legacy.ts + the flag after the Hono path is
- *   live-verified.
+ * - The pre-Hono legacy handler and its HONO_ENABLED rollback flag
+ *   were deleted in audit Round B (Hono live-verified on staging:
+ *   sign-in/sign-out/dashboard/orders/customers).
  * - `scheduled` (cron) does NOT go through Hono — it resolves env +
  *   store, runs `./scheduled.ts` (`runScheduledJobs`), and closes a
  *   factory-created store in `finally`, exactly like the old
@@ -33,7 +31,6 @@ import {
   createSuccessEnvelope,
 } from "../../../packages/contracts/src/index.ts";
 import {
-  isHonoEnabled,
   resolveRuntimeConfig,
   type StackMateBindings,
   type WorkerExecutionContext,
@@ -42,7 +39,6 @@ import { StackMateDataStore } from "./platform/db/store.ts";
 import { isSuperAdminProvisioned } from "./modules/identity/service.ts";
 import { buildStandardHeaders } from "./middleware/shared.ts";
 import { createHonoApp } from "./hono-app.ts";
-import { createStackMateApp as createLegacyStackMateApp } from "./app-legacy.ts";
 import { runScheduledJobs, type ScheduledJobResult } from "./scheduled.ts";
 
 /**
@@ -65,6 +61,8 @@ import { runScheduledJobs, type ScheduledJobResult } from "./scheduled.ts";
 export interface StackMateStoreFactoryOptions {
   /** The request pathname (e.g. "/api/v1/public/catalog"), when known. */
   path?: string;
+  /** The request HTTP method — the targeted allowlist is method-aware (M1). */
+  method?: string;
 }
 
 export type StackMateStoreFactory = (
@@ -153,17 +151,6 @@ export function createStackMateApp(
     return createHonoApp({ env, store: injectedStore! });
   }
 
-  /** Lazily build the pre-Hono (legacy) app — only when the rollback flag is off. */
-  let legacyApp: StackMateAppInstance | undefined;
-  function getLegacyApp(): StackMateAppInstance {
-    if (!legacyApp) {
-      legacyApp = storeFactory
-        ? createLegacyStackMateApp({ storeFactory })
-        : createLegacyStackMateApp(injectedStore!);
-    }
-    return legacyApp;
-  }
-
   /**
    * Fetch entrypoint: env is resolved FIRST and fail-closed — in
    * staging/production resolveRuntimeConfig throws without a database
@@ -172,8 +159,7 @@ export function createStackMateApp(
    * secrets, and that throw propagates here instead of ever serving
    * from a silent in-memory store.
    * The A-10 early paths answer before any store resolution; everything
-   * else delegates to the Hono app (default) or the legacy handler
-   * (HONO_ENABLED=0/false only).
+   * else delegates to the Hono app.
    */
   async function fetchHandler(
     request: Request,
@@ -240,14 +226,8 @@ export function createStackMateApp(
         }
         return earlyResponse({ setup_required: !provisioned });
       } catch {
-        // Fall through to the normal (Hono / legacy) path below.
+        // Fall through to the normal Hono path below.
       }
-    }
-
-    // Rollback flag (temporary): HONO_ENABLED=0/false serves the
-    // pre-Hono handler. Default is Hono ON.
-    if (!isHonoEnabled(env)) {
-      return getLegacyApp().fetch(request, env, ctx);
     }
 
     // Hono path: the middleware chain owns the request-store lifecycle

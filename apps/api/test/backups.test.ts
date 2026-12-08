@@ -170,9 +170,9 @@ describe("backup schedule (Asia/Dhaka)", () => {
     );
   });
 
-  it("next run is the next Dhaka slot", () => {
+  it("next run is the next Dhaka slot (when yesterday's slot already ran)", () => {
     const next = nextBackupRunAt(
-      settings,
+      { ...settings, last_scheduled_run_at: "2026-12-06T21:00:00Z" },
       new Date("2026-12-07T20:00:00Z") // 02:00 Dhaka Dec 8
     );
     assert.equal(next, "2026-12-07T21:00:00.000Z"); // 03:00 Dhaka

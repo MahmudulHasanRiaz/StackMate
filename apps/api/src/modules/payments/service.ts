@@ -599,15 +599,25 @@ export async function submitManualPaymentClaim(
         }
       }
 
-      // Verify evidence asset ownership if attached
+      // Evidence must belong to THIS order (object key prefix),
+      // not merely to the same customer, and must not already be
+      // attached to another live submission.
       if (parsed.evidence_asset_id) {
         const asset = state.uploaded_assets.find((a) => a.id === parsed.evidence_asset_id);
-        if (!asset || asset.owner_customer_id !== order.customer_id) {
+        if (!asset || asset.owner_customer_id !== order.customer_id ||
+            !asset.object_key.startsWith(`payment-evidence/${order.id}/`)) {
           throw new AppError(
             "FORBIDDEN",
             "Attached payment evidence asset does not belong to this order.",
             403
           );
+        }
+        const reused = state.payment_submissions.some(
+          (sub) => sub.proof_asset_id === asset.id &&
+            sub.status !== "rejected" && sub.status !== "cancelled"
+        );
+        if (reused) {
+          throw new AppError("CONFLICT", "This evidence is already attached to another payment submission.", 409);
         }
       }
 
@@ -627,7 +637,9 @@ export async function submitManualPaymentClaim(
           (s) =>
             s.normalized_transaction_reference === normalizedTxn &&
             s.status !== "rejected" &&
-            s.status !== "cancelled"
+            s.status !== "cancelled" &&
+            state.payment_methods.find((m) => m.id === s.payment_method_id)?.provider_id ===
+              method.provider_id
         );
         if (existingSubmissionWithRef) {
           if (existingSubmissionWithRef.status === "approved") {
@@ -791,6 +803,16 @@ export async function approvePaymentSubmissionByStaff(
       throw new AppError(
         "PAYMENT_SUBMISSION_ALREADY_REVIEWED",
         "Associated order is already paid.",
+        409
+      );
+    }
+    // Re-check terminal order states at approval time: an order
+    // cancelled or fully refunded after submission must not be
+    // settled by approving the stale submission.
+    if (order.status === "cancelled" || order.payment_status === "refunded") {
+      throw new AppError(
+        "CONFLICT",
+        `Cannot approve payment for a ${order.status === "cancelled" ? "cancelled" : "refunded"} order.`,
         409
       );
     }
@@ -1766,14 +1788,25 @@ export async function recordManualPaymentClaimByAdmin(
         );
       }
     }
+    // Evidence must belong to THIS order (object key prefix),
+    // not merely to the same customer, and must not already be
+    // attached to another live submission.
     if (parsed.evidence_asset_id) {
       const asset = state.uploaded_assets.find((a) => a.id === parsed.evidence_asset_id);
-      if (!asset || asset.owner_customer_id !== order.customer_id) {
+      if (!asset || asset.owner_customer_id !== order.customer_id ||
+          !asset.object_key.startsWith(`payment-evidence/${order.id}/`)) {
         throw new AppError(
           "FORBIDDEN",
           "Attached payment evidence asset does not belong to this order.",
           403
         );
+      }
+      const reused = state.payment_submissions.some(
+        (sub) => sub.proof_asset_id === asset.id &&
+          sub.status !== "rejected" && sub.status !== "cancelled"
+      );
+      if (reused) {
+        throw new AppError("CONFLICT", "This evidence is already attached to another payment submission.", 409);
       }
     }
     let isoPaymentDate: string | null = null;
@@ -1787,12 +1820,14 @@ export async function recordManualPaymentClaimByAdmin(
     const normalizedTxn = rawTxn ? normalizeTransactionReference(rawTxn) : null;
     let duplicateWarning = false;
     if (normalizedTxn) {
-      const existingSubmissionWithRef = state.payment_submissions.find(
+        const existingSubmissionWithRef = state.payment_submissions.find(
         (s) =>
           s.normalized_transaction_reference === normalizedTxn &&
           s.status !== "rejected" &&
-          s.status !== "cancelled"
-      );
+          s.status !== "cancelled" &&
+          state.payment_methods.find((m) => m.id === s.payment_method_id)?.provider_id ===
+            method.provider_id
+        );
       if (existingSubmissionWithRef) {
         if (existingSubmissionWithRef.status === "approved") {
           throw new AppError(

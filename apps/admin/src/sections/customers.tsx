@@ -1494,7 +1494,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
           {
             label: "Website",
             value: customer.website ? (
-              <a href={customer.website} target="_blank" rel="noreferrer">
+              <a href={/^https?:\/\//i.test(customer.website) ? customer.website : `https://${customer.website}`} target="_blank" rel="noreferrer">
                 {customer.website}
               </a>
             ) : (
