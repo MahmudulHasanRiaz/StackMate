@@ -5,8 +5,8 @@
   "description": "Centralized product, licensing, subscription and commerce platform",
   "packageManager": "pnpm@12.26.0",
   "engines": {
-    "node": ">=18.20.0",
-    "pnpm": ">=9.0.0"
+    "node": ">=22.12.0",
+    "pnpm": ">=12.0.0"
   },
   "scripts": {
     "validate:repo": "node scripts/validate-repo.mjs",
@@ -29,7 +29,7 @@
     "smoke:api": "node scripts/smoke-check.mjs"
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
+    "@types/node": "26.6.11",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
