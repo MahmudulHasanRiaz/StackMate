@@ -40,7 +40,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Eye, KeyRound } from "lucide-react";
 import { apiRequest, ApiClientError } from "../lib/api-client";
 import { ddmmyyyyToIso, normalizeDateInput } from "../lib/dates";
@@ -199,7 +199,7 @@ export function LicensesSection() {
     return items.filter((l) => l.status === statusFilter);
   }, [query.data, statusFilter]);
 
-  const columns: ColumnDef<LicenseListItem, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<LicenseListItem, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "license_number",

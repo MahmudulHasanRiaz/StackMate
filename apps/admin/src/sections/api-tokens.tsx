@@ -36,7 +36,7 @@ import {
   StatusBadge,
   useConfirm,
 } from "../components/primitives";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 
 /* ------------------------------------------------------------------ */
 /* Inline fetch (api-client.ts pattern — see the file header).         */
@@ -334,7 +334,7 @@ export function ApiTokensSection() {
     }
   };
 
-  const columns: ColumnDef<ApiTokenRow, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<ApiTokenRow, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "name",

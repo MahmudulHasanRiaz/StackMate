@@ -23,7 +23,7 @@
  */
 import { useMemo } from "react";
 import { useRouter, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Eye, RefreshCw } from "lucide-react";
 import { apiRequest } from "../lib/api-client";
 import { detailKey, listKey } from "../lib/query";
@@ -190,7 +190,7 @@ export function SubscriptionsSection() {
     return items.filter((s) => s.status === statusFilter);
   }, [query.data, statusFilter]);
 
-  const columns: ColumnDef<SubscriptionListItem, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<SubscriptionListItem, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "subscription_number",

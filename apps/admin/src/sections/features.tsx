@@ -25,7 +25,7 @@
 import { useEffect, useRef, useState, type FormEvent, useMemo} from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { ListChecks, Plus } from "lucide-react";
 import { FEATURE_VALUE_TYPES } from "../../../../packages/contracts/src/index.ts";
 import { ApiClientError, apiRequest } from "../lib/api-client";
@@ -937,7 +937,7 @@ const archive = useAdminMutation({
     if (ok) archive.mutate(feature);
   }
 
-  const columns: ColumnDef<FeatureDto, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<FeatureDto, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "feature_key",

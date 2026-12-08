@@ -37,7 +37,7 @@
 import { useState, type FormEvent, useMemo} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Plus, Receipt, ShoppingCart } from "lucide-react";
 import { apiRequest, formatMinorMoney } from "../lib/api-client";
 import {
@@ -330,7 +330,7 @@ export function OrdersSection() {
         ? { customerId: rawSearch.customer, leadId: null, productId: null, interest: null }
         : null;
 
-  const columns: ColumnDef<OrderListDto, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<OrderListDto, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "order_number",

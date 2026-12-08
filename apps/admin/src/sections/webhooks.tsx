@@ -35,7 +35,7 @@
  */
 import { useState, type FormEvent, useMemo} from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Eye, FlaskConical, KeyRound, Pencil, Plus, Trash2, Webhook } from "lucide-react";
 import { apiRequest } from "../lib/api-client";
 import { detailKey, listKey } from "../lib/query";
@@ -273,7 +273,7 @@ export function WebhooksSection() {
     if (ok) rotateSecret.mutate(endpoint.id);
   };
 
-  const columns: ColumnDef<WebhookEndpoint, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<WebhookEndpoint, unknown>[] = useMemo(
     () => [
       {
         header: "URL",

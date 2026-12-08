@@ -28,7 +28,7 @@
  */
 import { useState, type FormEvent, useMemo} from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { LifeBuoy, Plus } from "lucide-react";
 import { apiRequest } from "../lib/api-client";
 import { detailKey, listKey } from "../lib/query";
@@ -197,7 +197,7 @@ export function TicketsSection() {
     },
   });
 
-  const columns: ColumnDef<TicketDto, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<TicketDto, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "ticket_number",

@@ -34,7 +34,7 @@
 import { useEffect, useState, type FormEvent, useMemo} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Plus, Tags } from "lucide-react";
 import { PRICE_KINDS, INTERVAL_UNITS } from "../../../../packages/contracts/src/index.ts";
 import { apiRequest, formatDisplayDateDDMMYYYY, formatMinorMoney } from "../lib/api-client";
@@ -877,7 +877,7 @@ export function PackagesSection() {
     statusFilter === "all" ? true : p.status === statusFilter,
   );
 
-  const columns: ColumnDef<PackageDto, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<PackageDto, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "name",

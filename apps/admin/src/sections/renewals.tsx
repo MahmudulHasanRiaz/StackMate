@@ -14,7 +14,7 @@
  */
 import { useState, useMemo} from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { RefreshCw } from "lucide-react";
 import { ApiClientError, formatMinorMoney } from "../lib/api-client";
 import {
@@ -80,7 +80,7 @@ export function RenewalsSection() {
     query.error instanceof ApiClientError &&
     query.error.statusCode === 404;
 
-  const columns: ColumnDef<RenewalRow, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<RenewalRow, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "subscription_number",

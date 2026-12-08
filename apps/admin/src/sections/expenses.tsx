@@ -25,7 +25,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Pencil, Plus, Receipt, Trash2 } from "lucide-react";
 import {
   createExpense,
@@ -433,7 +433,7 @@ export function ExpensesSection() {
     parsed.categoryId || parsed.productId || parsed.from || parsed.to,
   );
 
-  const columns: ColumnDef<Expense, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<Expense, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "expenseDate",
