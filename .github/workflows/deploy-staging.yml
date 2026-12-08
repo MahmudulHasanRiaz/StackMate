@@ -177,6 +177,19 @@ jobs:
       - name: Verify migration journal and SQL checksums
         run: pnpm run db:check
 
+      - name: Pre-deploy automatic backup (blocks deploy on failure)
+        # Boss decision 2026-12-08: a full backup (trigger pre_deploy,
+        # listed + deletable in Settings → Backups, own retention
+        # group) is taken BEFORE migrations. Failure blocks the deploy.
+        # Needs CLOUDFLARE_API_TOKEN with R2 edit permission on the
+        # backup bucket; BACKUP_ENCRYPTION_PASSWORD is optional.
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: node scripts/pre-deploy-backup.mjs
+
       - name: Execute forward-only SQL migrations against STAGING_DIRECT_DATABASE_URL
         # scripts/migrate.mjs: advisory-locked, checksum-verified,
         # transactional per migration; fails closed on checksum

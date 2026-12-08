@@ -14,7 +14,7 @@
  * /settings (e.g. /settings/websites) with its own detail routes;
  * the settings index redirects to the first category.
  */
-import { BarChart3, BookOpen, CreditCard, Globe, HardDrive, KeyRound, Mail, Settings2, ShieldCheck, Webhook, type LucideIcon } from "lucide-react";
+import { BarChart3, BookOpen, CreditCard, DatabaseBackup, Globe, HardDrive, KeyRound, Mail, Settings2, ShieldCheck, Webhook, type LucideIcon } from "lucide-react";
 
 export interface SettingsCategory {
   slug: string;
@@ -59,6 +59,14 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     to: "/settings/storage",
     group: "General",
     permission: "users.manage",
+  },
+  {
+    slug: "backups",
+    label: "Backups",
+    icon: DatabaseBackup,
+    to: "/settings/backups",
+    group: "General",
+    permission: "backups.manage",
   },
   {
     slug: "websites",

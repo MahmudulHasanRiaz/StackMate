@@ -58,7 +58,13 @@ export const API_TOKEN_PREFIX = "stk_";
  * and `api_tokens.manage` (minting/managing other tokens). A token
  * must never be able to escalate itself or others.
  */
-export const API_TOKEN_SCOPES_EXCLUDED = ["users.manage", "api_tokens.manage"];
+// backups.manage (migration 0029) is excluded too: a scoped token must
+// never create/download/restore a full-database backup.
+export const API_TOKEN_SCOPES_EXCLUDED = [
+  "users.manage",
+  "api_tokens.manage",
+  "backups.manage",
+];
 
 const KNOWN_SCOPES = new Set<string>(SEED_PERMISSIONS.map((p) => p.key));
 
