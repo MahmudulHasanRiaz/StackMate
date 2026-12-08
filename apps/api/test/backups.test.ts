@@ -33,7 +33,7 @@ import {
   DEFAULT_BACKUP_SETTINGS,
   type BackupRecord,
 } from "../src/modules/backups/service.ts";
-import { parseBackupFile } from "../src/modules/backups/dump.ts";
+import { dumpDatabase, parseBackupFile } from "../src/modules/backups/dump.ts";
 import {
   decryptBackupBytes,
   encryptBackupBytes,
@@ -366,6 +366,42 @@ describe.skipIf(!DATABASE_URL)("backup round-trip (Postgres)", () => {
   afterAll(async () => {
     await cleanup?.();
   });
+
+  it("dump captures sequence state (called + never-called) from real PG", async () => {
+    // Regression: pg_sequences has sequencename/last_value and no
+    // is_called; the old query failed on real Postgres (deploy run
+    // 48074218479) because this suite never ran in CI.
+    await adminClient.query(
+      `CREATE SEQUENCE IF NOT EXISTS backup_probe_called START 100`
+    );
+    await adminClient.query(`SELECT setval('backup_probe_called', 100, true)`);
+    await adminClient.query(
+      `CREATE SEQUENCE IF NOT EXISTS backup_probe_uncalled START 500`
+    );
+    const chunks: Uint8Array[] = [];
+    await dumpDatabase(store.drizzleDb, async (chunk) => {
+      chunks.push(chunk);
+    });
+    const text = new TextDecoder().decode(
+      Buffer.concat(chunks.map((c) => Buffer.from(c)))
+    );
+    const manifest = JSON.parse(text.split("\n")[0]!);
+    const byName = new Map(
+      (manifest.sequences as Array<{ name: string; last_value: string | null; is_called: boolean }>).map(
+        (s) => [s.name, s]
+      )
+    );
+    assert.deepEqual(byName.get("backup_probe_called"), {
+      name: "backup_probe_called",
+      last_value: "100",
+      is_called: true,
+    });
+    assert.deepEqual(byName.get("backup_probe_uncalled"), {
+      name: "backup_probe_uncalled",
+      last_value: "500",
+      is_called: false,
+    });
+  }, 120_000);
 
   it("backup → mutate → restore from downloaded bytes → data matches", async () => {
     const db = store.drizzleDb;
