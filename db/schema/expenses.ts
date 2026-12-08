@@ -5,6 +5,7 @@ import {
   varchar,
   text,
   integer,
+  bigint,
   boolean,
   date,
   timestamp,
@@ -68,7 +69,7 @@ export const expenses = pgTable(
   "expenses",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    amountMinor: integer("amount_minor").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
     currency: varchar("currency", { length: 3 }).notNull().default("BDT"),
     expenseDate: date("expense_date").notNull(),
     categoryId: uuid("category_id")

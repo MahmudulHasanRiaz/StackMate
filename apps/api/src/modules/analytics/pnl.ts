@@ -42,13 +42,14 @@
  * range is given; for all time, min..max over the sales-completed and
  * expense days actually present (empty when there is no data at all).
  */
-import { isoDateOnlyInTimeZone } from "../../../../../packages/contracts/src/index.ts";
+import {
+  allocateMinorByWeights,
+  isoDateOnlyInTimeZone,
+} from "../../../../../packages/contracts/src/index.ts";
 import type { DatabaseState } from "../../platform/db/store.ts";
 import { AppError } from "../../shared/errors.ts";
-import {
-  isTimestampInOverviewRange,
-  type OverviewRange,
-} from "./overview-range.ts";
+import { type OverviewRange } from "./overview-range.ts";
+import { grossRevenueOrders, refundRevenueEntries } from "./revenue.ts";
 
 export interface ProfitLossByCategory {
   categoryId: string;
@@ -138,30 +139,38 @@ export function computeProfitLoss(
   const inRangeDate = (dateIso: string): boolean =>
     range === null || (dateIso >= range.from && dateIso <= range.to);
 
-  // -- Sales: verified-paid (completed) orders in range ----------------------
-  // completed_at is the verified-paid marker (see header). Null range
-  // matches every completed order, exactly like the dashboard.
-  const completedOrders = state.orders.filter(
-    (o) =>
-      o.completed_at !== null &&
-      o.currency_code === "BDT" &&
-      isTimestampInOverviewRange(o.completed_at, range, timeZone),
-  );
+  // -- Sales: verified-paid (completed) BDT orders in range ------------------
+  // completed_at is the verified-paid marker (see header/revenue.ts).
+  const completedOrders = grossRevenueOrders(state, {
+    range,
+    timeZone,
+    currencyCode: "BDT",
+  });
 
-  // Product share of one order: line_total proportions. Single-item
-  // orders (the common case) contribute their full total exactly.
+  // Product shares of an amount over an order's items, allocated by
+  // line_total weights with largest-remainder reconciliation (B9):
+  // shares always sum to the amount exactly, and a fully-discounted
+  // order (all line totals 0) attributes its total ONCE across its
+  // products (equal weights), never the full total per product.
+  const sharesByProduct = (
+    order: (typeof completedOrders)[number],
+    amountMinor: number,
+  ): Map<string, number> => {
+    const items = order.items ?? [];
+    const parts = allocateMinorByWeights(
+      amountMinor,
+      items.map((i) => i.line_total_minor),
+    );
+    const out = new Map<string, number>();
+    items.forEach((item, idx) => {
+      out.set(item.product_id, (out.get(item.product_id) ?? 0) + (parts[idx] ?? 0));
+    });
+    return out;
+  };
   const productShareOfOrder = (
     order: (typeof completedOrders)[number],
     pid: string,
-  ): number => {
-    const items = order.items ?? [];
-    const matching = items.filter((i) => i.product_id === pid);
-    if (matching.length === 0) return 0;
-    const lineSum = items.reduce((s, i) => s + i.line_total_minor, 0);
-    if (lineSum <= 0) return order.total_minor;
-    const matchSum = matching.reduce((s, i) => s + i.line_total_minor, 0);
-    return Math.round((order.total_minor * matchSum) / lineSum);
-  };
+  ): number => sharesByProduct(order, order.total_minor).get(pid) ?? 0;
 
   const orderSales = (order: (typeof completedOrders)[number]): number =>
     productId ? productShareOfOrder(order, productId) : order.total_minor;
@@ -176,51 +185,27 @@ export function computeProfitLoss(
     0,
   );
 
-  // -- Refunds: succeeded, recorded in range, for a completed order --------
-  const refunds = Array.isArray(state.payment_refunds)
-    ? state.payment_refunds
-    : [];
+  // -- Refunds: succeeded, recorded in range (B4 cross-period) ---------------
+  // The order need only have completed EVER — a February refund of a
+  // January order nets in February. Only the from_order portion nets
+  // against sales; from_credit was never revenue.
   let refundsMinor = 0;
   const refundsByDay = new Map<string, number>();
   const refundsByProduct = new Map<string, number>();
-  for (const refund of refunds) {
-    if (refund.status !== "succeeded") continue;
-    if (!isTimestampInOverviewRange(refund.created_at, range, timeZone)) {
-      continue;
-    }
-    const txn = state.payment_transactions.find(
-      (t) => t.id === refund.payment_transaction_id,
-    );
-    if (!txn) continue;
-    const order = completedOrders.find((o) => o.id === txn.order_id);
-    if (!order) continue;
-    const share = productId
-      ? order.total_minor > 0
-        ? Math.round(
-            (refund.amount_minor * productShareOfOrder(order, productId)) /
-              order.total_minor,
-          )
-        : 0
-      : refund.amount_minor;
-    if (share <= 0) continue;
+  for (const entry of refundRevenueEntries(state, {
+    range,
+    timeZone,
+    currencyCode: "BDT",
+  })) {
+    const shares = sharesByProduct(entry.order, entry.amountMinor);
+    const share = productId ? (shares.get(productId) ?? 0) : entry.amountMinor;
+    if (share === 0 && productId) continue;
     refundsMinor += share;
-    const day = isoDateOnlyInTimeZone(refund.created_at, timeZone);
+    const day = isoDateOnlyInTimeZone(entry.createdAt, timeZone);
     refundsByDay.set(day, (refundsByDay.get(day) ?? 0) + share);
     if (!productId) {
-      // Attribute the refund to the order's products by line share.
-      const items = order.items ?? [];
-      const lineSum = items.reduce((s, i) => s + i.line_total_minor, 0);
-      for (const item of items) {
-        const itemShare =
-          lineSum > 0
-            ? Math.round((refund.amount_minor * item.line_total_minor) / lineSum)
-            : 0;
-        if (itemShare > 0) {
-          refundsByProduct.set(
-            item.product_id,
-            (refundsByProduct.get(item.product_id) ?? 0) + itemShare,
-          );
-        }
+      for (const [pid, itemShare] of shares) {
+        refundsByProduct.set(pid, (refundsByProduct.get(pid) ?? 0) + itemShare);
       }
     }
   }
@@ -310,6 +295,7 @@ export function computeProfitLoss(
     const productIds = new Set([
       ...salesByProduct.keys(),
       ...expensesByProduct.keys(),
+      ...refundsByProduct.keys(),
     ]);
     byProduct = [...productIds]
       .map((pid) => {
@@ -345,7 +331,11 @@ export function computeProfitLoss(
   if (range !== null) {
     trendDays = eachDay(range.from, range.to);
   } else {
-    const allDays = [...salesByDay.keys(), ...expensesByDay.keys()].sort();
+    const allDays = [
+      ...salesByDay.keys(),
+      ...expensesByDay.keys(),
+      ...refundsByDay.keys(),
+    ].sort();
     trendDays =
       allDays.length === 0 ? [] : eachDay(allDays[0]!, allDays[allDays.length - 1]!);
   }

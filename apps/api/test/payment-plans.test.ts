@@ -136,11 +136,22 @@ describe.skipIf(!DATABASE_URL)("payments — plans, partials, credit", () => {
     assert.equal(computeOrderPaid(store.state, orderId), 30000);
     assert.equal(computeOrderRemaining(store.state, store.state.orders.find((o) => o.id === orderId)!), 70000);
     const fin = computeCustomerFinancials(store.state, customerId);
+    // B3: top level is the BDT-labelled view; by_currency breaks out
+    // every currency (never a cross-currency sum).
     assert.deepEqual(fin, {
+      currency_code: "BDT",
       total_billed_minor: 100000,
       total_paid_minor: 30000,
       total_due_minor: 70000,
       credit_balance_minor: 0,
+      by_currency: {
+        BDT: {
+          total_billed_minor: 100000,
+          total_paid_minor: 30000,
+          total_due_minor: 70000,
+          credit_balance_minor: 0,
+        },
+      },
     });
   });
 

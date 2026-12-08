@@ -7,6 +7,15 @@
 > or self-hosted Postgres). Neon mentions below are historical record;
 > current truth: ADR-0005 amendment 2026-12-08 + `apps/api/wrangler.jsonc`.
 
+> **Money/calculations audit fix round A (2026-12-08, branch
+> `feat/money-calculations-audit-fix`):** B1–B10 fixed per ADR-0014 —
+> per-currency credit (migration 0030), setup fee once per line,
+> renewal recurring-only, revenue net of refunds in the refund period
+> (Dhaka days), activation limit × quantity, admin estimate/currency
+> registry, GraphQL `MinorUnits` scalar, expenses bigint. Failing-first
+> tests in `apps/api/test/money-calculations-audit.test.ts`. CI-gated
+> merge to staging; no production deploy in this round.
+>
 > This file replaced the ZIP's false "Stages 0–10 complete/verified" claim on
 > 2026-11-15. Every status below is grounded in a command actually run on
 > branch `feat/stackmate-full-implementation` (see "Verification evidence").

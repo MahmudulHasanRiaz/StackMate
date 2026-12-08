@@ -19,7 +19,7 @@ import {
   createSuccessEnvelope,
   formatDisplayDateTimeDDMMYYYY,
 } from "../../../../../packages/contracts/src/index.ts";
-import { computeOrderRemaining } from "../../modules/customers/service.ts";
+import { computeOrderRemaining, getCreditBalanceMinor } from "../../modules/customers/service.ts";
 
 // --- HTTP plumbing copied from app.ts handleRequest (closures there) ---
 
@@ -185,7 +185,7 @@ export function registerAdminPaymentSubmissionsRoutes(app: Hono<AppEnv>): void {
       // amount and the customer's credit balance to offer
       // apply-credit explicitly (never silent).
       order_remaining_minor: order ? computeOrderRemaining(store.state, order) : null,
-      customer_credit_balance_minor: customer?.credit_balance_minor ?? 0,
+      customer_credit_balance_minor: customer && order ? getCreditBalanceMinor(customer, order.currency_code) : 0,
       customer_name: customer?.name ?? null,
       payment_method_name: methodRec?.display_name ?? null,
       submitted_date_display: formatDisplayDateTimeDDMMYYYY(

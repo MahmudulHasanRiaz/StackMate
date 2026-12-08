@@ -40,6 +40,7 @@ import { decryptSecretAtRest, sha256Hex } from "../../platform/crypto/index.ts";
 import { AppError } from "../../shared/errors.ts";
 import type { TrackingConfigRecord } from "../../platform/db/store.ts";
 import { normalizePhoneE164 } from "../customers/service.ts";
+import { minorToMajorNumber } from "../../../../../packages/contracts/src/index.ts";
 
 export const META_CAPI_MAX_ATTEMPTS = 3;
 const META_CAPI_TIMEOUT_MS = 10_000;
@@ -150,7 +151,13 @@ function buildCustomData(customData: MetaCapiEventInput["custom_data"]): Record<
   // StackMate stores money in integer minor units; Meta expects major
   // units. Convert only when the caller stored value_minor.
   if (out.value === undefined && typeof out.value_minor === "number") {
-    out.value = out.value_minor / 100;
+    // Exponent-aware (B10): JPY minor = major, BDT/USD divide by 100.
+    const currency = typeof out.currency === "string" ? out.currency : "BDT";
+    try {
+      out.value = minorToMajorNumber(out.value_minor, currency);
+    } catch {
+      out.value = out.value_minor / 100;
+    }
   }
   delete out.value_minor;
   return out;

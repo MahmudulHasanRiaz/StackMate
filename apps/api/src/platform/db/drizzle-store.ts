@@ -3095,7 +3095,7 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             uploaded_by_user_id, created_at, updated_at
        FROM media_assets` },
     { key: "customers", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, customer_number, customer_type, name, email, normalized_email,
-            phone, normalized_phone, whatsapp, credit_balance_minor,
+            phone, normalized_phone, whatsapp, credit_balance_minor, credit_balances,
             company_name, website, country_code, status,
             registration_source, notes, created_at, updated_at
        FROM customers` },
@@ -3158,6 +3158,7 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             package_version_snapshot, price_kind_snapshot,
             interval_unit_snapshot, interval_count_snapshot,
             activation_limit_snapshot, quantity, unit_amount_minor,
+            setup_fee_minor,
             line_subtotal_minor, line_discount_minor, line_tax_minor,
             line_total_minor, currency_code, created_at
        FROM order_items` },
@@ -3186,7 +3187,7 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             ${caps.subscriptionsUnitAmount ? ", unit_amount_minor" : ""}
        FROM subscriptions` },
     { key: "invoiceItems", orderBy: "t.invoice_id, t.created_at ASC, t.id ASC", sql: `SELECT id, invoice_id, description_snapshot, quantity,
-            unit_amount_minor, line_amount_minor, currency_code, created_at
+            unit_amount_minor, line_amount_minor, tax_amount_minor, currency_code, created_at
        FROM invoice_items` },
     { key: "invoices", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, invoice_number, customer_id, order_id, subscription_id,
             invoice_type, status, currency_code, subtotal_minor,
@@ -3210,13 +3211,15 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
        FROM payment_submissions` },
     { key: "transactions", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, order_id, payment_method_id, payment_submission_id,
             provider_id, provider_transaction_id, amount_minor, currency_code,
+            credit_applied_minor, applied_to_order_minor,
             status, paid_at, verified_by_user_id, verification_source,
             created_at
        FROM payment_transactions` },
     { key: "verificationLogs", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, payment_submission_id, actor_user_id, decision, reason_code,
             customer_message, notes, created_at
        FROM payment_verification_logs` },
-    { key: "refunds", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, payment_transaction_id, amount_minor, currency_code, status,
+    { key: "refunds", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, payment_transaction_id, amount_minor, currency_code,
+            from_order_minor, from_credit_minor, status,
             reason, provider_refund_id, requested_by_user_id, processed_by_user_id,
             created_at, updated_at
        FROM payment_refunds` },
@@ -3472,6 +3475,11 @@ async function loadStateInternalImpl(
     normalized_phone: str(row, "normalized_phone"),
     whatsapp: str(row, "whatsapp"),
     credit_balance_minor: num(row, "credit_balance_minor") ?? 0,
+    credit_balances: Object.fromEntries(
+      Object.entries(asJsonObject(row, "credit_balances")).filter(
+        (entry): entry is [string, number] => typeof entry[1] === "number"
+      )
+    ),
     company_name: str(row, "company_name"),
     website: str(row, "website"),
     country_code: str(row, "country_code") ?? "BD",
@@ -3868,6 +3876,7 @@ async function loadStateInternalImpl(
         activation_limit_snapshot: reqNum(it, "activation_limit_snapshot", "order_items"),
         quantity: reqNum(it, "quantity", "order_items"),
         unit_amount_minor: reqNum(it, "unit_amount_minor", "order_items"),
+        setup_fee_minor: num(it, "setup_fee_minor") ?? undefined,
         line_subtotal_minor: reqNum(it, "line_subtotal_minor", "order_items"),
         line_discount_minor: reqNum(it, "line_discount_minor", "order_items"),
         line_tax_minor: reqNum(it, "line_tax_minor", "order_items"),
@@ -4051,6 +4060,7 @@ async function loadStateInternalImpl(
         quantity: reqNum(it, "quantity", "invoice_items"),
         unit_amount_minor: reqNum(it, "unit_amount_minor", "invoice_items"),
         line_amount_minor: reqNum(it, "line_amount_minor", "invoice_items"),
+        tax_amount_minor: num(it, "tax_amount_minor") ?? 0,
         currency_code: reqStr(it, "currency_code", "invoice_items"),
       })),
       created_at: reqIso(row, "created_at", "invoices"),
@@ -4175,6 +4185,8 @@ async function loadStateInternalImpl(
       provider_transaction_id: str(row, "provider_transaction_id"),
       amount_minor: reqNum(row, "amount_minor", "payment_transactions"),
       currency_code: reqStr(row, "currency_code", "payment_transactions"),
+      credit_applied_minor: num(row, "credit_applied_minor") ?? 0,
+      applied_to_order_minor: num(row, "applied_to_order_minor") ?? undefined,
       status: asEnum(
         str(row, "status"),
         ["succeeded", "pending", "failed", "partially_refunded", "refunded"] as const,
@@ -4222,6 +4234,8 @@ async function loadStateInternalImpl(
     payment_transaction_id: reqStr(row, "payment_transaction_id", "payment_refunds"),
     amount_minor: reqNum(row, "amount_minor", "payment_refunds"),
     currency_code: reqStr(row, "currency_code", "payment_refunds"),
+    from_order_minor: num(row, "from_order_minor") ?? undefined,
+    from_credit_minor: num(row, "from_credit_minor") ?? undefined,
     status: asEnum(
       str(row, "status"),
       ["requested", "pending", "succeeded", "failed", "cancelled"] as const,
@@ -5329,6 +5343,7 @@ async function persistStateDiff(
           "normalized_phone",
           "whatsapp",
           "credit_balance_minor",
+          "credit_balances",
           "company_name",
           "website",
           "country_code",
@@ -5349,6 +5364,8 @@ async function persistStateDiff(
           r.normalized_phone,
           r.whatsapp,
           r.credit_balance_minor,
+          r.credit_balances ??
+            (r.credit_balance_minor > 0 ? { BDT: r.credit_balance_minor } : {}),
           r.company_name,
           r.website,
           r.country_code,
@@ -5371,6 +5388,7 @@ async function persistStateDiff(
         "normalized_phone",
         "whatsapp",
         "credit_balance_minor",
+        "credit_balances",
         "company_name",
         "website",
         "country_code",
@@ -5392,6 +5410,8 @@ async function persistStateDiff(
           r.normalized_phone,
           r.whatsapp,
           r.credit_balance_minor,
+          r.credit_balances ??
+            (r.credit_balance_minor > 0 ? { BDT: r.credit_balance_minor } : {}),
           r.company_name,
           r.website,
           r.country_code,
@@ -6388,6 +6408,7 @@ async function persistStateDiff(
           "activation_limit_snapshot",
           "quantity",
           "unit_amount_minor",
+          "setup_fee_minor",
           "line_subtotal_minor",
           "line_discount_minor",
           "line_tax_minor",
@@ -6413,6 +6434,7 @@ async function persistStateDiff(
           r.activation_limit_snapshot,
           r.quantity,
           r.unit_amount_minor,
+          r.setup_fee_minor ?? null,
           r.line_subtotal_minor,
           r.line_discount_minor,
           r.line_tax_minor,
@@ -6439,6 +6461,7 @@ async function persistStateDiff(
         "activation_limit_snapshot",
         "quantity",
         "unit_amount_minor",
+        "setup_fee_minor",
         "line_subtotal_minor",
         "line_discount_minor",
         "line_tax_minor",
@@ -6464,6 +6487,7 @@ async function persistStateDiff(
           r.activation_limit_snapshot,
           r.quantity,
           r.unit_amount_minor,
+          r.setup_fee_minor ?? null,
           r.line_subtotal_minor,
           r.line_discount_minor,
           r.line_tax_minor,
@@ -7088,6 +7112,7 @@ async function persistStateDiff(
           "quantity",
           "unit_amount_minor",
           "line_amount_minor",
+          "tax_amount_minor",
           "currency_code",
         ],
         [
@@ -7097,6 +7122,7 @@ async function persistStateDiff(
           r.quantity,
           r.unit_amount_minor,
           r.line_amount_minor,
+          r.tax_amount_minor ?? 0,
           r.currency_code,
         ]
       );
@@ -7107,6 +7133,7 @@ async function persistStateDiff(
         "quantity",
         "unit_amount_minor",
         "line_amount_minor",
+        "tax_amount_minor",
         "currency_code",
       ];
       await upd(
@@ -7117,6 +7144,7 @@ async function persistStateDiff(
           r.quantity,
           r.unit_amount_minor,
           r.line_amount_minor,
+          r.tax_amount_minor ?? 0,
           r.currency_code,
           r.id,
         ],
@@ -7359,6 +7387,8 @@ async function persistStateDiff(
           "provider_transaction_id",
           "amount_minor",
           "currency_code",
+          "credit_applied_minor",
+          "applied_to_order_minor",
           "status",
           "paid_at",
           "verified_by_user_id",
@@ -7374,6 +7404,8 @@ async function persistStateDiff(
           r.provider_transaction_id,
           r.amount_minor,
           r.currency_code,
+          r.credit_applied_minor ?? 0,
+          r.applied_to_order_minor ?? null,
           r.status,
           r.paid_at,
           r.verified_by_user_id,
@@ -7391,6 +7423,8 @@ async function persistStateDiff(
         "provider_transaction_id",
         "amount_minor",
         "currency_code",
+        "credit_applied_minor",
+        "applied_to_order_minor",
         "status",
         "paid_at",
         "verified_by_user_id",
@@ -7407,6 +7441,8 @@ async function persistStateDiff(
           r.provider_transaction_id,
           r.amount_minor,
           r.currency_code,
+          r.credit_applied_minor ?? 0,
+          r.applied_to_order_minor ?? null,
           r.status,
           r.paid_at,
           r.verified_by_user_id,
@@ -7470,6 +7506,8 @@ async function persistStateDiff(
           "payment_transaction_id",
           "amount_minor",
           "currency_code",
+          "from_order_minor",
+          "from_credit_minor",
           "status",
           "reason",
           "provider_refund_id",
@@ -7483,6 +7521,8 @@ async function persistStateDiff(
           r.payment_transaction_id,
           r.amount_minor,
           r.currency_code,
+          r.from_order_minor ?? null,
+          r.from_credit_minor ?? null,
           r.status,
           r.reason,
           r.provider_refund_id,
@@ -7498,6 +7538,8 @@ async function persistStateDiff(
         "payment_transaction_id",
         "amount_minor",
         "currency_code",
+        "from_order_minor",
+        "from_credit_minor",
         "status",
         "reason",
         "provider_refund_id",
@@ -7511,6 +7553,8 @@ async function persistStateDiff(
           r.payment_transaction_id,
           r.amount_minor,
           r.currency_code,
+          r.from_order_minor ?? null,
+          r.from_credit_minor ?? null,
           r.status,
           r.reason,
           r.provider_refund_id,

@@ -7,9 +7,21 @@ import {
   formatDisplayDateDDMMYYYY,
   formatDisplayDateTimeDDMMYYYY,
   formatMinorMoney,
+  parseMajorStringToMinor,
+  minorToMajorString,
+  ACTIVE_CURRENCY_CODES,
+  isActiveCurrency,
 } from "../../../../packages/contracts/src/index.ts";
 
-export { formatDisplayDateDDMMYYYY, formatDisplayDateTimeDDMMYYYY, formatMinorMoney };
+export {
+  formatDisplayDateDDMMYYYY,
+  formatDisplayDateTimeDDMMYYYY,
+  formatMinorMoney,
+  parseMajorStringToMinor,
+  minorToMajorString,
+  ACTIVE_CURRENCY_CODES,
+  isActiveCurrency,
+};
 
 export class ApiClientError extends Error {
   public readonly code: string;

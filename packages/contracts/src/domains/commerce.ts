@@ -1,6 +1,7 @@
 import { sha256Hex } from "../common/sha256.ts";
 import { isValidIsoDateOnly } from "../common/dates.ts";
 import { v } from "../common/validator.ts";
+import { isActiveCurrency } from "../common/money.ts";
 import { INTERVAL_UNITS, PRICE_KINDS } from "./catalog.ts";
 
 export const ORDER_STATUSES = [
@@ -174,7 +175,7 @@ export const AdminCreateOrderSchema = v
         label: v.string().trim().min(2).max(160),
         price_kind: v.enum(PRICE_KINDS),
         unit_amount_minor: v.number().int().nonnegative(),
-        currency_code: v.string().trim().min(3).max(3).default("BDT"),
+        currency_code: v.string().trim().min(3).max(3).refine(isActiveCurrency, "currency_code must be an active currency (BDT, USD, EUR, GBP).").default("BDT"),
         interval_unit: v.enum(INTERVAL_UNITS).nullable().optional(),
         interval_count: v.number().int().positive().nullable().optional(),
         activation_limit: v.number().int().min(1).max(10000).default(1),

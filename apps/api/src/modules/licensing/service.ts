@@ -138,7 +138,12 @@ export function issueLicenseForOrderItemInTx(
     license_key_hint: hint,
     issued_raw_key_once: rawKey,
     status: "active",
-    activation_limit: orderItem.activation_limit_snapshot,
+    // B5: snapshot is per-unit; quantity buys quantity × limit.
+    // 10000 is the unlimited sentinel — never multiply it.
+    activation_limit:
+      orderItem.activation_limit_snapshot >= 10000
+        ? orderItem.activation_limit_snapshot
+        : orderItem.activation_limit_snapshot * Math.max(1, orderItem.quantity),
     valid_from: nowIso,
     expires_at: expiresAt,
     grace_until: graceUntil,

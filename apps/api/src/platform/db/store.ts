@@ -226,7 +226,15 @@ export interface CustomerRecord {
   normalized_phone: string | null;
   // Migration 0009: WhatsApp number + overpayment credit balance (minor units).
   whatsapp: string | null;
+  /**
+   * Legacy BDT credit balance (minor). Kept as the BDT mirror of
+   * `credit_balances` for existing readers; new code must use the
+   * per-currency map (money audit B3) — credit minted in USD must
+   * never be spendable as BDT.
+   */
   credit_balance_minor: number;
+  /** Per-currency credit balances, minor units by ISO code (migration 0030). */
+  credit_balances?: Record<string, number>;
   company_name: string | null;
   // Migration 0011: website (ADR-0009 decision 11).
   website: string | null;
@@ -325,7 +333,10 @@ export interface OrderItemRecord {
   interval_count_snapshot: number | null;
   activation_limit_snapshot: number;
   quantity: number;
+  /** Recurring/one-time unit amount; setup fee is NOT blended in (B2). */
   unit_amount_minor: number;
+  /** One-off setup fee charged once for this line (migration 0030). Legacy rows: absent = blended/unknown. */
+  setup_fee_minor?: number;
   line_subtotal_minor: number;
   line_discount_minor: number;
   line_tax_minor: number;
@@ -395,6 +406,8 @@ export interface InvoiceRecord {
     quantity: number;
     unit_amount_minor: number;
     line_amount_minor: number;
+    /** Tax portion of line_amount_minor (invoice_items.tax_amount_minor, B10). */
+    tax_amount_minor?: number;
     currency_code: string;
   }>;
   created_at: string;
@@ -466,6 +479,15 @@ export interface PaymentTransactionRecord {
   provider_transaction_id: string | null;
   amount_minor: number;
   currency_code: string;
+  /** Customer credit applied alongside this money (migration 0030, B1). */
+  credit_applied_minor?: number;
+  /**
+   * Portion of (money + applied credit) that settled the ORDER;
+   * the excess became credit. Installment-less paid sums this, so
+   * applied credit never vanishes and excess never double-counts.
+   * Legacy rows: absent → amount_minor is the fallback.
+   */
+  applied_to_order_minor?: number;
   status: "succeeded" | "pending" | "failed" | "partially_refunded" | "refunded";
   paid_at: string;
   verified_by_user_id: string | null;
@@ -495,6 +517,9 @@ export interface PaymentRefundRecord {
   payment_transaction_id: string;
   amount_minor: number;
   currency_code: string;
+  /** Refund split (migration 0030): portion reversing order-paid vs unspent credit. */
+  from_order_minor?: number;
+  from_credit_minor?: number;
   status: "requested" | "pending" | "succeeded" | "failed" | "cancelled";
   reason: string;
   provider_refund_id: string | null;

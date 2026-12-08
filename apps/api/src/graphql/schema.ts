@@ -21,6 +21,10 @@
 export const typeDefs = /* GraphQL */ `
   """Arbitrary JSON (attribution, entitlement snapshots, periods)."""
   scalar JSON
+  """Integer minor units (poisha/cents). GraphQL Int is 32-bit and
+  overflows above ~21M BDT in poisha; this scalar serializes as a
+  JSON number and validates safe-integer range (B10)."""
+  scalar MinorUnits
   type Query {
     """Customer + financials + orders + payments (REST: GET /admin/customers/:id)."""
     customerDetail(id: ID!): CustomerDetail
@@ -42,7 +46,7 @@ export const typeDefs = /* GraphQL */ `
     phone: String
     normalized_phone: String
     whatsapp: String
-    credit_balance_minor: Int!
+    credit_balance_minor: MinorUnits!
     company_name: String
     website: String
     country_code: String!
@@ -53,10 +57,12 @@ export const typeDefs = /* GraphQL */ `
     updated_at: String!
   }
   type CustomerFinancials {
-    total_billed_minor: Int!
-    total_paid_minor: Int!
-    total_due_minor: Int!
-    credit_balance_minor: Int!
+    currency_code: String!
+    total_billed_minor: MinorUnits!
+    total_paid_minor: MinorUnits!
+    total_due_minor: MinorUnits!
+    credit_balance_minor: MinorUnits!
+    by_currency: JSON
   }
   type CustomerContact {
     id: ID!
@@ -101,7 +107,7 @@ export const typeDefs = /* GraphQL */ `
     interval_unit: String
     interval_count: Int
     currency_code: String!
-    unit_amount_minor: Int!
+    unit_amount_minor: MinorUnits!
     grace_days: Int!
     current_period_start: String
     current_period_end: String
@@ -206,7 +212,7 @@ export const typeDefs = /* GraphQL */ `
     customer_id: ID!
     payment_method_id: ID!
     installment_id: ID
-    amount_minor: Int!
+    amount_minor: MinorUnits!
     currency_code: String!
     sender_name: String
     sender_phone: String
@@ -231,7 +237,7 @@ export const typeDefs = /* GraphQL */ `
     payment_submission_id: ID
     provider_id: ID!
     provider_transaction_id: String
-    amount_minor: Int!
+    amount_minor: MinorUnits!
     currency_code: String!
     status: String!
     paid_at: String!
@@ -260,11 +266,11 @@ export const typeDefs = /* GraphQL */ `
     interval_count_snapshot: Int
     activation_limit_snapshot: Int!
     quantity: Int!
-    unit_amount_minor: Int!
-    line_subtotal_minor: Int!
-    line_discount_minor: Int!
-    line_tax_minor: Int!
-    line_total_minor: Int!
+    unit_amount_minor: MinorUnits!
+    line_subtotal_minor: MinorUnits!
+    line_discount_minor: MinorUnits!
+    line_tax_minor: MinorUnits!
+    line_total_minor: MinorUnits!
     currency_code: String!
     entitlement_snapshot: JSON
     created_at: String!
@@ -273,11 +279,11 @@ export const typeDefs = /* GraphQL */ `
     id: ID!
     order_id: ID!
     installment_number: Int!
-    amount_minor: Int!
+    amount_minor: MinorUnits!
     due_date: String!
     due_date_display: String!
     status: String!
-    paid_amount_minor: Int!
+    paid_amount_minor: MinorUnits!
     paid_at: String
     notes: String
     created_at: String!
@@ -292,12 +298,12 @@ export const typeDefs = /* GraphQL */ `
     invoice_type: String!
     status: String!
     currency_code: String!
-    subtotal_minor: Int!
-    discount_minor: Int!
-    tax_minor: Int!
-    total_minor: Int!
-    amount_paid_minor: Int!
-    amount_due_minor: Int!
+    subtotal_minor: MinorUnits!
+    discount_minor: MinorUnits!
+    tax_minor: MinorUnits!
+    total_minor: MinorUnits!
+    amount_paid_minor: MinorUnits!
+    amount_due_minor: MinorUnits!
     issued_at: String!
     paid_at: String
     items: JSON
@@ -317,10 +323,10 @@ export const typeDefs = /* GraphQL */ `
     status: String!
     payment_status: String!
     currency_code: String!
-    subtotal_minor: Int!
-    discount_minor: Int!
-    tax_minor: Int!
-    total_minor: Int!
+    subtotal_minor: MinorUnits!
+    discount_minor: MinorUnits!
+    tax_minor: MinorUnits!
+    total_minor: MinorUnits!
     customer_note: String
     internal_note: String
     items: [OrderItem!]!
@@ -337,8 +343,8 @@ export const typeDefs = /* GraphQL */ `
     updated_at: String!
     completed_at: String
     cancelled_at: String
-    paid_amount_minor: Int!
-    remaining_minor: Int!
+    paid_amount_minor: MinorUnits!
+    remaining_minor: MinorUnits!
   }
   type CustomerDetail {
     id: ID!
@@ -350,7 +356,7 @@ export const typeDefs = /* GraphQL */ `
     phone: String
     normalized_phone: String
     whatsapp: String
-    credit_balance_minor: Int!
+    credit_balance_minor: MinorUnits!
     company_name: String
     website: String
     country_code: String!
@@ -383,10 +389,10 @@ export const typeDefs = /* GraphQL */ `
     status: String!
     payment_status: String!
     currency_code: String!
-    subtotal_minor: Int!
-    discount_minor: Int!
-    tax_minor: Int!
-    total_minor: Int!
+    subtotal_minor: MinorUnits!
+    discount_minor: MinorUnits!
+    tax_minor: MinorUnits!
+    total_minor: MinorUnits!
     customer_note: String
     internal_note: String
     items: [OrderItem!]!
@@ -406,8 +412,8 @@ export const typeDefs = /* GraphQL */ `
     entitlement_snapshot: JSON
     site_name: String
     customer: Customer
-    paid_amount_minor: Int!
-    remaining_minor: Int!
+    paid_amount_minor: MinorUnits!
+    remaining_minor: MinorUnits!
     installments: [OrderInstallment!]!
     invoices: [Invoice!]!
     licenses: [License!]!
@@ -430,18 +436,18 @@ export const typeDefs = /* GraphQL */ `
     status: String!
     payment_status: String!
     currency_code: String!
-    total_minor: Int!
+    total_minor: MinorUnits!
     created_at: String!
     customer: Customer
-    paid_amount_minor: Int!
-    remaining_minor: Int!
+    paid_amount_minor: MinorUnits!
+    remaining_minor: MinorUnits!
     created_date_display: String!
   }
   type DashboardPendingSubmissionRow {
     id: ID!
     order_id: ID!
     customer_id: ID!
-    amount_minor: Int!
+    amount_minor: MinorUnits!
     currency_code: String!
     status: String!
     submitted_at: String!
@@ -479,7 +485,7 @@ export const typeDefs = /* GraphQL */ `
     active_subscriptions: Int!
     active_licenses: Int!
     expired_or_revoked_licenses: Int!
-    verified_revenue_minor: Int
+    verified_revenue_minor: MinorUnits
     pending_outbox_events: Int!
     range: OverviewRange
   }

@@ -13,8 +13,9 @@
  * (parseOverviewRange; null range = all time, and a null range also
  * matches a paid order with no completed_at). Pending submissions
  * NEVER count (PRD §18) — they are not consulted at all.
- * Multi-currency caveat (same as the overview): minor units are
- * summed as-is across currencies; currency_code is the env default.
+ * Currency: revenue is scoped to currency_code (env default, BDT);
+ * other currencies are never summed in (B3). Refunds net in the
+ * refund period (B4) — see revenue.ts.
  * PRODUCT SCOPING — order-level filtering, NOT the P&L line-share
  * attribution: an order counts (with its FULL total_minor) when any
  * item's product_id matches. Deliberate difference.
@@ -55,6 +56,7 @@ import {
   isTimestampInOverviewRange,
   type OverviewRange,
 } from "./overview-range.ts";
+import { grossRevenueOrders, isRevenueOrder, refundRevenueEntries } from "./revenue.ts";
 
 export const PAYMENT_STATUSES = ["unpaid", "pending_verification", "partially_paid", "paid", "partially_refunded", "refunded"] as const;
 
@@ -115,7 +117,7 @@ export interface ComputeDashboardInput {
   source?: string | null;
   currencyCode: string;
   timeZone: string;
-  /** UTC calendar day (YYYY-MM-DD), as the overview computes it. */
+  /** Business-timezone (Dhaka) calendar day (YYYY-MM-DD). */
   todayDay: string;
   /** True when the caller may see money (super_admin or payments.read). */
   canSeeMoney: boolean;
@@ -129,8 +131,18 @@ export interface ComputeDashboardInput {
 // does (todayDay = new Date().toISOString().slice(0, 10)).
 
 const RENEWAL_UPCOMING_DAYS = 30;
-const renewalDayOf = (iso: string | null | undefined): string | null =>
-  typeof iso === "string" && iso.length >= 10 ? iso.slice(0, 10) : null;
+// B7: renewal day is the Dhaka calendar day, never the UTC slice.
+const renewalDayOf = (
+  iso: string | null | undefined,
+  timeZone: string,
+): string | null => {
+  if (typeof iso !== "string" || iso.length < 10) return null;
+  try {
+    return isoDateOnlyInTimeZone(iso, timeZone);
+  } catch {
+    return null;
+  }
+};
 const addDaysIso = (day: string, days: number): string => {
   const d = new Date(`${day}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -139,10 +151,11 @@ const addDaysIso = (day: string, days: number): string => {
 const renewalBucketOf = (
   sub: { status: string; next_renewal_at: string | null },
   todayDay: string,
+  timeZone: string,
 ): "upcoming" | "due" | "overdue" | "failed" | "cancelled" | null => {
   if (sub.status === "cancelled") return "cancelled";
   if (sub.status === "past_due") return "failed";
-  const day = renewalDayOf(sub.next_renewal_at);
+  const day = renewalDayOf(sub.next_renewal_at, timeZone);
   if (day === null) return null;
   if (day < todayDay) return "overdue";
   if (day <= addDaysIso(todayDay, 7)) return "due";
@@ -210,6 +223,25 @@ function assertEnum(
   }
 }
 
+function renewalAmountMinor(
+  state: DatabaseState,
+  sub: DatabaseState["subscriptions"][number],
+): number {
+  const pending = sub.periods.find((p) => p.status === "pending" && p.renewal_order_id);
+  if (pending?.renewal_order_id) {
+    const invoice = state.invoices.find(
+      (i) => i.order_id === pending.renewal_order_id && i.status !== "void",
+    );
+    if (invoice) return invoice.total_minor;
+    const order = state.orders.find((o) => o.id === pending.renewal_order_id);
+    if (order) return order.total_minor;
+  }
+  const sourceItem = state.orders
+    .flatMap((o) => o.items)
+    .find((i) => i.id === sub.source_order_item_id);
+  return sub.unit_amount_minor * Math.max(1, sourceItem?.quantity ?? 1);
+}
+
 export function computeDashboard(
   state: DatabaseState,
   input: ComputeDashboardInput,
@@ -253,19 +285,23 @@ export function computeDashboard(
     isTimestampInOverviewRange(o.created_at, range, timeZone),
   );
   const paidOrdersInRange = ordersInRange.filter(
-    (o) => o.payment_status === "paid",
+    (o) => isRevenueOrder(o) && o.currency_code === input.currencyCode,
   );
-  // Verified revenue: paid + completed in range (null range also
-  // matches a paid order with no completed_at).
-  const revenueOrders = scopedOrders.filter(
-    (o) =>
-      o.payment_status === "paid" &&
-      isTimestampInOverviewRange(o.completed_at, range, timeZone),
-  );
-  const verifiedRevenueMinor = revenueOrders.reduce(
-    (sum, o) => sum + o.total_minor,
-    0,
-  );
+  // Verified revenue (B3/B4, revenue.ts): completed orders in THIS
+  // currency, gross in the completion period, minus refunds netted
+  // in the refund period. A partial refund no longer removes the
+  // whole order total.
+  const revenueScope = {
+    range,
+    timeZone,
+    currencyCode: input.currencyCode,
+    orders: scopedOrders,
+  };
+  const revenueOrders = grossRevenueOrders(state, revenueScope);
+  const refundEntries = refundRevenueEntries(state, revenueScope);
+  const verifiedRevenueMinor =
+    revenueOrders.reduce((sum, o) => sum + o.total_minor, 0) -
+    refundEntries.reduce((sum, e) => sum + e.amountMinor, 0);
 
   // -- Revenue series -------------------------------------------------------
   const createdDayOf = (iso: string): string =>
@@ -289,6 +325,7 @@ export function computeDashboard(
     const dataDays = [
       ...ordersInRange.map((o) => createdDayOf(o.created_at)),
       ...revenueOrders.map((o) => revenueDayOf(o)),
+      ...refundEntries.map((e) => createdDayOf(e.createdAt)),
     ].sort();
     if (dataDays.length > 0) {
       const minDay = dataDays[0]!;
@@ -322,6 +359,11 @@ export function computeDashboard(
     if (!bucket || bucket.revenue_minor === null) continue;
     bucket.revenue_minor += o.total_minor;
   }
+  for (const e of refundEntries) {
+    const bucket = seriesByKey.get(bucketKeyOf(createdDayOf(e.createdAt)));
+    if (!bucket || bucket.revenue_minor === null) continue;
+    bucket.revenue_minor -= e.amountMinor;
+  }
   const revenue_series = bucketLabels.map(
     (label) => seriesByKey.get(label)!,
   );
@@ -336,6 +378,12 @@ export function computeDashboard(
     const row = distributionByKey.get(key) ?? { revenue: 0, orders: 0 };
     row.revenue += o.total_minor;
     row.orders += 1;
+    distributionByKey.set(key, row);
+  }
+  for (const e of refundEntries) {
+    const key = e.order.payment_method_id;
+    const row = distributionByKey.get(key) ?? { revenue: 0, orders: 0 };
+    row.revenue -= e.amountMinor;
     distributionByKey.set(key, row);
   }
   const payment_method_distribution: DashboardPaymentMethodRow[] = [
@@ -368,7 +416,7 @@ export function computeDashboard(
   );
   const upcomingRenewals = scopedSubscriptions
     .filter((s) => {
-      const bucket = renewalBucketOf(s, todayDay);
+      const bucket = renewalBucketOf(s, todayDay, timeZone);
       return bucket === "upcoming" || bucket === "due";
     })
     .sort(
@@ -393,7 +441,10 @@ export function computeDashboard(
         s.next_renewal_at !== null
           ? formatDisplayDateDDMMYYYY(s.next_renewal_at, timeZone)
           : "",
-      amount_minor: canSeeMoney ? s.unit_amount_minor : null,
+      // B5: actual pending renewal invoice/order total when one
+      // exists; otherwise recurring unit × source quantity (the old
+      // unit-only figure understated multi-quantity renewals).
+      amount_minor: canSeeMoney ? renewalAmountMinor(state, s) : null,
       currency_code: s.currency_code,
     }));
 

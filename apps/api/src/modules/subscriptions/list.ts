@@ -10,9 +10,10 @@
  * with the same definitions as `renewalBucketOf` (cancelled →
  * cancelled; past_due → failed; renewal date past → overdue; within
  * 7 days → due; within 30 days → upcoming; no renewal date or >30
- * days out → no bucket), over UTC calendar days.
+ * days out → no bucket), over Asia/Dhaka calendar days (B7).
  */
 import { and, asc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { isoDateOnlyInTimeZone } from "../../../../../packages/contracts/src/index.ts";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "../../../../../db/schema/index.ts";
 import { customers } from "../../../../../db/schema/customers.ts";
@@ -74,8 +75,10 @@ function applyPage<T>(items: T[], limit: number, page: number): T[] {
 // renewal more than 30 days out, belong to no bucket.
 const RENEWAL_UPCOMING_DAYS = 30;
 const RENEWAL_DUE_DAYS = 7;
-const renewalDayOf = (iso: string | null | undefined): string | null =>
-  typeof iso === "string" && iso.length >= 10 ? iso.slice(0, 10) : null;
+const renewalDayOf = (iso: string | null | undefined): string | null => {
+  if (typeof iso !== "string" || iso.length < 10) return null;
+  try { return isoDateOnlyInTimeZone(iso, "Asia/Dhaka"); } catch { return null; }
+};
 const addDaysIso = (day: string, days: number): string => {
   const d = new Date(`${day}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -356,7 +359,7 @@ async function listSubscriptionsTargeted(
 }
 
 /** Renewal bucket as a SQL CASE (same definitions as `renewalBucketOf`). */
-const bucketExpr = sql<string | null>`CASE WHEN "subscriptions"."status" = 'cancelled' THEN 'cancelled' WHEN "subscriptions"."status" = 'past_due' THEN 'failed' WHEN ("subscriptions"."next_renewal_at" AT TIME ZONE 'UTC')::date < (NOW() AT TIME ZONE 'UTC')::date THEN 'overdue' WHEN ("subscriptions"."next_renewal_at" AT TIME ZONE 'UTC')::date <= (NOW() AT TIME ZONE 'UTC')::date + 7 THEN 'due' WHEN ("subscriptions"."next_renewal_at" AT TIME ZONE 'UTC')::date <= (NOW() AT TIME ZONE 'UTC')::date + 30 THEN 'upcoming' ELSE NULL END`;
+const bucketExpr = sql<string | null>`CASE WHEN "subscriptions"."status" = 'cancelled' THEN 'cancelled' WHEN "subscriptions"."status" = 'past_due' THEN 'failed' WHEN ("subscriptions"."next_renewal_at" AT TIME ZONE 'Asia/Dhaka')::date < (NOW() AT TIME ZONE 'Asia/Dhaka')::date THEN 'overdue' WHEN ("subscriptions"."next_renewal_at" AT TIME ZONE 'Asia/Dhaka')::date <= (NOW() AT TIME ZONE 'Asia/Dhaka')::date + 7 THEN 'due' WHEN ("subscriptions"."next_renewal_at" AT TIME ZONE 'Asia/Dhaka')::date <= (NOW() AT TIME ZONE 'Asia/Dhaka')::date + 30 THEN 'upcoming' ELSE NULL END`;
 
 export async function listRenewals(
   source: ListSource,
@@ -380,7 +383,7 @@ function listRenewalsInMemory(
 ): RenewalListResult {
   const { q, limit, page, bucket } = params;
   const needle = q.toLowerCase();
-  const todayDay = new Date().toISOString().slice(0, 10);
+  const todayDay = isoDateOnlyInTimeZone(new Date().toISOString(), "Asia/Dhaka");
   const filtered = state.subscriptions
     .map((s) => ({ subscription: s, bucket: renewalBucketOf(s, todayDay) }))
     .filter((row) => row.bucket !== null)
@@ -442,7 +445,7 @@ async function listRenewalsTargeted(
     .from(subscriptions)
     .where(where)
     .orderBy(
-      sql`("subscriptions"."next_renewal_at" AT TIME ZONE 'UTC')::date ASC NULLS LAST`,
+      sql`("subscriptions"."next_renewal_at" AT TIME ZONE 'Asia/Dhaka')::date ASC NULLS LAST`,
       asc(subscriptions.id),
     )
     .limit(limit)

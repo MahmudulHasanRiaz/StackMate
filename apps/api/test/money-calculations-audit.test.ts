@@ -151,7 +151,7 @@ describe("money audit B2/B5 — setup once, renewal recurring-only, qty buys lim
     assert.equal(item.setup_fee_minor, 5000);
     assert.equal(item.line_subtotal_minor, 35000); // 3×10000 + 5000 once
     assert.equal(order.total_minor, 34500);
-    assert.equal(item.activation_limit_snapshot, 6); // feature 2 × qty 3, not default 1
+    assert.equal(item.activation_limit_snapshot, 2); // per-unit feature limit (license = 2 × qty 3), not default 1
     // B10 invoice footing + tax written per line.
     assert.equal(invoice.items.reduce((s, i) => s + i.line_amount_minor, 0), invoice.total_minor);
     assert.equal((invoice.items[0] as AnyRec).tax_amount_minor, 500);

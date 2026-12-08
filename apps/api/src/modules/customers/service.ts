@@ -798,17 +798,82 @@ export async function splitCustomerContactByAdmin(
   });
 }
 
-// -- Financial overview (ADR-0009) --------------------------------------------
+// -- Financial overview (ADR-0009; money audit B1/B3) ------------------------
 // Order paid = sum of installment paid_amount_minor when the order has
-// installments (includes credit applied at approval); legacy orders without
-// installments fall back to the sum of succeeded payment transactions.
-// Customer "total paid" = money only (succeeded transactions); credit is its
-// own line, so billed − paid(money) ≠ due when credit was applied.
+// installments (includes credit applied at approval, net of refund
+// reversals). Installment-less orders (checkout/renewals) sum each
+// transaction's applied_to_order_minor (money + applied credit that
+// settled the order; excess-to-credit excluded) minus refunds'
+// from_order_minor. A partial refund therefore nets ONLY the refunded
+// portion — the old succeeded-only sum dropped the whole transaction.
+// Customer "total paid" = money only, net of refunds; credit is its
+// own line. All sums are PER CURRENCY: the top-level fields are the
+// BDT view (labelled by currency_code), `by_currency` carries every
+// currency separately. Minor units of different currencies are never
+// added together.
 
+/** Credit balance in ONE currency. Legacy rows: credit_balance_minor is BDT. */
+export function getCreditBalanceMinor(
+  customer: CustomerRecord,
+  currencyCode: string,
+): number {
+  const code = currencyCode.trim().toUpperCase();
+  const map = customer.credit_balances;
+  if (map && typeof map[code] === "number") return map[code];
+  return code === "BDT" ? customer.credit_balance_minor : 0;
+}
+
+/** Set one currency's credit; keeps the legacy BDT column in sync. */
+export function setCreditBalanceMinor(
+  customer: CustomerRecord,
+  currencyCode: string,
+  amountMinor: number,
+): void {
+  const code = currencyCode.trim().toUpperCase();
+  const map: Record<string, number> = { ...(customer.credit_balances ?? {}) };
+  if (map.BDT === undefined && customer.credit_balance_minor > 0) {
+    map.BDT = customer.credit_balance_minor;
+  }
+  map[code] = amountMinor;
+  customer.credit_balances = map;
+  if (code === "BDT") customer.credit_balance_minor = amountMinor;
+}
+
+/** All non-zero (plus BDT) credit balances by currency. */
+export function creditBalancesByCurrency(
+  customer: CustomerRecord | undefined,
+): Record<string, number> {
+  if (!customer) return { BDT: 0 };
+  const out: Record<string, number> = { BDT: getCreditBalanceMinor(customer, "BDT") };
+  for (const [code, amount] of Object.entries(customer.credit_balances ?? {})) {
+    if (typeof amount === "number") out[code.toUpperCase()] = amount;
+  }
+  return out;
+}
+
+function refundedFromOrderMinor(state: DatabaseState, orderId: string): number {
+  const txnIds = new Set(
+    state.payment_transactions.filter((t) => t.order_id === orderId).map((t) => t.id),
+  );
+  return (state.payment_refunds ?? [])
+    .filter((r) => r.status === "succeeded" && txnIds.has(r.payment_transaction_id))
+    .reduce((sum, r) => sum + (r.from_order_minor ?? r.amount_minor), 0);
+}
+
+/** Money received for an order, net of ALL refunds against its transactions. */
 export function computeOrderPaidMoney(state: DatabaseState, orderId: string): number {
-  return state.payment_transactions
-    .filter((t) => t.order_id === orderId && t.status === "succeeded")
-    .reduce((sum, t) => sum + t.amount_minor, 0);
+  const txns = state.payment_transactions.filter(
+    (t) =>
+      t.order_id === orderId &&
+      (t.status === "succeeded" ||
+        t.status === "partially_refunded" ||
+        t.status === "refunded"),
+  );
+  const txnIds = new Set(txns.map((t) => t.id));
+  const refunded = (state.payment_refunds ?? [])
+    .filter((r) => r.status === "succeeded" && txnIds.has(r.payment_transaction_id))
+    .reduce((sum, r) => sum + r.amount_minor, 0);
+  return Math.max(0, txns.reduce((sum, t) => sum + t.amount_minor, 0) - refunded);
 }
 
 export function computeOrderPaid(state: DatabaseState, orderId: string): number {
@@ -816,7 +881,16 @@ export function computeOrderPaid(state: DatabaseState, orderId: string): number 
   if (installments.length > 0) {
     return installments.reduce((sum, i) => sum + i.paid_amount_minor, 0);
   }
-  return computeOrderPaidMoney(state, orderId);
+  const settled = state.payment_transactions
+    .filter(
+      (t) =>
+        t.order_id === orderId &&
+        (t.status === "succeeded" ||
+          t.status === "partially_refunded" ||
+          t.status === "refunded"),
+    )
+    .reduce((sum, t) => sum + (t.applied_to_order_minor ?? t.amount_minor), 0);
+  return Math.max(0, settled - refundedFromOrderMinor(state, orderId));
 }
 
 export function computeOrderRemaining(
@@ -826,11 +900,17 @@ export function computeOrderRemaining(
   return Math.max(0, order.total_minor - computeOrderPaid(state, order.id));
 }
 
-export interface CustomerFinancials {
+export interface CustomerFinancialsByCurrency {
   total_billed_minor: number;
   total_paid_minor: number;
   total_due_minor: number;
   credit_balance_minor: number;
+}
+
+export interface CustomerFinancials extends CustomerFinancialsByCurrency {
+  /** Top-level fields are this currency's view (BDT); never a cross-currency sum. */
+  currency_code: string;
+  by_currency: Record<string, CustomerFinancialsByCurrency>;
 }
 
 export function computeCustomerFinancials(
@@ -841,19 +921,34 @@ export function computeCustomerFinancials(
   const orders = state.orders.filter(
     (o) => o.customer_id === customerId && o.status !== "cancelled"
   );
-  const total_billed_minor = orders.reduce((sum, o) => sum + o.total_minor, 0);
-  const total_paid_minor = orders.reduce(
-    (sum, o) => sum + computeOrderPaidMoney(state, o.id),
-    0
-  );
-  const total_due_minor = orders.reduce(
-    (sum, o) => sum + computeOrderRemaining(state, o),
-    0
-  );
+  const byCurrency = new Map<string, CustomerFinancialsByCurrency>();
+  const ensure = (code: string): CustomerFinancialsByCurrency => {
+    const existing = byCurrency.get(code);
+    if (existing) return existing;
+    const row: CustomerFinancialsByCurrency = {
+      total_billed_minor: 0,
+      total_paid_minor: 0,
+      total_due_minor: 0,
+      credit_balance_minor: customer ? getCreditBalanceMinor(customer, code) : 0,
+    };
+    byCurrency.set(code, row);
+    return row;
+  };
+  ensure("BDT");
+  for (const code of Object.keys(creditBalancesByCurrency(customer))) ensure(code);
+  for (const order of orders) {
+    const row = ensure(order.currency_code.toUpperCase());
+    row.total_billed_minor += order.total_minor;
+    row.total_paid_minor += computeOrderPaidMoney(state, order.id);
+    row.total_due_minor += computeOrderRemaining(state, order);
+  }
+  const bdt = ensure("BDT");
   return {
-    total_billed_minor,
-    total_paid_minor,
-    total_due_minor,
-    credit_balance_minor: customer?.credit_balance_minor ?? 0,
+    currency_code: "BDT",
+    total_billed_minor: bdt.total_billed_minor,
+    total_paid_minor: bdt.total_paid_minor,
+    total_due_minor: bdt.total_due_minor,
+    credit_balance_minor: bdt.credit_balance_minor,
+    by_currency: Object.fromEntries(byCurrency),
   };
 }

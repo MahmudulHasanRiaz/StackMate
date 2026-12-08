@@ -211,6 +211,13 @@
       "when": 1795621809000,
       "tag": "0029_backups",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "8",
+      "when": 1795621810000,
+      "tag": "0030_money_calculations_audit",
+      "breakpoints": true
     }
   ]
 }
