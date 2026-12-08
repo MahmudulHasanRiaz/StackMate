@@ -14,16 +14,20 @@
  * after a successful mint, with a Copy button and a warning that it
  * will never be shown again. No response ever carries `token_hash`.
  *
- * Fetch calls are INLINE here (local `requestApiTokens`, mirroring
- * lib/api-client's pattern: credentials include, 30s timeout,
- * `{ data }` envelope unwrap) because lib/api-client.ts is under
- * active edit by another worker — this file must not import from it
- * until that work lands. When it does, these three calls can move to
- * api-client.ts unchanged.
+ * The list is a React Query list like every other section
+ * (useAdminList, server search + server pagination); create/revoke
+ * are useAdminMutation calls that invalidate the list key.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, Copy, KeyRound } from "lucide-react";
-import { ListTable, PageHeader } from "../lib/section-kit";
+import {
+  ListTable,
+  PageHeader,
+  useAdminList,
+  useAdminMutation,
+} from "../lib/section-kit";
+import { listKey } from "../lib/query";
+import { ApiClientError, apiRequest } from "../lib/api-client";
 import {
   Alert,
   Button,
@@ -37,63 +41,6 @@ import {
   useConfirm,
 } from "../components/primitives";
 import type { ListTableColumnDef } from "../lib/section-kit";
-
-/* ------------------------------------------------------------------ */
-/* Inline fetch (api-client.ts pattern — see the file header).         */
-/* ------------------------------------------------------------------ */
-
-class ApiTokensError extends Error {
-  public readonly code: string;
-  public readonly statusCode: number;
-  constructor(code: string, message: string, statusCode: number) {
-    super(message);
-    this.name = "ApiTokensError";
-    this.code = code;
-    this.statusCode = statusCode;
-  }
-}
-
-const API_TOKENS_TIMEOUT_MS = 30_000;
-
-async function requestApiTokens<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (options.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  let res: Response;
-  try {
-    res = await fetch(path, {
-      ...options,
-      credentials: "include",
-      headers,
-      signal: options.signal ?? AbortSignal.timeout(API_TOKENS_TIMEOUT_MS),
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "TimeoutError") {
-      throw new ApiTokensError(
-        "REQUEST_TIMEOUT",
-        "Request timed out — the server did not respond in time. Please retry.",
-        0,
-      );
-    }
-    throw err;
-  }
-  const json = (await res.json().catch(() => null)) as {
-    data?: T;
-    error?: { code: string; message: string };
-  } | null;
-  if (!res.ok || !json || json.error) {
-    throw new ApiTokensError(
-      json?.error?.code ?? "HTTP_ERROR",
-      json?.error?.message ?? `Request failed with status ${res.status}`,
-      res.status,
-    );
-  }
-  return json.data as T;
-}
 
 /* ------------------------------------------------------------------ */
 /* Types + scope catalogue.                                            */
@@ -195,47 +142,54 @@ function tokenStatus(row: ApiTokenRow): "active" | "expired" | "revoked" {
 
 export function ApiTokensSection() {
   const confirm = useConfirm();
-  const [rows, setRows] = useState<ApiTokenRow[] | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<ApiTokensError | null>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+
+  // Streaming round: the list is a React Query list (server search +
+  // server pagination, like every other section) instead of a raw
+  // useEffect fetch with client paging over ?limit=100.
+  const query = useAdminList<ApiTokenRow>("api-tokens", "/api/v1/admin/api-tokens", {
+    q: search,
+    page,
+    pageSize,
+  });
+  const rows = query.data;
+  const error = query.error;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
   const [expiresDate, setExpiresDate] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const res = await requestApiTokens<{ items: ApiTokenRow[]; total?: number }>(
-        "/api/v1/admin/api-tokens?limit=100",
-      );
-      setRows(res.items);
-    } catch (err) {
-      setError(
-        err instanceof ApiTokensError
-          ? err
-          : new ApiTokensError("HTTP_ERROR", "Could not load API tokens.", 0),
-      );
-      setRows(undefined);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const createMutation = useAdminMutation<
+    { token: CreatedToken },
+    { name: string; scopes: string[]; expires_at?: string }
+  >({
+    mutationFn: (body) =>
+      apiRequest<{ token: CreatedToken }>("/api/v1/admin/api-tokens", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    invalidateKeys: [listKey("api-tokens")],
+    successTitle: "API token created",
+    onSuccess: (res) => setCreated(res.token),
+  });
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const revokeMutation = useAdminMutation<unknown, ApiTokenRow>({
+    mutationFn: (row) =>
+      apiRequest(`/api/v1/admin/api-tokens/${row.id}/revoke`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    invalidateKeys: [listKey("api-tokens")],
+    successTitle: "API token revoked",
+  });
 
   const openCreate = () => {
     setName("");
@@ -269,29 +223,16 @@ export function ApiTokensSection() {
       return;
     }
     setFormError(null);
-    setCreating(true);
     try {
-      const res = await requestApiTokens<{ token: CreatedToken }>(
-        "/api/v1/admin/api-tokens",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            name: name.trim(),
-            scopes: selectedScopes,
-            ...(expiresDate ? { expires_at: expiresDate } : {}),
-          }),
-        },
-      );
-      setCreated(res.token);
-      void load();
+      await createMutation.mutateAsync({
+        name: name.trim(),
+        scopes: selectedScopes,
+        ...(expiresDate ? { expires_at: expiresDate } : {}),
+      });
     } catch (err) {
       setFormError(
-        err instanceof ApiTokensError
-          ? err.message
-          : "Could not create the token.",
+        err instanceof Error ? err.message : "Could not create the token.",
       );
-    } finally {
-      setCreating(false);
     }
   };
 
@@ -318,17 +259,7 @@ export function ApiTokensSection() {
     if (!ok) return;
     setRevokingId(row.id);
     try {
-      await requestApiTokens(
-        `/api/v1/admin/api-tokens/${row.id}/revoke`,
-        { method: "POST", body: JSON.stringify({}) },
-      );
-      void load();
-    } catch (err) {
-      setError(
-        err instanceof ApiTokensError
-          ? err
-          : new ApiTokensError("HTTP_ERROR", "Could not revoke the token.", 0),
-      );
+      await revokeMutation.mutateAsync(row);
     } finally {
       setRevokingId(null);
     }
@@ -423,16 +354,22 @@ export function ApiTokensSection() {
           </Button>
         }
       />
-      {error ? (
+      {query.isError ? (
         <Alert variant="danger">
-          {error.statusCode === 403
+          {error instanceof ApiClientError && error.statusCode === 403
             ? "You do not have permission to manage API tokens."
-            : error.message}
+            : error instanceof Error
+              ? error.message
+              : "Could not load API tokens."}
         </Alert>
       ) : null}
       <ListTable<ApiTokenRow>
         columns={columns}
         data={rows}
+        serverSearch
+        serverPagination
+        refreshSection="api-tokens"
+        total={query.total}
         search={search}
         onSearchChange={(q) => {
           setSearch(q);
@@ -445,10 +382,10 @@ export function ApiTokensSection() {
           setPageSize(size);
           setPage(1);
         }}
-        isLoading={isLoading}
-        isError={error !== null}
+        isLoading={query.isPending}
+        isError={query.isError}
         error={error}
-        onRetry={() => void load()}
+        onRetry={() => void query.refetch()}
         emptyIcon={KeyRound}
         emptyTitle="No API tokens"
         emptyBody="No scoped API tokens have been created yet. Create one for each external client that calls the API."
@@ -474,8 +411,8 @@ export function ApiTokensSection() {
               </Button>
               <Button
                 variant="primary"
-                loading={creating}
-                disabled={creating}
+                loading={createMutation.isPending}
+                disabled={createMutation.isPending}
                 onClick={() => void submitCreate()}
               >
                 Create token

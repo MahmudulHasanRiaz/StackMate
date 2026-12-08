@@ -74,6 +74,7 @@ import {
   Select,
   StatusBadge,
   TableSkeleton,
+  DetailSkeleton,
   Textarea,
   useConfirm,
 } from "../components/primitives";
@@ -832,7 +833,7 @@ export function LicenseDetailSection({ id }: { id: string }) {
           breadcrumb={[{ label: "Licenses", href: "/licenses" }, { label: "…" }]}
           title="License"
         />
-        <TableSkeleton rows={6} />
+        <DetailSkeleton />
       </section>
     );
   }

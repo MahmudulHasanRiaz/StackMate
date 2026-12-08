@@ -69,6 +69,7 @@ import {
   Select,
   type SearchableOption,
   Skeleton,
+  DetailSkeleton,
   StatusBadge,
   Tabs,
   Textarea,
@@ -1255,7 +1256,11 @@ export function PaymentSubmissionDetailSection({ id }: { id: string }) {
       );
       return res.items;
     },
-    enabled: detail.isSuccess,
+    // Streaming round: the history endpoint takes only the submission
+    // id from the path (it 404s on its own) — it is independent of
+    // the detail payload, so it fires in parallel instead of waiting
+    // for detail success. The detail's embedded verification_logs
+    // stay as the fallback below.
   });
 
   if (detail.isPending) {
@@ -1265,15 +1270,7 @@ export function PaymentSubmissionDetailSection({ id }: { id: string }) {
           breadcrumb={[{ label: "Commerce" }, { label: "Payment Review", href: "/payment-review" }, { label: "…" }]}
           title="Payment submission"
         />
-        <div className="sm-table-wrap sm-table-wrap-pad">
-          <Skeleton height={20} width="40%" />
-          <div style={{ marginTop: 12 }}>
-            <Skeleton height={16} />
-          </div>
-          <div style={{ marginTop: 12 }}>
-            <Skeleton height={16} />
-          </div>
-        </div>
+        <DetailSkeleton />
       </section>
     );
   }

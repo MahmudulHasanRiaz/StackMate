@@ -65,6 +65,7 @@ import {
   Select,
   StatusBadge,
   TableSkeleton,
+  DetailSkeleton,
   Toolbar,
   useConfirm,
 } from "../components/primitives";
@@ -815,7 +816,7 @@ export function WebhookDetailSection({ id }: { id: string }) {
           ]}
           title="Webhook endpoint"
         />
-        <TableSkeleton rows={4} />
+        <DetailSkeleton />
       </section>
     );
   }

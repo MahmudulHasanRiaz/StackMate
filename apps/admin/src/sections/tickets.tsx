@@ -62,6 +62,7 @@ import {
   Select,
   StatusBadge,
   TableSkeleton,
+  DetailSkeleton,
   Textarea,
   type SearchableOption,
 } from "../components/primitives";
@@ -816,7 +817,7 @@ const commentMutation = useAdminMutation<TicketCommentDto, Record<string, unknow
           breadcrumb={[{ label: "Support Tickets", href: "/tickets" }, { label: "…" }]}
           title="Ticket"
         />
-        <TableSkeleton rows={5} />
+        <DetailSkeleton />
       </section>
     );
   }

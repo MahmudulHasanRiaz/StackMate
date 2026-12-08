@@ -69,6 +69,7 @@ import {
   Select,
   StatusBadge,
   TableSkeleton,
+  DetailSkeleton,
   Tabs,
   Textarea,
   Toolbar,
@@ -628,7 +629,7 @@ const revoke = useAdminMutation<IntegratedSite, void>({
           breadcrumb={[{ label: "Settings" }, { label: "Websites & Credentials" }]}
           title="Integrated site"
         />
-        <TableSkeleton rows={4} />
+        <DetailSkeleton />
       </section>
     );
   }

@@ -237,6 +237,40 @@ export async function loadRoutes() {
   }
 }
 
+/**
+ * Per-operation overrides — documented exceptions to the generic
+ * envelope shape above. A regenerated document that claims the
+ * dashboard stream returns the `{data}` JSON envelope would be
+ * wrong: it returns NDJSON with no envelope and no Content-Length.
+ * Keep this map tiny: anything generic stays generic.
+ */
+const OPERATION_OVERRIDES = {
+  "GET /api/v1/admin/analytics/dashboard-stream": {
+    description:
+      "Dashboard stream (streaming + skeleton round, 2026-12-08): one request pays the store load once and streams the dashboard as NDJSON events `totals` → `series` → `panels` — the totals payload equals GET /api/v1/admin/analytics/overview minus `panels`, the series payload equals GET /api/v1/admin/analytics/dashboard, and the panels payload equals the overview `panels`. No `{data}` envelope and no Content-Length. Same query params (from/to + productId/paymentStatus/subscriptionStatus/source) as the dashboard endpoint; invalid filters are a normal 400 JSON error, never a half-emitted stream. The SPA falls back to the overview + dashboard endpoints on any stream error.",
+    responses: {
+      200: {
+        description: "Success (NDJSON stream: one JSON object per line).",
+        content: {
+          "application/x-ndjson": {
+            schema: {
+              type: "string",
+              description:
+                'NDJSON lines: {"event":"totals","data":{...overview minus panels}}, {"event":"series","data":{...dashboard}}, {"event":"panels","data":{...overview panels}}.',
+            },
+          },
+        },
+      },
+      400: { $ref: "#/components/responses/BadRequest" },
+      401: { $ref: "#/components/responses/Unauthorized" },
+      403: { $ref: "#/components/responses/Forbidden" },
+      404: { $ref: "#/components/responses/NotFound" },
+      422: { $ref: "#/components/responses/ValidationError" },
+      500: { $ref: "#/components/responses/InternalError" },
+    },
+  },
+};
+
 export function buildOpenApi(routesOrSource, options = {}) {
   const routes = Array.isArray(routesOrSource)
     ? sortRoutes(routesOrSource)
@@ -306,6 +340,10 @@ export function buildOpenApi(routesOrSource, options = {}) {
       };
     }
     if (security.length > 0) operation.security = security;
+    // Documented per-operation override (see OPERATION_OVERRIDES):
+    // the generic envelope shape does not apply to every endpoint.
+    const override = OPERATION_OVERRIDES[`${method} ${openApiPath}`];
+    if (override) Object.assign(operation, override);
     paths[openApiPath] ??= {};
     paths[openApiPath][method.toLowerCase()] = operation;
   }

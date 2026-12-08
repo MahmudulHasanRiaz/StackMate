@@ -81,6 +81,7 @@ import {
   MoneyCell,
   SearchableSelect,
   Select,
+  Skeleton,
   StatusBadge,
   TableSkeleton,
   Tabs,
@@ -788,6 +789,10 @@ export function CustomersSection() {
         emptyTitle="No customers yet"
         emptyBody="Customers appear here once an order is placed, or add one manually."
         getRowId={(row) => row.id}
+        detailPrefetch={{
+          section: "customers",
+          pathFor: (row) => `/api/v1/admin/customers/${row.id}`,
+        }}
       />
       {createOpen ? (
         <AddCustomerDialog
@@ -901,7 +906,12 @@ const mutation = useAdminMutation<CustomerDto, Record<string, unknown>>({
 // 25 rows (which silently truncated a customer's orders at 25) is gone.
 // D-04: RelatedList states the cap when the window is full, so the
 // list never silently ends at 100 rows.
-function useCustomerCollection<T>(customerId: string, key: string, path: string) {
+function useCustomerCollection<T>(
+  customerId: string,
+  key: string,
+  path: string,
+  opts?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: ["admin", "customers", "detail", customerId, key],
     queryFn: async () => {
@@ -910,6 +920,10 @@ function useCustomerCollection<T>(customerId: string, key: string, path: string)
       );
       return res.items;
     },
+    // Streaming round: a tab's collection fetches only when its tab
+    // is first opened — not all 7 on mount. The tab counts fall
+    // back to the detail payload's embedded arrays until then.
+    enabled: opts?.enabled ?? true,
   });
 }
 
@@ -996,16 +1010,19 @@ export function CustomerDetailSection({ id }: { id: string }) {
     id,
     "orders",
     `/api/v1/admin/customers/${id}/orders`,
+    { enabled: tab === "orders" },
   );
   const subsQuery = useCustomerCollection<CustomerSubscriptionDto>(
     id,
     "subscriptions",
     `/api/v1/admin/customers/${id}/subscriptions`,
+    { enabled: tab === "subscriptions" },
   );
   const licensesQuery = useCustomerCollection<CustomerLicenseDto>(
     id,
     "licenses",
     `/api/v1/admin/customers/${id}/licenses`,
+    { enabled: tab === "licenses" },
   );
   const paymentsQuery = useQuery({
     queryKey: ["admin", "customers", "detail", id, "payments"],
@@ -1014,16 +1031,19 @@ export function CustomerDetailSection({ id }: { id: string }) {
         submissions: CustomerPaymentSubmissionDto[];
         transactions: CustomerPaymentTransactionDto[];
       }>(`/api/v1/admin/customers/${id}/payments`),
+    enabled: tab === "payments",
   });
   const installationsQuery = useCustomerCollection<CustomerInstallationDto>(
     id,
     "installations",
     `/api/v1/admin/customers/${id}/installations`,
+    { enabled: tab === "installations" },
   );
   const activityQuery = useCustomerCollection<CustomerActivityDto>(
     id,
     "activity",
     `/api/v1/admin/customers/${id}/activity`,
+    { enabled: tab === "activity" },
   );
   const issuesQuery = useQuery({
     queryKey: ["admin", "customers", "detail", id, "issues"],
@@ -1033,16 +1053,76 @@ export function CustomerDetailSection({ id }: { id: string }) {
       );
       return res.items;
     },
+    enabled: tab === "issues",
   });
 
   if (query.isPending) {
+    // Progressive detail (streaming round, 2026-12-08): the header,
+    // the inspector facts, the financial overview and the tab chrome
+    // render immediately; the active tab's table sits behind its own
+    // skeleton instead of one whole-page block.
+    const skeletonFacts = (labels: string[]) =>
+      labels.map((label) => ({
+        label,
+        value: <Skeleton height={16} width="70%" />,
+      }));
     return (
       <section aria-labelledby="customer-heading">
         <PageHeader
           breadcrumb={[{ label: "Customers", href: "/customers" }, { label: "…" }]}
           title="Customer"
         />
-        <TableSkeleton rows={5} />
+        <DetailLayout
+          title="Customer"
+          facts={skeletonFacts([
+            "Status",
+            "Email",
+            "Phone",
+            "WhatsApp",
+            "Company",
+            "Website",
+            "Country",
+            "Registered",
+            "Reports",
+          ])}
+        >
+          <Card title="Financial overview">
+            <DetailFacts
+              facts={["Total billed", "Total paid", "Total due", "Credit balance"].map(
+                (label) => ({
+                  label,
+                  value: <Skeleton height={16} width="60%" />,
+                }),
+              )}
+            />
+          </Card>
+          <Tabs
+            tabs={[
+              { key: "orders", label: "Orders (…)" },
+              { key: "subscriptions", label: "Subscriptions (…)" },
+              { key: "licenses", label: "Licenses (…)" },
+              { key: "payments", label: "Payments (…)" },
+              { key: "installations", label: "Installations (…)" },
+              { key: "activity", label: "Activity (…)" },
+              { key: "issues", label: "Issues (…)" },
+              { key: "reports", label: "Reports (…)" },
+            ]}
+            active="orders"
+            onChange={() => {}}
+          />
+          <TableSkeleton
+            rows={5}
+            columns={[
+              { label: "Order" },
+              { label: "Status" },
+              { label: "Payment" },
+              { label: "Billed" },
+              { label: "Paid" },
+              { label: "Due" },
+              { label: "Created" },
+            ]}
+          />
+        </DetailLayout>
       </section>
     );
   }

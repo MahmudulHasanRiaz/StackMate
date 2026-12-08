@@ -59,6 +59,7 @@ import {
   Select,
   StatusBadge,
   TableSkeleton,
+  DetailSkeleton,
   type SearchableOption,
   Textarea,
 } from "../components/primitives";
@@ -588,7 +589,7 @@ const assignMutation = useAdminMutation<LeadDetailDto, Record<string, unknown>>(
           breadcrumb={[{ label: "Leads", href: "/leads" }, { label: "…" }]}
           title="Lead"
         />
-        <TableSkeleton rows={5} />
+        <DetailSkeleton />
       </section>
     );
   }

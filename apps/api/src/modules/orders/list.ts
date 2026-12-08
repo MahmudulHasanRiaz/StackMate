@@ -226,23 +226,27 @@ async function listOrdersTargeted(db: ListDb, params: OrderListParams): Promise<
   const { limit, page, sort = "desc" } = params;
   const where = buildWhere(params);
 
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(orders)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-
   const orderBy =
     sort === "asc"
       ? [asc(orders.createdAt), asc(orders.id)]
       : [desc(orders.createdAt), asc(orders.id)];
-  const pageRows = await db
-    .select({ order: orders, paid: paidExpr })
-    .from(orders)
-    .where(where)
-    .orderBy(...orderBy)
-    .limit(limit)
-    .offset((page - 1) * limit);
+  // COUNT + page run in parallel (streaming round 2026-12-08): the page
+  // rows do not depend on the count. The child fetches below still
+  // depend on the page ids, so they stay sequential.
+  const [totalRows, pageRows] = await Promise.all([
+    db
+      .select({ value: sql<number>`count(*)` })
+      .from(orders)
+      .where(where),
+    db
+      .select({ order: orders, paid: paidExpr })
+      .from(orders)
+      .where(where)
+      .orderBy(...orderBy)
+      .limit(limit)
+      .offset((page - 1) * limit),
+  ]);
+  const total = Number(totalRows[0]?.value ?? 0);
 
   const ids = pageRows.map((r) => r.order.id);
   const itemsByOrder = new Map<string, OrderItemRecord[]>();

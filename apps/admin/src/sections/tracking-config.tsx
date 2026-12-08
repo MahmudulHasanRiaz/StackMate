@@ -61,6 +61,7 @@ import {
   Toolbar,
   useConfirm,
   GroupField,
+  FormSkeleton,
 } from "../components/primitives";
 import type { IntegratedSite, TrackingConfig } from "./integrations";
 
@@ -103,7 +104,7 @@ export function TrackingConfigSection() {
         help="Pixel groups — Meta Pixel + Conversions API, TikTok, and more"
       />
       {sitesQuery.isPending ? (
-        <TableSkeleton rows={3} />
+        <FormSkeleton fields={1} />
       ) : sitesQuery.isError ? (
         <div className="sm-table-wrap">
           <ErrorState
@@ -223,7 +224,38 @@ function TrackingGroups({ site }: { site: IntegratedSite }) {
       ),
   });
 
-  if (query.isPending) return <TableSkeleton rows={4} />;
+  // Streaming round: the toolbar (Create pixel group needs no data)
+  // and the table's column headers render immediately; only the rows
+  // are a skeleton while the groups load.
+  if (query.isPending) {
+    return (
+      <div>
+        <Toolbar>
+          <Button
+            variant="accent"
+            icon={Plus}
+            onClick={() => setDialog({ mode: "create" })}
+          >
+            Create pixel group
+          </Button>
+        </Toolbar>
+        <TableSkeleton
+          rows={4}
+          columns={[
+            { label: "Group" },
+            { label: "Provider" },
+            { label: "Pixel ID" },
+            { label: "Status" },
+            { label: "Enabled" },
+            { label: "Test code" },
+            { label: "Events" },
+            { label: "Updated" },
+            { label: "Actions" },
+          ]}
+        />
+      </div>
+    );
+  }
   if (query.isError) {
     return (
       <div className="sm-table-wrap">

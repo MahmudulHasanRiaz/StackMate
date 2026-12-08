@@ -53,6 +53,7 @@ import {
   CopyButton,
   DateCell,
   DateTimeCell,
+  DetailSkeleton,
   Dialog,
   EmptyState,
   ErrorState,
@@ -884,13 +885,7 @@ const setStatus = useAdminMutation({
           breadcrumb={[{ label: "Products", href: "/products" }, { label: "…" }]}
           title="Product"
         />
-        <div className="sm-table-wrap sm-table-wrap-pad">
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <div style={{ height: 20, width: "40%" }} className="sm-skeleton" />
-            <div style={{ height: 20, width: "70%" }} className="sm-skeleton" />
-            <div style={{ height: 20, width: "55%" }} className="sm-skeleton" />
-          </div>
-        </div>
+        <DetailSkeleton />
       </section>
     );
   }

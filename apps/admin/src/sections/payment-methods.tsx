@@ -52,6 +52,7 @@ import {
   SearchableSelect,
   Select,
   Skeleton,
+  DetailSkeleton,
   StatusBadge,
   Tabs,
   Textarea,
@@ -858,15 +859,7 @@ const toggleMutation = useAdminMutation<PaymentMethod, { enabled: boolean }>({
     return (
       <section aria-labelledby="method-detail-heading">
         <PageHeader breadcrumb={[{ label: "Settings" }, { label: "Payment Methods", href: "/settings/payment-methods" }, { label: "…" }]} title="Payment method" />
-        <div className="sm-table-wrap sm-table-wrap-pad">
-          <Skeleton height={20} width="40%" />
-          <div style={{ marginTop: 12 }}>
-            <Skeleton height={16} />
-          </div>
-          <div style={{ marginTop: 12 }}>
-            <Skeleton height={16} />
-          </div>
-        </div>
+        <DetailSkeleton />
       </section>
     );
   }

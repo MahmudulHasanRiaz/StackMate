@@ -51,6 +51,7 @@ import {
   type DashboardPreset,
 } from "../lib/dates";
 import { PageHeader } from "../lib/section-kit";
+import { useDashboardStream } from "../lib/useDashboardStream";
 import { listKey } from "../lib/query";
 import {
   Button,
@@ -385,12 +386,45 @@ export function DashboardSection() {
     void navigate({ search: buildSearch(range, next) } as never);
   };
 
+  // Dashboard stream (streaming + skeleton round, 2026-12-08): one
+  // NDJSON request replaces these two parallel queries — the server
+  // pays the store load once and streams totals → series → panels.
+  // The legacy queries below stay as the fallback: they run ONLY
+  // when the stream fails, so a streaming failure never breaks the
+  // dashboard. Keys are built once here so the hook and the fallback
+  // queries address the same cache entries.
+  const rangeKey =
+    range.kind === "custom" ? `custom:${bounds?.from}..${bounds?.to}` : range.preset;
+  const overviewKey = ["admin", "overview", rangeKey] as const;
+  const chartsKey = [
+    "admin",
+    "dashboard-charts",
+    rangeKey,
+    filters.productId,
+    filters.paymentStatus,
+    filters.subscriptionStatus,
+    filters.source,
+  ] as const;
+  const streamParams = new URLSearchParams();
+  if (bounds) {
+    streamParams.set("from", bounds.from);
+    streamParams.set("to", bounds.to);
+  }
+  if (filters.productId) streamParams.set("productId", filters.productId);
+  if (filters.paymentStatus) streamParams.set("paymentStatus", filters.paymentStatus);
+  if (filters.subscriptionStatus)
+    streamParams.set("subscriptionStatus", filters.subscriptionStatus);
+  if (filters.source) streamParams.set("source", filters.source);
+  const streamQs = streamParams.toString();
+  const stream = useDashboardStream<AnalyticsOverviewDto, DashboardAnalyticsDto>({
+    url: `/api/v1/admin/analytics/dashboard-stream${streamQs ? `?${streamQs}` : ""}`,
+    overviewKey,
+    chartsKey,
+  });
+  const streamFailed = stream.status === "fallback";
+
   const query = useQuery({
-    queryKey: [
-      "admin",
-      "overview",
-      range.kind === "custom" ? `custom:${bounds?.from}..${bounds?.to}` : range.preset,
-    ],
+    queryKey: overviewKey,
     queryFn: () =>
       apiRequest<AnalyticsOverviewDto>(
         `/api/v1/admin/analytics/overview${
@@ -398,6 +432,7 @@ export function DashboardSection() {
         }`,
       ),
     placeholderData: keepPreviousData,
+    enabled: streamFailed,
   });
 
   // OD-07 (PRD §18): dashboard analytics — renewals + charts, scoped
@@ -405,15 +440,7 @@ export function DashboardSection() {
   // as the overview query; the endpoint is Worker A's build, coded
   // against the agreed DTO shape (see dashboard-charts.tsx).
   const chartsQuery = useQuery({
-    queryKey: [
-      "admin",
-      "dashboard-charts",
-      range.kind === "custom" ? `custom:${bounds?.from}..${bounds?.to}` : range.preset,
-      filters.productId,
-      filters.paymentStatus,
-      filters.subscriptionStatus,
-      filters.source,
-    ],
+    queryKey: chartsKey,
     queryFn: () => {
       const params = new URLSearchParams();
       if (bounds) {
@@ -431,7 +458,26 @@ export function DashboardSection() {
       );
     },
     placeholderData: keepPreviousData,
+    enabled: streamFailed,
   });
+
+  // Data source: the stream while it is live (its state keeps the
+  // previous range visible until new events arrive — the
+  // keepPreviousData behaviour); the fallback queries once the stream
+  // has failed. Pending is first-load only: a refetch never flashes
+  // skeletons (skeletons only on isPending, not isFetching).
+  const overviewData = streamFailed
+    ? (query.data ?? stream.overview ?? undefined)
+    : (stream.overview ?? query.data ?? undefined);
+  const chartsData = streamFailed
+    ? (chartsQuery.data ?? stream.charts ?? undefined)
+    : (stream.charts ?? chartsQuery.data ?? undefined);
+  const overviewPending =
+    !overviewData && (stream.status === "streaming" || query.isPending);
+  const chartsPending =
+    !chartsData && (stream.status === "streaming" || chartsQuery.isPending);
+  const overviewError = !overviewData && streamFailed ? query.error : undefined;
+  const chartsError = !chartsData && streamFailed ? chartsQuery.error : undefined;
 
   // Report panels — existing list endpoints only, no new API.
   // ?limit=100 (the API max) + an explicit sort: the server returns
@@ -445,7 +491,7 @@ export function DashboardSection() {
   // refreshes the dashboard panels instead of leaving them stale
   // for the 30s staleTime. B-06: when the overview already carries
   // the panels, these queries stay disabled (fallback only).
-  const panels = query.data?.panels ?? null;
+  const panels = overviewData?.panels ?? null;
   const ordersQuery = useQuery({
     queryKey: [...listKey("orders"), "dashboard", "recent-orders"],
     queryFn: async () => {
@@ -560,7 +606,7 @@ export function DashboardSection() {
             size="sm"
             variant={isActivePreset(p.key) ? "accent" : "secondary"}
             aria-pressed={isActivePreset(p.key)}
-            disabled={query.isFetching}
+            disabled={stream.status === "streaming" || query.isFetching}
             onClick={() => applyRange({ kind: "preset", preset: p.key })}
           >
             {p.label}
@@ -570,7 +616,7 @@ export function DashboardSection() {
           size="sm"
           variant={range.kind === "custom" ? "accent" : "secondary"}
           aria-pressed={range.kind === "custom"}
-          disabled={query.isFetching}
+          disabled={stream.status === "streaming" || query.isFetching}
           onClick={openCustom}
         >
           Custom
@@ -592,7 +638,7 @@ export function DashboardSection() {
               id="dash-filter-product"
               value={filters.productId}
               onChange={(v) => applyFilters({ ...filters, productId: v })}
-              options={(chartsQuery.data?.filter_options.products ?? []).map((p) => ({
+              options={(chartsData?.filter_options.products ?? []).map((p) => ({
                 value: p.id,
                 label: p.code ? `${p.name} (${p.code})` : p.name,
               }))}
@@ -677,9 +723,10 @@ export function DashboardSection() {
           </Button>
         ) : null}
       </div>
-      {/* LIVE L8: isFetching covers a range-change refetch, when the
-          previous range's numbers would otherwise stay visible. */}
-      {query.isPending || query.isFetching ? (
+      {/* Skeletons only on first load (isPending): a range/filter
+          refetch keeps the previous numbers visible instead of
+          flashing skeletons (streaming round 2026-12-08). */}
+      {overviewPending ? (
         <div className="sm-kpi-grid">
           {Array.from({ length: 10 }).map((_, i) => (
             <div key={i} className="sm-kpi-card">
@@ -690,54 +737,56 @@ export function DashboardSection() {
             </div>
           ))}
         </div>
-      ) : query.isError ? (
+      ) : overviewError ? (
         <div className="sm-table-wrap">
           <ErrorState
             message={
-              query.error instanceof Error ? query.error.message : "Could not load the overview"
+              overviewError instanceof Error
+                ? overviewError.message
+                : "Could not load the overview"
             }
             onRetry={() => void query.refetch()}
           />
         </div>
-      ) : query.data ? (
+      ) : overviewData ? (
         <>
           <div className="sm-kpi-grid">
             {/* M-8: the API returns null (not 0) when the caller lacks
                 payments.read — hide the card instead of showing
                 ৳0.00, so a missing value is never mistaken for "no
                 revenue". */}
-            {query.data.verified_revenue_minor !== null ? (
+            {overviewData.verified_revenue_minor !== null ? (
               <KpiCard label="Verified revenue" icon={Banknote} tone="hero">
                 <MoneyCell
-                  currency={query.data.currency_code}
-                  minor={query.data.verified_revenue_minor}
+                  currency={overviewData.currency_code}
+                  minor={overviewData.verified_revenue_minor}
                 />
               </KpiCard>
             ) : null}
-            {query.data.pending_payment_submissions !== null ? (
+            {overviewData.pending_payment_submissions !== null ? (
               <KpiCard label="Pending payment review" icon={Clock} tone="strong">
-                {query.data.pending_payment_submissions}
+                {overviewData.pending_payment_submissions}
               </KpiCard>
             ) : null}
             <KpiCard label="Active products" icon={Package} tone="mid">
-              {query.data.active_products} / {query.data.total_products}
+              {overviewData.active_products} / {overviewData.total_products}
             </KpiCard>
-            {query.data.paid_orders !== null && query.data.total_orders !== null ? (
+            {overviewData.paid_orders !== null && overviewData.total_orders !== null ? (
               <KpiCard label="Paid orders" icon={Receipt} tone="soft">
-                {query.data.paid_orders} / {query.data.total_orders}
+                {overviewData.paid_orders} / {overviewData.total_orders}
               </KpiCard>
             ) : null}
             <KpiCard label="Active subscriptions" icon={Repeat} tone="plain">
-              {query.data.active_subscriptions}
+              {overviewData.active_subscriptions}
             </KpiCard>
             <KpiCard label="Active licenses" icon={KeyRound} tone="plain">
-              {query.data.active_licenses}
+              {overviewData.active_licenses}
             </KpiCard>
             <KpiCard label="Expired/revoked licenses" icon={ShieldAlert} tone="muted">
-              {query.data.expired_or_revoked_licenses}
+              {overviewData.expired_or_revoked_licenses}
             </KpiCard>
             <KpiCard label="Pending outbox events" icon={Send} tone="soft">
-              {query.data.pending_outbox_events}
+              {overviewData.pending_outbox_events}
             </KpiCard>
             {/* E-11: total_customers was fetched but never displayed. */}
             <KpiCard
@@ -745,20 +794,20 @@ export function DashboardSection() {
               icon={Users}
               tone="plain"
               onClick={() => goTo("/customers")}
-              ariaLabel={`Total customers: ${query.data.total_customers}. Open customers`}
+              ariaLabel={`Total customers: ${overviewData.total_customers}. Open customers`}
             >
-              {query.data.total_customers}
+              {overviewData.total_customers}
             </KpiCard>
-            {query.data.upcoming_renewals !== undefined &&
-            query.data.upcoming_renewals !== null ? (
+            {overviewData.upcoming_renewals !== undefined &&
+            overviewData.upcoming_renewals !== null ? (
               <KpiCard label="Upcoming renewals" icon={Repeat} tone="soft">
-                {query.data.upcoming_renewals}
+                {overviewData.upcoming_renewals}
               </KpiCard>
             ) : null}
           </div>
           {bounds !== null &&
-            query.data.total_orders === 0 &&
-            (query.data.verified_revenue_minor ?? 0) === 0 && (
+            overviewData.total_orders === 0 &&
+            (overviewData.verified_revenue_minor ?? 0) === 0 && (
               <p className="sm-hint">No activity in this period.</p>
             )}
         </>
@@ -778,9 +827,9 @@ export function DashboardSection() {
             View all
           </Button>
         </div>
-        {chartsQuery.isPending || chartsQuery.isFetching ? (
+        {chartsPending ? (
           <PanelSkeleton />
-        ) : chartsQuery.isError ? (
+        ) : chartsError ? (
           <p className="sm-hint">
             Could not load renewals.{" "}
             <button
@@ -791,14 +840,14 @@ export function DashboardSection() {
               Retry
             </button>
           </p>
-        ) : (chartsQuery.data?.upcoming_renewals_list.length ?? 0) === 0 ? (
+        ) : (chartsData?.upcoming_renewals_list.length ?? 0) === 0 ? (
           <p className="sm-hint">
             {anyFilterSet
               ? "No renewals match the filters."
               : "No renewals in the next 30 days."}
           </p>
         ) : (
-          chartsQuery.data?.upcoming_renewals_list.map((r) => (
+          chartsData?.upcoming_renewals_list.map((r) => (
             <button
               key={r.subscription_id}
               type="button"
@@ -832,9 +881,9 @@ export function DashboardSection() {
         <div className="sm-dash-panel-head">
           <h2 className="sm-section-title">Revenue over time</h2>
         </div>
-        {chartsQuery.isPending || chartsQuery.isFetching ? (
+        {chartsPending ? (
           <PanelSkeleton />
-        ) : chartsQuery.isError ? (
+        ) : chartsError ? (
           <p className="sm-hint">
             Could not load charts.{" "}
             <button
@@ -845,10 +894,10 @@ export function DashboardSection() {
               Retry
             </button>
           </p>
-        ) : chartsQuery.data ? (
+        ) : chartsData ? (
           <RevenueChart
-            series={chartsQuery.data.revenue_series}
-            currencyCode={chartsQuery.data.currency_code}
+            series={chartsData.revenue_series}
+            currencyCode={chartsData.currency_code}
           />
         ) : null}
       </div>
@@ -858,9 +907,9 @@ export function DashboardSection() {
           <div className="sm-dash-panel-head">
             <h2 className="sm-section-title">Orders over time</h2>
           </div>
-          {chartsQuery.isPending || chartsQuery.isFetching ? (
+          {chartsPending ? (
             <PanelSkeleton />
-          ) : chartsQuery.isError ? (
+          ) : chartsError ? (
             <p className="sm-hint">
               Could not load charts.{" "}
               <button
@@ -871,8 +920,8 @@ export function DashboardSection() {
                 Retry
               </button>
             </p>
-          ) : chartsQuery.data ? (
-            <OrdersChart series={chartsQuery.data.revenue_series} />
+          ) : chartsData ? (
+            <OrdersChart series={chartsData.revenue_series} />
           ) : null}
         </div>
 
@@ -880,9 +929,9 @@ export function DashboardSection() {
           <div className="sm-dash-panel-head">
             <h2 className="sm-section-title">Payment methods</h2>
           </div>
-          {chartsQuery.isPending || chartsQuery.isFetching ? (
+          {chartsPending ? (
             <PanelSkeleton />
-          ) : chartsQuery.isError ? (
+          ) : chartsError ? (
             <p className="sm-hint">
               Could not load charts.{" "}
               <button
@@ -893,10 +942,10 @@ export function DashboardSection() {
                 Retry
               </button>
             </p>
-          ) : chartsQuery.data ? (
+          ) : chartsData ? (
             <PaymentMethodChart
-              rows={chartsQuery.data.payment_method_distribution}
-              currencyCode={chartsQuery.data.currency_code}
+              rows={chartsData.payment_method_distribution}
+              currencyCode={chartsData.currency_code}
             />
           ) : null}
         </div>
@@ -910,7 +959,7 @@ export function DashboardSection() {
               View all orders
             </Button>
           </div>
-          {ordersQuery.isPending || ordersQuery.isFetching ? (
+          {ordersQuery.isPending ? (
             <PanelSkeleton />
           ) : ordersQuery.isError ? (
             <p className="sm-hint">
@@ -957,10 +1006,7 @@ export function DashboardSection() {
               Payment review
             </Button>
           </div>
-          {submissionsQuery.isPending ||
-          licensesQuery.isPending ||
-          submissionsQuery.isFetching ||
-          licensesQuery.isFetching ? (
+          {submissionsQuery.isPending || licensesQuery.isPending ? (
             <PanelSkeleton />
           ) : submissionsQuery.isError || licensesQuery.isError ? (
             <p className="sm-hint">

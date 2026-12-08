@@ -73,7 +73,7 @@ function notifyUnauthorized(error: ApiClientError, path: string): void {
  * unconditionally. Applied to BOTH helpers — rawApiRequest serves the
  * 2FA flows and would hang identically.
  */
-const API_REQUEST_TIMEOUT_MS = 30_000;
+export const API_REQUEST_TIMEOUT_MS = 30_000;
 
 async function fetchWithTimeout(path: string, init: RequestInit): Promise<Response> {
   try {
