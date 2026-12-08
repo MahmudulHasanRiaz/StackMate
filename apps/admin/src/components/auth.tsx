@@ -185,8 +185,8 @@ export function AuthScreen({
       try {
         res = await signInOnce();
       } catch (err) {
-        // Neon scale-to-zero wake-up (live 2026-12-08): the first
-        // sign-in after idle can 500 while Neon wakes, even though
+        // Database first-connect wake-up (live 2026-12-08): the first
+        // sign-in after idle can 500 while the database wakes, even though
         // the server retries with backoff — a cold wake can outlast
         // it. Retry ONCE here, after ~1s, on 500 only. Never retry
         // 401 (wrong password), 403, or 429 (lockout): those are

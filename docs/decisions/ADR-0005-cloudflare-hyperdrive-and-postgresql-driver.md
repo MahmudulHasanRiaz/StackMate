@@ -1,6 +1,6 @@
 # ADR-0005: Cloudflare Hyperdrive, PostgreSQL Driver Selection, and Query Caching Strategy
 
-- **Status:** Accepted (amended 2026-11-15 — per-isolate client reuse; amended 2026-11-15 evening — revert to request-scoped clients; amended 2026-11-28 — Hyperdrive optional, DATABASE_URL fallback; see Amendments below)
+- **Status:** Accepted (amended 2026-11-15 — per-isolate client reuse; amended 2026-11-15 evening — revert to request-scoped clients; amended 2026-11-28 — Hyperdrive optional, DATABASE_URL fallback; amended 2026-12-08 — database provider is Supabase, Neon dropped; see Amendments below)
 - **Date:** 15 November 2026
 - **Decision owners:** StackMate product and engineering
 - **Related specifications:** PRD §2.3, §2.4; TAD §7.3, §17.3; Database Design §21; Security & Threat Model §4.1, §4.4
@@ -75,6 +75,18 @@ The cached-catalog path degrades to uncached when no real `HYPERDRIVE_CACHED` bi
 - No new service is introduced (no KV, Durable Objects, Queues, or other Cloudflare service).
 
 **Revert condition.** If a direct-connection deploy shows problems attributable to the lack of Hyperdrive pooling (e.g. connection exhaustion or latency clearly caused by missing edge pooling), re-introduce a pooling requirement for that deploy target — the code path is unchanged, only the config source differs, so the revert is a deployment-configuration decision, not a code change.
+
+## Amendment 2026-12-08 — database provider is Supabase; Neon dropped (owner decision)
+
+**Decision (owner, 2026-12-08).** Neon is dropped entirely and must not be used again: it was only the initial provider and its limits are too small. The database is **Supabase PostgreSQL** (later possibly another provider or self-hosted Postgres). This supersedes every "Neon" provider statement in the Context/Decision above; the Hyperdrive/driver/caching/transaction rules are unchanged.
+
+**Verified live state (2026-12-08, Cloudflare dashboard).** Staging `HYPERDRIVE_NO_CACHE` is Hyperdrive config `stackmate-supabase` (`9bf5dd1e18da462c86fb42a94a9b6e5f`, caching disabled, origin `db.wputqrlpwwxoiunnwves.supabase.co`, created 2026-11-26, 14.23k queries/24h). The old `HYPERDRIVE_CACHED` config still pointed at the dropped Neon database (0 queries/24h — the OD-04 same-database guard already prevented catalog reads from crossing to it, since the database names differ: `postgres` vs `neondb`). The cached binding was therefore **removed from `apps/api/wrangler.jsonc` env.staging on 2026-12-08**; the public catalog degrades to the uncached Supabase connection (OD-04), which is correct data without the 60s edge cache. `HYPERDRIVE_CACHED` remains an optional code path: if a cached config is ever re-added it MUST target the same Supabase database as `HYPERDRIVE_NO_CACHE`.
+
+**Consequences.**
+
+- Migrations must run against the direct/session-mode Supabase connection (never Hyperdrive, never the Supabase transaction pooler on port 6543, never Neon). `scripts/migrate.mjs` and both deploy workflows now refuse a `neon.tech` migration URL so a stale secret cannot silently migrate the old database.
+- Remaining owner/dashboard steps after this amendment: remove the `HYPERDRIVE_CACHED` binding + old Neon Hyperdrive config in Cloudflare, update any migration secret still pointing at Neon (`DATABASE_MIGRATION_URL` Cloudflare build secret, `STAGING_DIRECT_DATABASE_URL` GitHub staging secret) to Supabase, then delete the old Neon project.
+- Historical sections above keep their original Neon wording as the record of the decision at the time; this amendment is the current truth.
 
 ## Consequences
 

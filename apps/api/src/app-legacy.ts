@@ -461,7 +461,7 @@ export function createStackMateApp(
    * belongs to its owner and is never closed here. Never throws: a
    * close failure must not mask the request's response (or the cron
    * result). Without this, every request would leak one pg connection
-   * per Worker isolate until Neon/Hyperdrive rejects new connects.
+   * per Worker isolate until the database/Hyperdrive rejects new connects.
    */
   async function closeRequestStore(store: StackMateDataStore): Promise<void> {
     const dispose = (

@@ -111,7 +111,7 @@ export async function createRequestStore(
     // DrizzleStore.create; this retry covers connection-like failures
     // from the load/signing-key phase after a successful connect.
     if (!isConnectionError(error)) throw error;
-    // Neon scale-to-zero wake-up (live 2026-12-08): the inner
+    // Database wake-up (live 2026-12-08): the inner
     // connect retry already waited ~500ms; give the compute another
     // ~1s before the fresh create — a back-to-back retry lands
     // inside the wake window and fails the same way.
@@ -125,7 +125,7 @@ export async function createRequestStore(
  * rejected connection attempt. Besides the TCP errno family, PostgreSQL
  * error codes that mean the connection could not be established or was
  * lost: 53300 too_many_connections ("remaining connection slots…"),
- * 57P03 cannot_connect_now (Neon compute waking/refusing), 08000/08001/
+ * 57P03 cannot_connect_now (database compute waking/refusing), 08000/08001/
  * 08003/08004/08006 connection_exception family, 57P01/57P02 admin/crash
  * shutdown.
  *

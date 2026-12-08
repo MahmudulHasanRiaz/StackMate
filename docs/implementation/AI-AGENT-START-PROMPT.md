@@ -1,5 +1,12 @@
 # StackMate — AI Coding Agent Handoff Prompt
 
+
+> **Amendment 2026-12-08 (owner decision):** the database provider is
+> **Supabase** PostgreSQL. Neon was only the initial provider, was dropped
+> for its small limits, and must not be used again (later possibly another
+> or self-hosted Postgres). Neon mentions below are historical record;
+> current truth: ADR-0005 amendment 2026-12-08 + `apps/api/wrangler.jsonc`.
+
 You are the senior software engineer responsible for implementing StackMate in this repository.
 
 Before writing code, inspect the repository and read AGENTS.md, README.md, docs/README.md, every foundation document in docs/plan/, docs/implementation/STATUS.md, docs/implementation/PLAN.md, and relevant ADRs.

@@ -962,19 +962,19 @@ export class DrizzleStore extends StackMateDataStore {
    * Connect a FRESH pg Client, retrying the handshake ONCE on ANY
    * error. A failed handshake is never a deterministic boot failure:
    * pool exhaustion (PostgreSQL 53300 "remaining connection slots…"),
-   * Neon wake-up (57P03), or a Hyperdrive hiccup can all reject the
+   * database wake-up (57P03), or a Hyperdrive hiccup can all reject the
    * first attempt and succeed on the second — the second attempt
    * decides. The failed client is ended before retrying so it never
    * leaks a half-open socket. The final failure propagates as the raw
    * pg error (code preserved) so the caller's isConnectionError check
    * in apps/api/src/index.ts can still match it.
    *
-   * Neon scale-to-zero wake-up (live 2026-12-08): staging Neon
-   * suspends after ~5 min idle and the first connect lands inside
-   * the wake window (57P03 / refused). A back-to-back retry fails
+   * Database wake-up (live 2026-12-08): the first connect after
+   * idle can land inside the provider wake window (57P03 /
+   * refused). A back-to-back retry fails
    * identically, so the retry waits ~500ms first — the wake takes a
    * few hundred ms to a few seconds. connectionTimeoutMillis bounds
-   * the wait at 10s so a waking Neon is not failed fast and a hung
+   * the wait at 10s so a waking database is not failed fast and a hung
    * connect cannot hang the Worker indefinitely.
    */
   private static async connectWithRetry(
@@ -1994,7 +1994,7 @@ export class DrizzleStore extends StackMateDataStore {
   // B-01 batching (2026-11-26): a single pg Client executes queries in
   // call order and cannot parallelize them, so the Promise.all
   // fan-outs these methods used to have were SERIALIZED round-trips
-  // (~250ms each Hyperdrive→Neon on staging). The multi-table methods
+  // (~250ms each Hyperdrive→database on staging). The multi-table methods
   // therefore fetch everything in ONE statement, with per-table
   // json_agg columns — the same pattern as the combined full-state
   // load (buildLoadStateQuery): ORDER BY lives inside the json_agg

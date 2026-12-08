@@ -24,12 +24,12 @@ Never override an accepted requirement merely to simplify implementation.
 
 - Admin: React + Vite + TypeScript SPA.
 - API: Hono + TypeScript on Cloudflare Workers.
-- Database: PostgreSQL, initially Neon; Drizzle ORM.
+- Database: PostgreSQL on Supabase (Neon was dropped by the owner on 2026-12-08 — limits too small; never reintroduce Neon; later possibly another/self-hosted Postgres); Drizzle ORM.
 - Authentication: Better Auth, after Worker/Drizzle compatibility verification.
 - Object storage: Cloudflare R2.
 - External landing pages are separate Astro projects; WordPress clients are separate projects.
 - Start as a modular monolith; do not introduce microservices.
-- Keep domain logic independent of Hono, React, Drizzle, Neon, and Cloudflare runtime APIs.
+- Keep domain logic independent of Hono, React, Drizzle, Supabase, and Cloudflare runtime APIs.
 - PostgreSQL is the source of truth for commercial, payment, subscription, and license state.
 - Use pnpm workspaces; do not add Nx/Turborepo without demonstrated need.
 - Cloudflare Hyperdrive is the default/recommended path on Cloudflare per
@@ -138,7 +138,7 @@ Follow the UI/UX specification: minimal, modern, consistent, responsive, accessi
 
 ## 15. Technical spikes
 
-Do not guess on Neon connectivity/transactions, Better Auth compatibility, SPA/API cookies/CORS/CSRF, signing-key lifecycle, R2 private access, or outbox delivery. Build small proofs, record evidence, and write ADRs. Do not block unrelated catalog/UI work unnecessarily.
+Do not guess on Supabase/Postgres connectivity/transactions, Better Auth compatibility, SPA/API cookies/CORS/CSRF, signing-key lifecycle, R2 private access, or outbox delivery. Build small proofs, record evidence, and write ADRs. Do not block unrelated catalog/UI work unnecessarily.
 
 ## 16. Completion report
 
