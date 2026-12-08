@@ -155,15 +155,37 @@ async function loadSchema(db: BackupDb): Promise<{
     db,
     sql`SELECT extname FROM pg_extension WHERE extname <> 'plpgsql' ORDER BY extname`
   );
-  const seqRows = await queryRows<{
+  // pg_sequences has sequencename + last_value (NULL until first
+  // nextval) and NO is_called — that state lives on the sequence
+  // relation itself. List names from pg_sequences, then read each
+  // relation for last_value/is_called (never-called: last_value =
+  // start value, is_called = false — exactly setval semantics).
+  const seqNameRows = await queryRows<{ sequencename: string }>(
+    db,
+    sql`SELECT sequencename FROM pg_sequences
+        WHERE schemaname = 'public' ORDER BY sequencename`
+  );
+  const seqRows: Array<{
     sequence_name: string;
     last_value: string | null;
     is_called: boolean;
-  }>(
-    db,
-    sql`SELECT sequence_name, last_value::text AS last_value, is_called
-        FROM pg_sequences WHERE schemaname = 'public' ORDER BY sequence_name`
-  );
+  }> = [];
+  for (const { sequencename } of seqNameRows) {
+    const state = await queryRows<{
+      last_value: string | null;
+      is_called: boolean;
+    }>(
+      db,
+      sql.raw(
+        `SELECT last_value::text AS last_value, is_called FROM public.${quoteIdent(sequencename)}`
+      )
+    );
+    seqRows.push({
+      sequence_name: sequencename,
+      last_value: state[0]?.last_value ?? null,
+      is_called: state[0]?.is_called ?? false,
+    });
+  }
   const tableRows = await queryRows<{ table_name: string }>(
     db,
     sql`SELECT table_name FROM information_schema.tables
