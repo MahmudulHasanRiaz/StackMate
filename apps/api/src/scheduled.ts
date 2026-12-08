@@ -35,11 +35,16 @@
 import type { StackMateBindings } from "./env.ts";
 import { StackMateDataStore } from "./platform/db/store.ts";
 import {
+  CRON_JOB_BACKUP,
   CRON_JOB_OUTBOX_DRAIN,
   CRON_JOB_RENEWAL_SWEEP,
   releaseCronLease,
   tryAcquireCronLease,
 } from "./platform/cron-lease.ts";
+import {
+  runScheduledBackupIfDue,
+  type BackupDb,
+} from "./modules/backups/service.ts";
 import {
   createCapiDeliver,
   createRealWebhookTransport,
@@ -222,6 +227,54 @@ export async function runScheduledJobs(
     console.log(
       "[stackmate-cron] renewal sweep skipped: previous tick still holds the lease"
     );
+  }
+
+  // Automatic database backup (migration 0029): the every-minute
+  // cron checks the admin-configured schedule (daily/weekly, HH:MM
+  // Asia/Dhaka) and runs at most one backup per slot. Independent
+  // lease, never blocks the drain/sweep, never throws into the tick.
+  if (await acquireLease(CRON_JOB_BACKUP)) {
+    let backupSummary: Record<string, unknown> = { skipped: false };
+    try {
+      const backupDb = (store as unknown as { drizzleDb?: unknown })
+        .drizzleDb as BackupDb | undefined;
+      if (!backupDb) {
+        backupSummary = { skipped: true, reason: "no database" };
+      } else if (
+        !env.R2_BUCKET &&
+        (env.APP_ENV === "staging" || env.APP_ENV === "production")
+      ) {
+        // Fail closed: never write a backup to an in-memory bucket.
+        console.error(
+          "[stackmate-cron] scheduled backup skipped: R2 bucket not configured"
+        );
+        backupSummary = { skipped: true, reason: "R2 bucket not configured" };
+      } else {
+        const result = await runScheduledBackupIfDue(
+          backupDb,
+          env.R2_BUCKET ?? store.r2Bucket,
+          new Date(),
+          { key: env.ENCRYPTION_KEY_V1 }
+        );
+        backupSummary = { ...result };
+        if (result.ran) {
+          console.log(
+            "[stackmate-cron] scheduled backup",
+            result.backup_id ?? result.error ?? "done"
+          );
+        }
+      }
+    } catch (err) {
+      console.error(
+        "[stackmate-cron] scheduled backup failed",
+        err instanceof Error ? err.message : "unknown error"
+      );
+      backupSummary = {
+        backup_error: err instanceof Error ? err.message : "unknown error",
+      };
+    } finally {
+      await releaseLease(CRON_JOB_BACKUP, backupSummary);
+    }
   }
 
   // The scheduled return type is the drain report — a skipped drain

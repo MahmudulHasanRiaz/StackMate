@@ -104,18 +104,38 @@ export class InMemoryR2Bucket implements R2BucketBinding {
 
   async put(
     key: string,
-    value: ArrayBuffer | Uint8Array | string,
+    value: ArrayBuffer | Uint8Array | string | ReadableStream<Uint8Array>,
     options?: {
       httpMetadata?: { contentType?: string };
       customMetadata?: Record<string, string>;
     }
   ): Promise<{ key: string; size: number }> {
-    const bytes =
-      typeof value === "string"
-        ? new Uint8Array(Buffer.from(value, "utf8"))
-        : value instanceof Uint8Array
-          ? new Uint8Array(value)
-          : new Uint8Array(value);
+    let bytes: Uint8Array;
+    if (typeof value === "string") {
+      bytes = new Uint8Array(Buffer.from(value, "utf8"));
+    } else if (value instanceof Uint8Array) {
+      bytes = new Uint8Array(value);
+    } else if (value instanceof ArrayBuffer) {
+      bytes = new Uint8Array(value);
+    } else {
+      // Streamed upload (database backups): drain into memory — this
+      // is the in-memory test/local bucket only; real R2 streams.
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const reader = value.getReader();
+      for (;;) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        chunks.push(chunk);
+        total += chunk.byteLength;
+      }
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    }
     this.objects.set(key, {
       bytes,
       ...(options?.httpMetadata !== undefined
@@ -199,6 +219,43 @@ export class InMemoryR2Bucket implements R2BucketBinding {
 
   async delete(key: string): Promise<void> {
     this.objects.delete(key);
+  }
+
+  async list(options?: {
+    prefix?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<{
+    objects: R2ObjectLike[];
+    truncated: boolean;
+    cursor?: string;
+  }> {
+    const prefix = options?.prefix ?? "";
+    const limit = options?.limit ?? 1000;
+    const keys = [...this.objects.keys()]
+      .filter((k) => k.startsWith(prefix))
+      .sort();
+    const start = options?.cursor
+      ? keys.findIndex((k) => k > options.cursor!)
+      : 0;
+    const page = keys.slice(start < 0 ? keys.length : start, (start < 0 ? keys.length : start) + limit);
+    return {
+      objects: page.map((key) => {
+        const entry = this.objects.get(key)!;
+        return {
+          key,
+          size: entry.bytes.byteLength,
+          ...(entry.httpMetadata !== undefined
+            ? { httpMetadata: entry.httpMetadata }
+            : {}),
+          ...(entry.customMetadata !== undefined
+            ? { customMetadata: entry.customMetadata }
+            : {}),
+        };
+      }),
+      truncated: (start < 0 ? keys.length : start) + page.length < keys.length,
+      ...(page.length ? { cursor: page[page.length - 1] } : {}),
+    };
   }
 }
 

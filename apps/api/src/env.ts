@@ -37,7 +37,9 @@ export interface R2ObjectLike {
 export interface R2BucketBinding {
   put(
     key: string,
-    value: ArrayBuffer | Uint8Array | string,
+    // ReadableStream: streamed uploads (database backups) so a large
+    // archive never has to fit in Worker memory at once.
+    value: ArrayBuffer | Uint8Array | string | ReadableStream<Uint8Array>,
     options?: {
       httpMetadata?: { contentType?: string };
       customMetadata?: Record<string, string>;
@@ -58,6 +60,16 @@ export interface R2BucketBinding {
   /** Metadata only, no body — for totals without downloading. */
   head(key: string): Promise<R2ObjectLike | null>;
   delete(key: string): Promise<void>;
+  /** List objects (backup file inventory / restore clean-up). */
+  list(options?: {
+    prefix?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<{
+    objects: R2ObjectLike[];
+    truncated: boolean;
+    cursor?: string;
+  }>;
 }
 
 export interface WorkerExecutionContext {

@@ -53,6 +53,10 @@ export const SEED_PERMISSIONS = [
   // no other role is granted it. Token scopes can never include this
   // key (API_TOKEN_SCOPES_EXCLUDED in modules/api-tokens/service.ts).
   { id: "00000000-0000-4000-8000-000000000137", key: "api_tokens.manage", description: "Create, list, and revoke scoped API tokens" },
+  // Backup management (migration 0029): super_admin + admin hold it
+  // via SEED_PERMISSIONS.map below (migration 0029 grants it in SQL);
+  // no other role is granted it. Backups contain the full database.
+  { id: "00000000-0000-4000-8000-000000000138", key: "backups.manage", description: "Create, download, delete, schedule, and restore database backups" },
 ] as const;
 
 export const SEED_ROLES: ReadonlyArray<{

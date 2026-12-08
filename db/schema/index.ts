@@ -26,3 +26,4 @@ export * from "./expenses.ts";
 export * from "./jobs.ts";
 export * from "./rate-limit.ts";
 export * from "./api-tokens.ts";
+export * from "./backups.ts";

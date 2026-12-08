@@ -50,6 +50,7 @@ import {
   registerAdminSettingsRoutes,
   registerAdminSiteCredentialsRoutes,
   registerAdminApiTokensRoutes,
+  registerAdminBackupsRoutes,
   registerAdminSiteDomainsRoutes,
   registerAdminSiteTrackingRoutes,
   registerAdminSitesRoutes,
@@ -106,6 +107,7 @@ export function registerAllRoutes(app: Hono<AppEnv>): void {
   registerAdminPlatformRoutes(app);
   registerAdminPlatformAnalyticsRoutes(app);
   registerAdminPlatformAuditRoutes(app);
+  registerAdminBackupsRoutes(app);
   registerGraphQLRoutes(app);
   // LAST — the Better Auth catch-all must not shadow specific auth routes.
   registerAuthFallbackRoutes(app);

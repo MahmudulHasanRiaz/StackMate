@@ -195,6 +195,9 @@ const MediaLibrarySection = lazy(() =>
 const StorageSettingsSection = lazy(() =>
   import("./sections/storage-settings").then((m) => ({ default: m.StorageSettingsSection })),
 );
+const BackupsSection = lazy(() =>
+  import("./sections/backups").then((m) => ({ default: m.BackupsSection })),
+);
 const IntegrationGuideSection = lazy(() =>
   import("./sections/integration-guide").then((m) => ({
     default: m.IntegrationGuideSection,
@@ -585,6 +588,7 @@ const settingsSigningKeysRoute = makeSettingsListRoute(
 const settingsEmailRoute = makeSettingsListRoute("/email", EmailSettingsSection);
 const settingsGeneralRoute = makeSettingsListRoute("/general", GeneralSettingsSection);
 const settingsStorageRoute = makeSettingsListRoute("/storage", StorageSettingsSection);
+const settingsBackupsRoute = makeSettingsListRoute("/backups", BackupsSection);
 const settingsIntegrationGuideRoute = makeSettingsListRoute(
   "/integration-guide",
   IntegrationGuideSection,
@@ -648,6 +652,7 @@ const routeTree = rootRoute.addChildren([
     settingsEmailRoute,
     settingsGeneralRoute,
     settingsStorageRoute,
+    settingsBackupsRoute,
     settingsIntegrationGuideRoute,
     settingsApiTokensRoute,
   ]),

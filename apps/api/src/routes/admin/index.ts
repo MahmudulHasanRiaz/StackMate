@@ -38,3 +38,4 @@ export { registerAdminExpensesRoutes } from "./expenses.ts";
 export { registerAdminPlatformRoutes } from "./platform.ts";
 export { registerAdminPlatformAnalyticsRoutes } from "./platform-analytics.ts";
 export { registerAdminPlatformAuditRoutes } from "./platform-audit.ts";
+export { registerAdminBackupsRoutes } from "./backups.ts";
