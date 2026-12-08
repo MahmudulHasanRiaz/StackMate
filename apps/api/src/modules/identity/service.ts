@@ -1246,6 +1246,27 @@ function extractStackmateSessionCookie(cookieHeader: string | null | undefined):
 }
 
 /**
+ * Raw session token behind the Better Auth cookie. The cookie value is
+ * signed (`<raw token>.<signature>`) and, on staging/production, the
+ * cookie name carries the `__Secure-` prefix. The `sessions` table
+ * stores the raw token, so strip the signature.
+ */
+function extractBetterAuthSessionToken(cookieHeader: string | null | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const [rawName, ...rest] = part.trim().split("=");
+    if (
+      rawName === "better-auth.session_token" ||
+      rawName === "__Secure-better-auth.session_token"
+    ) {
+      const value = rest.join("=").trim();
+      return value ? value.split(".")[0]! || null : null;
+    }
+  }
+  return null;
+}
+
+/**
  * Sign out: revoke the Better Auth session behind the presented cookie
  * (via Better Auth's own sign-out, which also clears the cookie) and/or
  * the bearer/legacy token (by deleting its session row — for a
@@ -1259,14 +1280,22 @@ export async function signOutStaffSession(
     auth?: BetterAuthInstance | null;
     cookieHeader?: string | null;
     bearerToken?: string | null;
+    origin?: string | null;
   }
 ): Promise<{ signed_out: true; set_cookie: string[] }> {
   const auth = input.auth ?? null;
   let setCookie: string[] = [];
   if (auth && storeSupportsBetterAuth(store) && input.cookieHeader?.includes("better-auth.session_token=")) {
     try {
+      // Better Auth's origin check rejects cookie-carrying requests
+      // with no Origin (MISSING_OR_NULL_ORIGIN) — forward the real
+      // request Origin, or sign-out silently no-ops live while the
+      // SPA clears local state and /me restores the session
+      // (live bug 2026-12-08: sign-out never ended the session).
+      const headers = new Headers({ cookie: input.cookieHeader });
+      if (input.origin) headers.set("origin", input.origin);
       const res = (await (auth.api.signOut as unknown as (opts: unknown) => Promise<unknown>)({
-        headers: new Headers({ cookie: input.cookieHeader }),
+        headers,
         asResponse: true,
       })) as Response;
       if (res instanceof Response && typeof res.headers.getSetCookie === "function") {
@@ -1276,11 +1305,31 @@ export async function signOutStaffSession(
       // Fall through to the row delete below; a missing session is not an error.
     }
   }
-  const rawToken = input.bearerToken?.trim() || extractStackmateSessionCookie(input.cookieHeader);
-  if (rawToken) {
+  // Revoke by token regardless of Better Auth's outcome: the presented
+  // cookie/bearer token identifies exactly one session row, and
+  // deleting it is what actually ends the session. Previously only
+  // the legacy stackmate_session cookie fed this delete, so a failed
+  // Better Auth sign-out left the live session untouched.
+  const tokens = new Set(
+    [
+      input.bearerToken?.trim(),
+      extractStackmateSessionCookie(input.cookieHeader),
+      extractBetterAuthSessionToken(input.cookieHeader),
+    ].filter((t): t is string => Boolean(t))
+  );
+  if (tokens.size > 0) {
     await store.withTransaction((state) => {
-      state.sessions = state.sessions.filter((s) => s.token !== rawToken);
+      state.sessions = state.sessions.filter((s) => !tokens.has(s.token));
     });
+  }
+  // Always clear both cookie names ourselves — never depend on Better
+  // Auth's Set-Cookie surviving the internal call.
+  for (const name of ["better-auth.session_token", "__Secure-better-auth.session_token"]) {
+    if (!setCookie.some((c) => c.startsWith(`${name}=`))) {
+      setCookie.push(
+        `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${name.startsWith("__Secure-") ? "; Secure" : ""}`
+      );
+    }
   }
   return { signed_out: true, set_cookie: setCookie };
 }

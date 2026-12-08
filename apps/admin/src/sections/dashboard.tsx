@@ -500,7 +500,7 @@ export function DashboardSection() {
       );
       return res.items;
     },
-    enabled: !panels?.recent_orders,
+    enabled: stream.status !== "streaming" && !panels?.recent_orders,
   });
   const submissionsQuery = useQuery({
     queryKey: [...listKey("payment-submissions"), "dashboard", "pending-submissions"],
@@ -510,7 +510,7 @@ export function DashboardSection() {
       );
       return res.items;
     },
-    enabled: !panels?.pending_submissions,
+    enabled: stream.status !== "streaming" && !panels?.pending_submissions,
   });
   const licensesQuery = useQuery({
     queryKey: [...listKey("licenses"), "dashboard", "expiring-licenses"],
@@ -525,7 +525,7 @@ export function DashboardSection() {
       );
       return res.items;
     },
-    enabled: !panels?.expiring_licenses,
+    enabled: stream.status !== "streaming" && !panels?.expiring_licenses,
   });
 
   // Recent orders: latest first, scoped to the selected range when bounded
@@ -959,9 +959,9 @@ export function DashboardSection() {
               View all orders
             </Button>
           </div>
-          {ordersQuery.isPending ? (
+          {!panels?.recent_orders && ordersQuery.isPending ? (
             <PanelSkeleton />
-          ) : ordersQuery.isError ? (
+          ) : !panels?.recent_orders && ordersQuery.isError ? (
             <p className="sm-hint">
               Could not load recent orders.{" "}
               <button
@@ -1006,9 +1006,9 @@ export function DashboardSection() {
               Payment review
             </Button>
           </div>
-          {submissionsQuery.isPending || licensesQuery.isPending ? (
+          {(!panels?.pending_submissions && submissionsQuery.isPending) || (!panels?.expiring_licenses && licensesQuery.isPending) ? (
             <PanelSkeleton />
-          ) : submissionsQuery.isError || licensesQuery.isError ? (
+          ) : (!panels?.pending_submissions && submissionsQuery.isError) || (!panels?.expiring_licenses && licensesQuery.isError) ? (
             <p className="sm-hint">
               Could not load attention items.{" "}
               <button

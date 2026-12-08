@@ -430,6 +430,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       auth,
       cookieHeader,
       bearerToken,
+      origin: request.headers.get("Origin"),
     });
     return jsonResponseWithCookies(c, { signed_out: true }, 200, [
       ...result.set_cookie,
