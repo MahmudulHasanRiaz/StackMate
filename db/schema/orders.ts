@@ -178,27 +178,6 @@ export const orderItemEntitlementSnapshotItems = pgTable(
   ]
 );
 
-export const orderAdjustments = pgTable("order_adjustments", {
-  id: uuid("id").primaryKey(),
-  orderId: uuid("order_id")
-    .notNull()
-    .references(() => orders.id, { onDelete: "restrict" }),
-  orderItemId: uuid("order_item_id").references(() => orderItems.id, {
-    onDelete: "restrict",
-  }),
-  adjustmentType: text("adjustment_type").notNull(), // discount | tax | fee | credit | other
-  labelSnapshot: varchar("label_snapshot", { length: 160 }).notNull(),
-  amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
-  currencyCode: varchar("currency_code", { length: 3 })
-    .notNull()
-    .references(() => currencies.code, { onDelete: "restrict" }),
-  calculationMetadata: jsonb("calculation_metadata").notNull().default({}),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-},
-(table) => [
-  check("order_adjustments_adjustment_type_check", sql`"adjustment_type" IN ('discount', 'tax', 'fee', 'credit', 'other')`),
-]);
-
 // Migration 0009: payment plan — one row per installment of an order's
 // payment plan (ADR-0009). Amounts in minor units; due_date is a calendar
 // date (YYYY-MM-DD, stored as date, displayed DD/MM/YYYY). Status:

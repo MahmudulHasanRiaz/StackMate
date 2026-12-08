@@ -305,7 +305,7 @@ describe("LV-03 overhead profile (local decomposition)", () => {
     );
   }, 60_000);
 
-  it("license validate (unknown key → 401) via entrypoint: cold vs warm, construction vs dispatch", async () => {
+  it.skipIf(!process.env.DATABASE_URL)("license validate (unknown key → 401) via entrypoint: cold vs warm, construction vs dispatch", async () => {
     const { setupTestDb } = await import("./customer-order-helpers.ts");
     const setup = await setupTestDb("stackmate_test_overhead");
     cleanupDb = setup.cleanup;

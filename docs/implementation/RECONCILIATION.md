@@ -164,3 +164,13 @@ New gaps found by the Fix 3 suite (recorded in STATUS.md, not hidden):
 no automatic subscription-expiry job; an expired license's status flip is
 discarded by the validation transaction's rollback; public checkout never
 dedupes customers by email.
+
+## Note 2026-11-28 — Hyperdrive optional (OD-11 / X-3)
+
+The §3 record above ("Hyperdrive is required per ADR-0005") describes the
+rule as it stood at reconciliation time; it is history, not the current
+rule. Owner decision OD-11 (2026-11-28) made Hyperdrive optional with a
+plain Postgres `DATABASE_URL` fallback for Cloudflare-free Docker/VPS
+deploys; see the "Amendment 2026-11-28" section in
+`docs/decisions/ADR-0005-cloudflare-hyperdrive-and-postgresql-driver.md`
+and the updated AGENTS.md §4. Staging keeps its Hyperdrive bindings.

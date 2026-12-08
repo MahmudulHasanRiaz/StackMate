@@ -16,9 +16,7 @@
 import { describe, it, beforeAll, afterAll } from "vitest";
 import { Client } from "pg";
 
-const DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres@127.0.0.1:5432/stackmate_test";
+const DATABASE_URL = process.env.DATABASE_URL ?? "";
 
 if (!DATABASE_URL) {
   console.log("[b01-measure] DATABASE_URL is not set — skipping.");

@@ -18,7 +18,7 @@ StackMate is a centralized, production-grade SaaS commerce, manual payment verif
 
 ## Key Engineering Guarantees
 
-1. **Cloudflare Hyperdrive From Day One**: Dual Hyperdrive bindings ensure zero stale reads on authentication, sessions, RBAC, orders, manual payment verification, subscriptions, and licensing (`HYPERDRIVE_NO_CACHE`), while enabling safe edge query caching (`HYPERDRIVE_CACHED`) strictly for public catalog reads.
+1. **Cloudflare Hyperdrive (default on Cloudflare deploys; optional — `DATABASE_URL` fallback for Cloudflare-free Docker/VPS, OD-11)**: Dual Hyperdrive bindings ensure zero stale reads on authentication, sessions, RBAC, orders, manual payment verification, subscriptions, and licensing (`HYPERDRIVE_NO_CACHE`), while enabling safe edge query caching (`HYPERDRIVE_CACHED`) strictly for public catalog reads.
 2. **Technology-Agnostic External Websites vs. WordPress Product Licensing**:
    - External marketing websites (Astro, Next.js, React, WordPress, custom stacks) integrate via `/api/v1/public/sites/:siteKey/*` and HMAC-signed `/api/v1/integrations/sites/:siteKey/*`.
    - WordPress plugins (`wordpress_plugin`) and themes (`wordpress_theme`) are first-class sellable product types licensed centrally via `/api/v1/licenses/*` (`activate`, `validate`, `deactivate`, `signing-keys`) alongside `licensed_software`, `saas_application`, `dedicated_deployment`, and `digital_service`.

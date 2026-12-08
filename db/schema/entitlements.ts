@@ -44,7 +44,6 @@ export const productPackages = pgTable(
     }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-    archivedAt: timestamp("archived_at", { withTimezone: true }),
   },
   (table) => [
     unique("uq_product_packages_key").on(table.productId, table.packageKey),

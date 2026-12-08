@@ -32,10 +32,12 @@ Never override an accepted requirement merely to simplify implementation.
 - Keep domain logic independent of Hono, React, Drizzle, Neon, and Cloudflare runtime APIs.
 - PostgreSQL is the source of truth for commercial, payment, subscription, and license state.
 - Use pnpm workspaces; do not add Nx/Turborepo without demonstrated need.
-- Cloudflare Hyperdrive IS required from day one per ADR-0005 (the accepted ADR
-  that measures the need and records the driver/caching decision); do not add
-  KV, Durable Objects, Queues, or other optional services without measured
-  need and an accepted ADR.
+- Cloudflare Hyperdrive is the default/recommended path on Cloudflare per
+  ADR-0005 (the accepted ADR that measures the need and records the
+  driver/caching decision); it is optional, with a plain Postgres
+  `DATABASE_URL` fallback for Cloudflare-free Docker/VPS deploys (OD-11,
+  2026-11-28). Do not add KV, Durable Objects, Queues, or other optional
+  services without measured need and an accepted ADR.
 
 ## 5. Dependency and technology currency policy — mandatory
 

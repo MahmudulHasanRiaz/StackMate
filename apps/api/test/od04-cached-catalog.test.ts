@@ -50,7 +50,7 @@ import { onErrorHandler } from "../src/middleware/error-handler.ts";
 import { registerPublicRoutes } from "../src/routes/public/index.ts";
 import type { AppEnv } from "../src/types/context.ts";
 
-describe("OD-04 — public catalog on a real HYPERDRIVE_CACHED client", () => {
+describe.skipIf(!DATABASE_URL)("OD-04 — public catalog on a real HYPERDRIVE_CACHED client", () => {
   let seedStore: DrizzleStore;
   let targeted: DrizzleStore;
   let cleanup: () => Promise<void>;

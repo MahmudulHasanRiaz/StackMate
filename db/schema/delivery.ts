@@ -129,20 +129,3 @@ export const idempotencyRecords = pgTable(
     check("idempotency_records_status_check", sql`"status" IN ('processing', 'completed', 'failed')`),
   ]
 );
-
-export const notifications = pgTable("notifications", {
-  id: uuid("id").primaryKey(),
-  customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
-  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
-  notificationType: varchar("notification_type", { length: 100 }).notNull(),
-  channel: text("channel").notNull().default("email"), // email | in_app
-  templateKey: varchar("template_key", { length: 100 }).notNull(),
-  payload: jsonb("payload").notNull().default({}),
-  status: text("status").notNull().default("pending"), // pending | sent | failed | cancelled
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  sentAt: timestamp("sent_at", { withTimezone: true }),
-},
-(table) => [
-  check("notifications_channel_check", sql`"channel" IN ('email', 'in_app')`),
-  check("notifications_status_check", sql`"status" IN ('pending', 'sent', 'failed', 'cancelled')`),
-]);

@@ -13,9 +13,11 @@ import type { StackMateDataStore } from "./platform/db/store.ts";
  * There is deliberately NO module-level app and NO in-memory store here.
  *
  * Fail-closed order: env is resolved FIRST. In staging/production
- * resolveRuntimeConfig throws without HYPERDRIVE_NO_CACHE (or without the
- * required secrets) and that throw propagates — the request is never served
- * from a silent in-memory fallback.
+ * resolveRuntimeConfig throws without a database connection — either
+ * the HYPERDRIVE_NO_CACHE binding or a DATABASE_URL secret/var
+ * (OD-11: Hyperdrive is optional) — or without the required secrets,
+ * and that throw propagates — the request is never served from a
+ * silent in-memory fallback.
  *
  * The per-request store is a DrizzleStore backed by the Hyperdrive
  * uncached connection string (see apps/api/src/platform/db/drizzle-store.ts).

@@ -946,8 +946,8 @@ describe("SMTP client (real local TCP server, TLS mode none)", () => {
       const connect: SmtpConnectFn = () => {
         const socket = netConnect({ host: "127.0.0.1", port });
         return {
-          readable: Readable.toWeb(socket as unknown as Readable),
-          writable: Writable.toWeb(socket as unknown as Writable),
+          readable: Readable.toWeb(socket as unknown as Readable) as ReadableStream<Uint8Array>,
+          writable: Writable.toWeb(socket as unknown as Writable) as WritableStream<Uint8Array>,
           close: () => {
             socket.destroy();
             return Promise.resolve();

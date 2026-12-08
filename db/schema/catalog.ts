@@ -54,7 +54,6 @@ export const products = pgTable(
     }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-    archivedAt: timestamp("archived_at", { withTimezone: true }),
   },
   (table) => [
     index("idx_products_status_created_at").on(table.status, table.createdAt.desc()),
@@ -89,49 +88,11 @@ export const productDistributionChannels = pgTable(
   ]
 );
 
-export const productIntegrationProfiles = pgTable(
-  "product_integration_profiles",
-  {
-    id: uuid("id").primaryKey(),
-    productId: uuid("product_id")
-      .notNull()
-      .references(() => products.id, { onDelete: "restrict" }),
-    distributionChannelId: uuid("distribution_channel_id")
-      .notNull()
-      .references(() => productDistributionChannels.id, { onDelete: "restrict" }),
-    profileKey: varchar("profile_key", { length: 80 }).notNull(),
-    protocolVersion: varchar("protocol_version", { length: 30 }).notNull().default("v1"),
-    activationPolicy: jsonb("activation_policy").notNull().default({}),
-    offlinePolicy: jsonb("offline_policy").notNull().default({}),
-    status: text("status").notNull().default("active"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("uq_product_integration_profile").on(table.productId, table.profileKey),
-    check("product_integration_profiles_status_check", sql`"status" IN ('active', 'inactive')`),
-  ]
-);
-
-export const productReleases = pgTable(
-  "product_releases",
-  {
-    id: uuid("id").primaryKey(),
-    productId: uuid("product_id")
-      .notNull()
-      .references(() => products.id, { onDelete: "restrict" }),
-    version: varchar("version", { length: 80 }).notNull(),
-    channel: text("channel").notNull().default("stable"),
-    releasedAt: timestamp("released_at", { withTimezone: true }),
-    metadata: jsonb("metadata").notNull().default({}),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("uq_product_release_version").on(table.productId, table.version, table.channel),
-    // Migration 0021 (audit C-02): releases are listed per product.
-    index("idx_product_releases_product_id").on(table.productId),
-  ]
-);
+// NOTE (migration 0027, OD-09): the product_integration_profiles
+// table was dropped here — dead schema, never read/written. The
+// licenses.integration_profile_id COLUMN is deliberately kept
+// (nullable uuid, no FK) as the OD-09 remainder; see
+// db/schema/licenses.ts.
 
 export const productFeatures = pgTable(
   "product_features",

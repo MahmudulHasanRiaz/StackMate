@@ -20,6 +20,12 @@
   //    orders, manual payment verification, subscriptions, licenses, and outbox writes/reads.
   // 2. HYPERDRIVE_CACHED: query caching enabled (max_age=60s, swr=15s) strictly for
   //    staleness-tolerant public catalog reads and historical analytics summaries.
+  // OD-11 (2026-11-28): Hyperdrive is OPTIONAL — a plain Postgres
+  // DATABASE_URL (Worker secret/var, never committed here) is the
+  // supported Cloudflare-free fallback when no Hyperdrive binding is
+  // configured. When a binding IS present it always wins over
+  // DATABASE_URL; in staging/production at least one of the two must
+  // be present or boot fails closed.
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE_NO_CACHE",

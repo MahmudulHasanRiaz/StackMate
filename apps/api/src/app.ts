@@ -166,9 +166,11 @@ export function createStackMateApp(
 
   /**
    * Fetch entrypoint: env is resolved FIRST and fail-closed — in
-   * staging/production resolveRuntimeConfig throws without
-   * HYPERDRIVE_NO_CACHE (and without required secrets), and that throw
-   * propagates here instead of ever serving from a silent in-memory store.
+   * staging/production resolveRuntimeConfig throws without a database
+   * connection (the HYPERDRIVE_NO_CACHE binding or a DATABASE_URL
+   * secret/var — OD-11: Hyperdrive is optional) and without required
+   * secrets, and that throw propagates here instead of ever serving
+   * from a silent in-memory store.
    * The A-10 early paths answer before any store resolution; everything
    * else delegates to the Hono app (default) or the legacy handler
    * (HONO_ENABLED=0/false only).
