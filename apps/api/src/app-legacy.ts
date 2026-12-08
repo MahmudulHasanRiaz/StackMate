@@ -24,6 +24,7 @@ import {
   encodeCursor,
   formatDisplayDateDDMMYYYY,
   formatDisplayDateTimeDDMMYYYY,
+  isoDateOnlyInTimeZone,
   RecordManualRefundSchema,
   SchemaValidationError,
 } from "../../../packages/contracts/src/index.ts";
@@ -100,6 +101,7 @@ import {
   parseOverviewRange,
 } from "./modules/analytics/overview-range.ts";
 import { computeProfitLoss } from "./modules/analytics/pnl.ts";
+import { computeVerifiedRevenueMinor, isRevenueOrder } from "./modules/analytics/revenue.ts";
 import {
   createExpense,
   createExpenseCategory,
@@ -165,6 +167,7 @@ import {
   computeCustomerFinancials,
   computeOrderPaid,
   computeOrderRemaining,
+  getCreditBalanceMinor,
   createCustomerAddressByAdmin,
   createCustomerByAdmin,
   createCustomerReportByAdmin,
@@ -1029,8 +1032,10 @@ export function createStackMateApp(
     // belong to no bucket (they are not actionable yet).
     const RENEWAL_UPCOMING_DAYS = 30;
     const RENEWAL_DUE_DAYS = 7;
-    const renewalDayOf = (iso: string | null | undefined): string | null =>
-      typeof iso === "string" && iso.length >= 10 ? iso.slice(0, 10) : null;
+    const renewalDayOf = (iso: string | null | undefined): string | null => {
+      if (typeof iso !== "string" || iso.length < 10) return null;
+      try { return isoDateOnlyInTimeZone(iso, "Asia/Dhaka"); } catch { return null; }
+    };
     const addDaysIso = (day: string, days: number): string => {
       const d = new Date(`${day}T00:00:00.000Z`);
       d.setUTCDate(d.getUTCDate() + days);
@@ -5703,7 +5708,7 @@ export function createStackMateApp(
             // amount and the customer's credit balance to offer
             // apply-credit explicitly (never silent).
             order_remaining_minor: order ? computeOrderRemaining(store.state, order) : null,
-            customer_credit_balance_minor: customer?.credit_balance_minor ?? 0,
+            customer_credit_balance_minor: customer && order ? getCreditBalanceMinor(customer, order.currency_code) : 0,
             customer_name: customer?.name ?? null,
             payment_method_name: methodRec?.display_name ?? null,
             submitted_date_display: formatDisplayDateTimeDDMMYYYY(
@@ -6030,7 +6035,7 @@ export function createStackMateApp(
             );
           }
           const { q, limit, page } = parseListQuery(url.searchParams);
-          const todayDay = new Date().toISOString().slice(0, 10);
+          const todayDay = isoDateOnlyInTimeZone(new Date().toISOString(), "Asia/Dhaka");
           const items = store.state.subscriptions
             .map((s) => ({
               subscription: s,
@@ -7176,14 +7181,11 @@ export function createStackMateApp(
           // Revenue: paid orders completed in the range. A null range
           // (all time) matches every paid order, including one with no
           // completed_at — exactly the pre-filter computation.
-          const paidOrders = store.state.orders.filter(
-            (o) =>
-              o.payment_status === "paid" &&
-              (range === null ? true : inRange(o.completed_at)),
-          );
-          const verifiedRevenueMinor = paidOrders.reduce((acc, o) => acc + o.total_minor, 0);
+          const verifiedRevenueMinor = computeVerifiedRevenueMinor(store.state, {
+            range, timeZone, currencyCode: env.DEFAULT_CURRENCY,
+          });
           const ordersInRange = store.state.orders.filter((o) => inRange(o.created_at));
-          const paidOrdersInRange = ordersInRange.filter((o) => o.payment_status === "paid");
+          const paidOrdersInRange = ordersInRange.filter((o) => isRevenueOrder(o) && o.currency_code === env.DEFAULT_CURRENCY);
           const pendingSubmissions = store.state.payment_submissions.filter(
             (s) => s.status === "submitted" || s.status === "under_review"
           );
@@ -7197,7 +7199,7 @@ export function createStackMateApp(
           // E-11: upcoming_renewals = renewable subscriptions whose
           // next renewal falls within 30 days (the upcoming + due
           // buckets of the renewals view).
-          const todayDay = new Date().toISOString().slice(0, 10);
+          const todayDay = isoDateOnlyInTimeZone(new Date().toISOString(), "Asia/Dhaka");
           const upcomingRenewals = store.state.subscriptions.filter((s) => {
             const bucket = renewalBucketOf(s, todayDay);
             return bucket === "upcoming" || bucket === "due";

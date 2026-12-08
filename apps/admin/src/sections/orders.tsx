@@ -39,7 +39,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { ListTableColumnDef } from "../lib/section-kit";
 import { Plus, Receipt, ShoppingCart } from "lucide-react";
-import { apiRequest, formatMinorMoney } from "../lib/api-client";
+import { apiRequest, formatMinorMoney, ACTIVE_CURRENCY_CODES } from "../lib/api-client";
 import {
   ddmmyyyyToIso,
   isoToDdmmyyyy,
@@ -1691,6 +1691,7 @@ function CreateOrderWizard({
   const [priceId, setPriceId] = useState("");
   const [customLabel, setCustomLabel] = useState(prefill?.interest ?? "");
   const [customPrice, setCustomPrice] = useState("");
+  const [customCurrency, setCustomCurrency] = useState("BDT");
   const [customPriceKind, setCustomPriceKind] = useState<
     "one_time" | "recurring" | "lifetime" | "free"
   >("one_time");
@@ -1778,17 +1779,26 @@ function CreateOrderWizard({
   // The payment-method picker below is a SearchableSelect (server mode)
   // — no full method list is loaded here.
 
-  /* Derived totals (same formula the server uses: unit × qty − discount
-   * + tax). The review shows the estimated total; the created order's
-   * authoritative total comes from the server. */
+  /* Derived totals — same formula the server uses (B2/B6): unit × qty
+   * + setup fee ONCE per line − discount + tax, in the price's own
+   * currency (never hardcoded BDT). */
   const unitAmount =
     itemKind === "package"
       ? (selectedPrice?.amount_minor ?? 0)
       : Number(customPrice) || 0;
+  const setupFeeMinor =
+    itemKind === "package" ? (selectedPrice?.setup_fee_minor ?? 0) : 0;
+  const orderCurrency =
+    itemKind === "package"
+      ? (selectedPrice?.currency_code ?? "BDT")
+      : customCurrency;
   const qty = Number(quantity) || 0;
   const discountMinor = Number(discount) || 0;
   const taxMinor = Number(tax) || 0;
-  const estimatedTotal = Math.max(0, unitAmount * qty - discountMinor + taxMinor);
+  const estimatedTotal = Math.max(
+    0,
+    unitAmount * qty + setupFeeMinor - discountMinor + taxMinor,
+  );
 
   const planPreview: PlanPreviewRow[] = (() => {
     if (estimatedTotal <= 0) return [];
@@ -2004,7 +2014,7 @@ function CreateOrderWizard({
                     }
                   : {}),
                 unit_amount_minor: Number(customPrice),
-                currency_code: "BDT",
+                currency_code: customCurrency,
                 activation_limit: 1,
                 features: customFeatures
                   .filter((f) => f.featureId)
@@ -2354,7 +2364,7 @@ function CreateOrderWizard({
                     .filter((p) => p.status === "active")
                     .map((p) => ({
                       value: p.id,
-                      label: `${formatMinorMoney(p.amount_minor, p.currency_code)}${
+                      label: `${formatMinorMoney(p.amount_minor, p.currency_code)}${p.setup_fee_minor > 0 ? ` + ${formatMinorMoney(p.setup_fee_minor, p.currency_code)} setup (once)` : ""}${
                         p.price_kind === "recurring" && p.interval_unit
                           ? ` / ${p.interval_count ?? 1} ${p.interval_unit}${(p.interval_count ?? 1) > 1 ? "s" : ""}`
                           : ` (${p.price_kind.replace(/_/g, " ")})`
@@ -2411,6 +2421,18 @@ function CreateOrderWizard({
                   <option value="recurring">Recurring</option>
                   <option value="lifetime">Lifetime</option>
                   <option value="free">Free</option>
+                </Select>
+              </Field>
+              <Field label="Currency" htmlFor="wiz-custom-currency">
+                <Select
+                  id="wiz-custom-currency"
+                  name="custom_currency"
+                  value={customCurrency}
+                  onChange={(e) => setCustomCurrency(e.target.value)}
+                >
+                  {ACTIVE_CURRENCY_CODES.map((code) => (
+                    <option key={code} value={code}>{code}</option>
+                  ))}
                 </Select>
               </Field>
               {customPriceKind === "recurring" ? (
@@ -2607,7 +2629,7 @@ function CreateOrderWizard({
       {step === 3 ? (
         <div style={{ marginTop: 12 }}>
           <p className="sm-hint">
-            Estimated total {formatMinorMoney(estimatedTotal, "BDT")} — the plan
+            Estimated total {formatMinorMoney(estimatedTotal, orderCurrency)} — the plan
             below is built from it.
           </p>
           <Field label="Payment plan" htmlFor="wiz-plan-kind">
@@ -2762,7 +2784,7 @@ function CreateOrderWizard({
                       <tr key={row.n}>
                         <td>{row.n}</td>
                         <td>{row.due}</td>
-                        <td>{formatMinorMoney(row.amount, "BDT")}</td>
+                        <td>{formatMinorMoney(row.amount, orderCurrency)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2953,12 +2975,12 @@ function CreateOrderWizard({
                 value:
                   itemKind === "package"
                     ? `${selectedPackage?.name ?? "—"} — ${selectedPrice ? formatMinorMoney(selectedPrice.amount_minor, selectedPrice.currency_code) : "—"}`
-                    : `${customLabel.trim()} — ${formatMinorMoney(Number(customPrice) || 0, "BDT")}`,
+                    : `${customLabel.trim()} — ${formatMinorMoney(Number(customPrice) || 0, customCurrency)}`,
               },
               { label: "Quantity", value: String(qty) },
               {
                 label: "Estimated total",
-                value: formatMinorMoney(estimatedTotal, "BDT"),
+                value: formatMinorMoney(estimatedTotal, orderCurrency),
               },
               {
                 label: "Payment plan",
@@ -3020,7 +3042,7 @@ function CreateOrderWizard({
                 label: "First payment",
                 value:
                   firstPaymentAmount.trim() !== ""
-                    ? `${formatMinorMoney(Number(firstPaymentAmount), "BDT")} (as a claim — needs approval)`
+                    ? `${formatMinorMoney(Number(firstPaymentAmount), orderCurrency)} (as a claim — needs approval)`
                     : "None",
               },
             ]}
@@ -3041,7 +3063,7 @@ function CreateOrderWizard({
                       <tr key={row.n}>
                         <td>{row.n}</td>
                         <td>{row.due}</td>
-                        <td>{formatMinorMoney(row.amount, "BDT")}</td>
+                        <td>{formatMinorMoney(row.amount, orderCurrency)}</td>
                       </tr>
                     ))}
                   </tbody>

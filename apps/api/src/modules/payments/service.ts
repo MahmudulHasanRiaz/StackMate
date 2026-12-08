@@ -55,7 +55,9 @@ import {
 import {
   computeOrderPaid,
   computeOrderRemaining,
+  getCreditBalanceMinor,
   normalizePhoneE164,
+  setCreditBalanceMinor,
 } from "../customers/service.ts";
 import { sha256Hex } from "../../platform/crypto/index.ts";
 import { assertStaffPermission, type StaffPrincipal } from "../identity/service.ts";
@@ -435,11 +437,20 @@ export function createInstallmentsForOrderInTx(
       due_date: parsePlanDate(plan?.due_date, today),
     });
   } else if (kind === "advance_rest") {
+    if (
+      plan?.advance_percent !== undefined &&
+      (!Number.isFinite(plan.advance_percent) || plan.advance_percent <= 0 || plan.advance_percent >= 100)
+    ) {
+      throw new AppError("VALIDATION_ERROR", "advance_percent must be between 0 and 100 (exclusive).", 422);
+    }
     const advance =
       plan?.advance_amount_minor ??
       (plan?.advance_percent !== undefined
         ? Math.round((order.total_minor * plan.advance_percent) / 100)
         : 0);
+    if (!Number.isInteger(advance)) {
+      throw new AppError("VALIDATION_ERROR", "Advance must be an integer (minor units).", 422);
+    }
     if (advance <= 0 || advance >= order.total_minor) {
       throw new AppError(
         "VALIDATION_ERROR",
@@ -455,6 +466,17 @@ export function createInstallmentsForOrderInTx(
   } else {
     const count = plan?.installment_count ?? 2;
     const interval = plan?.interval_days ?? 30;
+    // B10: zero/fractional counts must never build zero installments
+    // (paid computation then falls back and credit vanishes, B1).
+    if (!Number.isInteger(count) || count < 1 || count > 60) {
+      throw new AppError("VALIDATION_ERROR", "installment_count must be an integer between 1 and 60.", 422);
+    }
+    if (!Number.isInteger(interval) || interval < 1 || interval > 3650) {
+      throw new AppError("VALIDATION_ERROR", "interval_days must be an integer between 1 and 3650.", 422);
+    }
+    if (!Number.isSafeInteger(order.total_minor) || order.total_minor < 0) {
+      throw new AppError("VALIDATION_ERROR", "Order total must be a non-negative integer (minor units).", 422);
+    }
     const start = parsePlanDate(plan?.start_date, today);
     const base = Math.floor(order.total_minor / count);
     for (let i = 0; i < count; i += 1) {
@@ -789,10 +811,13 @@ export async function approvePaymentSubmissionByStaff(
       throw new AppError("NOT_FOUND", "Associated customer not found.", 404);
     }
     const applyCredit = input.apply_credit_minor ?? 0;
-    if (applyCredit > customer.credit_balance_minor) {
+    // B3: credit is per-currency — only this order's currency balance
+    // can settle it (USD credit is never spendable as BDT).
+    const creditBalanceBefore = getCreditBalanceMinor(customer, order.currency_code);
+    if (applyCredit > creditBalanceBefore) {
       throw new AppError(
         "CREDIT_EXCEEDS_BALANCE",
-        `Credit to apply (${applyCredit}) exceeds the customer's credit balance (${customer.credit_balance_minor}).`,
+        `Credit to apply (${applyCredit}) exceeds the customer's ${order.currency_code} credit balance (${creditBalanceBefore}).`,
         422
       );
     }
@@ -809,8 +834,7 @@ export async function approvePaymentSubmissionByStaff(
     const settledMinor = input.verified_amount_minor + applyCredit;
     const appliedToOrder = Math.min(settledMinor, remainingBefore);
     const excessMoney = Math.max(0, settledMinor - remainingBefore);
-    const newCreditBalance =
-      customer.credit_balance_minor - applyCredit + excessMoney;
+    const newCreditBalance = creditBalanceBefore - applyCredit + excessMoney;
 
     const method = state.payment_methods.find((m) => m.id === submission.payment_method_id);
     if (!method) {
@@ -832,7 +856,9 @@ export async function approvePaymentSubmissionByStaff(
       const alreadySettled = state.payment_transactions.find(
         (t) =>
           t.provider_id === method.provider_id &&
-          t.status === "succeeded" &&
+          (t.status === "succeeded" ||
+            t.status === "partially_refunded" ||
+            t.status === "refunded") &&
           t.provider_transaction_id !== null &&
           normalizeTransactionReference(t.provider_transaction_id) === approvalRef
       );
@@ -879,6 +905,8 @@ export async function approvePaymentSubmissionByStaff(
         (approvalRef !== "" ? approvalRef : null),
       amount_minor: input.verified_amount_minor,
       currency_code: order.currency_code,
+      credit_applied_minor: applyCredit,
+      applied_to_order_minor: appliedToOrder,
       status: "succeeded",
       paid_at: nowIso,
       verified_by_user_id: actor.user.id,
@@ -897,8 +925,8 @@ export async function approvePaymentSubmissionByStaff(
       appliedToOrder,
       submission.installment_id
     );
-    if (newCreditBalance !== customer.credit_balance_minor) {
-      customer.credit_balance_minor = newCreditBalance;
+    if (newCreditBalance !== creditBalanceBefore) {
+      setCreditBalanceMinor(customer, order.currency_code, newCreditBalance);
       customer.updated_at = nowIso;
     }
 
@@ -908,7 +936,9 @@ export async function approvePaymentSubmissionByStaff(
     order.payment_status = fullyPaid ? "paid" : "partially_paid";
     if (fullyPaid) {
       order.status = "completed";
-      order.completed_at = nowIso;
+      // B4: completed_at is the revenue-period marker — a re-payment
+      // after a refund must not move revenue into a later period.
+      if (!order.completed_at) order.completed_at = nowIso;
     }
     order.updated_at = nowIso;
 
@@ -1389,10 +1419,11 @@ export async function recordManualRefundByAdmin(
     const orderPaidBefore = computeOrderPaid(state, order.id);
     const fromOrder = Math.min(amount, orderPaidBefore);
     const fromCredit = amount - fromOrder;
-    if (fromCredit > customer.credit_balance_minor) {
+    const creditBalanceBefore = getCreditBalanceMinor(customer, currency);
+    if (fromCredit > creditBalanceBefore) {
       throw new AppError(
         "CREDIT_EXCEEDS_BALANCE",
-        `Refund exceeds the order's paid amount by ${fromCredit}, but the customer's credit balance is only ${customer.credit_balance_minor} — the credit was already used. Resolve the credit before refunding this amount.`,
+        `Refund exceeds the order's paid amount by ${fromCredit}, but the customer's ${currency} credit balance is only ${creditBalanceBefore} — the credit was already used. Resolve the credit before refunding this amount.`,
         422
       );
     }
@@ -1402,6 +1433,8 @@ export async function recordManualRefundByAdmin(
       payment_transaction_id: transaction.id,
       amount_minor: amount,
       currency_code: currency,
+      from_order_minor: fromOrder,
+      from_credit_minor: fromCredit,
       // D-4: manual refund — the money was handed back by hand, so
       // there is no provider call to await; it is succeeded on record.
       status: "succeeded",
@@ -1420,7 +1453,7 @@ export async function recordManualRefundByAdmin(
 
     const allocations = reverseRefundFromInstallmentsInTx(state, order, fromOrder);
     if (fromCredit > 0) {
-      customer.credit_balance_minor -= fromCredit;
+      setCreditBalanceMinor(customer, currency, creditBalanceBefore - fromCredit);
       customer.updated_at = nowIso;
     }
 

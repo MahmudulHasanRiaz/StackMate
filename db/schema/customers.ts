@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, uuid, varchar, char, text, boolean, bigint, timestamp, index, unique, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { pgTable, uuid, varchar, char, text, boolean, bigint, jsonb, timestamp, index, unique, uniqueIndex, check } from "drizzle-orm/pg-core";
 
 export const customers = pgTable(
   "customers",
@@ -16,6 +16,8 @@ export const customers = pgTable(
     // balance from overpayments, in minor units (ADR-0009).
     whatsapp: varchar("whatsapp", { length: 40 }),
     creditBalanceMinor: bigint("credit_balance_minor", { mode: "number" }).notNull().default(0),
+    // Migration 0030 (B3): per-currency credit; legacy column = BDT mirror.
+    creditBalances: jsonb("credit_balances").notNull().default({}),
     companyName: varchar("company_name", { length: 200 }),
     // Migration 0011: website (ADR-0009 decision 11) — the UI collected
     // it but there was no column, so the value was silently discarded.

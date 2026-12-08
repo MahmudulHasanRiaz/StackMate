@@ -119,6 +119,8 @@ export const orderItems = pgTable(
     activationLimitSnapshot: integer("activation_limit_snapshot").notNull().default(1),
     quantity: integer("quantity").notNull().default(1),
     unitAmountMinor: bigint("unit_amount_minor", { mode: "number" }).notNull(),
+    // Migration 0030 (B2): setup fee once per line; NULL = legacy blended unit.
+    setupFeeMinor: bigint("setup_fee_minor", { mode: "number" }),
     lineSubtotalMinor: bigint("line_subtotal_minor", { mode: "number" }).notNull(),
     lineDiscountMinor: bigint("line_discount_minor", { mode: "number" }).notNull().default(0),
     lineTaxMinor: bigint("line_tax_minor", { mode: "number" }).notNull().default(0),
@@ -138,6 +140,7 @@ export const orderItems = pgTable(
     check("order_items_line_discount_minor_check", sql`"line_discount_minor" >= 0`),
     check("order_items_line_tax_minor_check", sql`"line_tax_minor" >= 0`),
     check("order_items_line_total_minor_check", sql`"line_total_minor" >= 0`),
+    check("order_items_setup_fee_minor_check", sql`"setup_fee_minor" IS NULL OR "setup_fee_minor" >= 0`),
   ]
 );
 

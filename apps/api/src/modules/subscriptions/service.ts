@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { addBillingIntervalUTC } from "../../../../../packages/contracts/src/index.ts";
+import {
+  addBillingIntervalInTimeZone,
+  dayOfMonthInTimeZone,
+} from "../../../../../packages/contracts/src/index.ts";
 import { randomOpaqueToken } from "../../platform/crypto/index.ts";
 import type {
   DatabaseState,
@@ -13,6 +16,32 @@ import { AppError } from "../../shared/errors.ts";
 import { appendAuditLog } from "../audit/service.ts";
 import { generateInvoiceForOrderInTx } from "../commerce/service.ts";
 import { assertStaffPermission, type StaffPrincipal } from "../identity/service.ts";
+
+/**
+ * Recurring unit amount for an order item (B2). New items snapshot
+ * the setup fee separately, so unit_amount_minor IS the recurring
+ * unit. Legacy items blended amount+setup into the unit with no
+ * snapshot: unblend via the still-linked package price when the
+ * blended value matches amount+setup exactly; otherwise the unit is
+ * taken as-is (documented compat — never guess a split).
+ */
+export function recurringUnitAmountMinor(
+  state: DatabaseState,
+  item: OrderItemRecord
+): number {
+  if (item.setup_fee_minor !== undefined) return item.unit_amount_minor;
+  if (item.package_price_id) {
+    const price = state.package_prices.find((pr) => pr.id === item.package_price_id);
+    if (
+      price &&
+      price.setup_fee_minor > 0 &&
+      item.unit_amount_minor === price.amount_minor + price.setup_fee_minor
+    ) {
+      return price.amount_minor;
+    }
+  }
+  return item.unit_amount_minor;
+}
 
 export function createOrExtendSubscriptionInTx(
   state: DatabaseState,
@@ -84,10 +113,11 @@ export function createOrExtendSubscriptionInTx(
     Boolean(orderItem.interval_count_snapshot);
 
   const periodEnd = isRecurring
-    ? addBillingIntervalUTC(
+    ? addBillingIntervalInTimeZone(
         nowIso,
         orderItem.interval_unit_snapshot!,
-        orderItem.interval_count_snapshot!
+        orderItem.interval_count_snapshot!,
+        "Asia/Dhaka"
       )
     : null;
 
@@ -106,7 +136,7 @@ export function createOrExtendSubscriptionInTx(
     interval_unit: orderItem.interval_unit_snapshot,
     interval_count: orderItem.interval_count_snapshot,
     currency_code: orderItem.currency_code,
-    unit_amount_minor: orderItem.unit_amount_minor,
+    unit_amount_minor: recurringUnitAmountMinor(state, orderItem),
     grace_days: order.grace_days ?? 3,
     current_period_start: nowIso,
     current_period_end: periodEnd,
@@ -205,16 +235,38 @@ export function generateRenewalInvoiceInTx(
 
   const nextPeriodNumber = sub.periods.reduce((max, p) => Math.max(max, p.period_number), 0) + 1;
   const nextStart = sub.current_period_end ?? new Date().toISOString();
-  const nextEnd = addBillingIntervalUTC(nextStart, sub.interval_unit, sub.interval_count);
+  // B7: Dhaka calendar + anchor restoration from the FIRST period
+  // (Jan 31 → Feb 28 → Mar 31, never Mar 28).
+  const firstPeriod = [...sub.periods].sort((a, b) => a.period_number - b.period_number)[0];
+  const anchorDay = firstPeriod
+    ? dayOfMonthInTimeZone(firstPeriod.period_start, "Asia/Dhaka")
+    : undefined;
+  const nextEnd = addBillingIntervalInTimeZone(
+    nextStart,
+    sub.interval_unit,
+    sub.interval_count,
+    "Asia/Dhaka",
+    anchorDay
+  );
   const now = new Date().toISOString();
 
   state.sequence_counters.order += 1;
   const renewalOrderId = randomUUID();
   const renewalOrderItemId = randomUUID();
+  // B2: renewal is recurring-only — no setup fee, no one-off
+  // discount/tax cloned from the initial order.
+  const recurringUnit = recurringUnitAmountMinor(state, sourceOrderItem);
+  const renewalLineTotal = recurringUnit * sourceOrderItem.quantity;
   const clonedItem: OrderItemRecord = {
     ...structuredClone(sourceOrderItem),
     id: renewalOrderItemId,
     order_id: renewalOrderId,
+    unit_amount_minor: recurringUnit,
+    setup_fee_minor: 0,
+    line_subtotal_minor: renewalLineTotal,
+    line_discount_minor: 0,
+    line_tax_minor: 0,
+    line_total_minor: renewalLineTotal,
     entitlement_snapshot: {
       ...structuredClone(sourceOrderItem.entitlement_snapshot),
       id: randomUUID(),
@@ -234,10 +286,10 @@ export function generateRenewalInvoiceInTx(
     status: "awaiting_payment",
     payment_status: "unpaid",
     currency_code: sub.currency_code,
-    subtotal_minor: clonedItem.line_subtotal_minor,
-    discount_minor: clonedItem.line_discount_minor,
-    tax_minor: clonedItem.line_tax_minor,
-    total_minor: clonedItem.line_total_minor,
+    subtotal_minor: renewalLineTotal,
+    discount_minor: 0,
+    tax_minor: 0,
+    total_minor: renewalLineTotal,
     customer_note: `Renewal for ${sub.subscription_number} (Period #${nextPeriodNumber})`,
     internal_note: null,
     items: [clonedItem],
@@ -259,6 +311,8 @@ export function generateRenewalInvoiceInTx(
 
   const renewalInvoice = generateInvoiceForOrderInTx(state, renewalOrder, "renewal", sub.id);
 
+  // Self-heal a legacy blended subscription unit (amount+setup).
+  sub.unit_amount_minor = recurringUnit;
   sub.periods.push({
     id: randomUUID(),
     subscription_id: sub.id,

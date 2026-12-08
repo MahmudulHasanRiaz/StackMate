@@ -1,4 +1,5 @@
 import { v } from "../common/validator.ts";
+import { isActiveCurrency } from "../common/money.ts";
 
 export const PRODUCT_TYPES = [
   "wordpress_plugin",
@@ -228,7 +229,7 @@ export const CreatePackagePriceSchema = v
       .regex(/^[a-z0-9_-]+$/),
     price_kind: v.enum(PRICE_KINDS),
     amount_minor: v.number().int().nonnegative(),
-    currency_code: v.string().trim().min(3).max(3).default("BDT"),
+    currency_code: v.string().trim().min(3).max(3).refine(isActiveCurrency, "currency_code must be an active currency (BDT, USD, EUR, GBP).").default("BDT"),
     interval_unit: v.enum(INTERVAL_UNITS).nullable().optional(),
     interval_count: v.number().int().positive().nullable().optional(),
     trial_days: v.number().int().nonnegative().default(0),
@@ -266,7 +267,7 @@ export const UpdateProductPackageSchema = v.object({
 
 export const UpdatePackagePriceSchema = v.object({
   amount_minor: v.number().int().nonnegative().optional(),
-  currency_code: v.string().trim().min(3).max(3).optional(),
+  currency_code: v.string().trim().min(3).max(3).refine(isActiveCurrency, "currency_code must be an active currency (BDT, USD, EUR, GBP).").optional(),
   interval_unit: v.enum(INTERVAL_UNITS).nullable().optional(),
   interval_count: v.number().int().positive().nullable().optional(),
   trial_days: v.number().int().nonnegative().optional(),

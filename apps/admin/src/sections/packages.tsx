@@ -37,7 +37,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import type { ListTableColumnDef } from "../lib/section-kit";
 import { Plus, Tags } from "lucide-react";
 import { PRICE_KINDS, INTERVAL_UNITS } from "../../../../packages/contracts/src/index.ts";
-import { apiRequest, formatDisplayDateDDMMYYYY, formatMinorMoney } from "../lib/api-client";
+import { apiRequest, formatDisplayDateDDMMYYYY, formatMinorMoney, parseMajorStringToMinor, minorToMajorString, ACTIVE_CURRENCY_CODES, isActiveCurrency } from "../lib/api-client";
 import { detailKey } from "../lib/query";
 import {
   apiErrorMessage,
@@ -184,13 +184,14 @@ function formatInterval(price: PackagePriceDto): string {
   return `Every ${count} ${unit}${count > 1 ? "s" : ""}`;
 }
 
-/** Major units (e.g. BDT) → integer minor units. */
-function toMinor(input: string): { minor: number; error?: string } {
-  const n = Number(input);
-  if (input.trim() === "" || !Number.isFinite(n) || n < 0) {
-    return { minor: 0, error: "Enter an amount of 0 or more." };
+/** Major units → integer minor units via the contracts parser (B6/B8:
+ * no float Math.round(Number*100); exponent from the currency registry). */
+function toMinor(input: string, currency: string): { minor: number; error?: string } {
+  try {
+    return { minor: parseMajorStringToMinor(input, currency) };
+  } catch {
+    return { minor: 0, error: "Enter an amount of 0 or more (max 2 decimals)." };
   }
-  return { minor: Math.round(n * 100) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1187,10 +1188,10 @@ const create = useAdminMutation({
     if (key.length < 2 || key.length > 100 || !PRICE_KEY_RE.test(key)) {
       next.priceKey = "2–100 chars, lowercase letters, digits, hyphens or underscores.";
     }
-    if (currency.trim().length !== 3) next.currency = "3-letter code, e.g. BDT.";
-    const amountMinor = toMinor(priceKind === "free" ? "0" : amount);
+    if (!isActiveCurrency(currency)) next.currency = "Choose an active currency.";
+    const amountMinor = toMinor(priceKind === "free" ? "0" : amount, currency);
     if (amountMinor.error) next.amount = amountMinor.error;
-    const setupMinor = toMinor(priceKind === "free" ? "0" : setupFee);
+    const setupMinor = toMinor(priceKind === "free" ? "0" : setupFee, currency);
     if (setupMinor.error) next.setupFee = setupMinor.error;
     const trial = Number(trialDays);
     if (!Number.isInteger(trial) || trial < 0) {
@@ -1300,13 +1301,16 @@ const create = useAdminMutation({
             />
           </Field>
           <Field label="Currency" required {...(errors.currency ? { error: errors.currency } : {})} htmlFor="pr-currency">
-            <Input
+            <Select
               id="pr-currency"
               value={currency}
               aria-invalid={errors.currency ? true : undefined}
-              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-              placeholder="BDT"
-            />
+              onChange={(e) => setCurrency(e.target.value)}
+            >
+              {ACTIVE_CURRENCY_CODES.map((code) => (
+                <option key={code} value={code}>{code}</option>
+              ))}
+            </Select>
           </Field>
           {priceKind === "recurring" ? (
             <>
@@ -1382,7 +1386,7 @@ function EditPriceDialog({
   packageId: string;
   productId: string;
 }) {
-  const [amount, setAmount] = useState(String(price.amount_minor / 100));
+  const [amount, setAmount] = useState(() => { try { return minorToMajorString(price.amount_minor, price.currency_code); } catch { return String(price.amount_minor); } });
   const [currency, setCurrency] = useState(price.currency_code);
   const [intervalUnit, setIntervalUnit] = useState<string>(
     price.interval_unit ?? "month",
@@ -1391,7 +1395,7 @@ function EditPriceDialog({
     price.interval_count === null ? "" : String(price.interval_count),
   );
   const [trialDays, setTrialDays] = useState(String(price.trial_days));
-  const [setupFee, setSetupFee] = useState(String(price.setup_fee_minor / 100));
+  const [setupFee, setSetupFee] = useState(() => { try { return minorToMajorString(price.setup_fee_minor, price.currency_code); } catch { return String(price.setup_fee_minor); } });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -1412,10 +1416,10 @@ function EditPriceDialog({
   function submitForm() {
     setSubmitError(null);
     const next: Record<string, string> = {};
-    if (currency.trim().length !== 3) next.currency = "3-letter code, e.g. BDT.";
-    const amountMinor = toMinor(amount);
+    if (!isActiveCurrency(currency)) next.currency = "Choose an active currency.";
+    const amountMinor = toMinor(amount, currency);
     if (amountMinor.error) next.amount = amountMinor.error;
-    const setupMinor = toMinor(setupFee);
+    const setupMinor = toMinor(setupFee, currency);
     if (setupMinor.error) next.setupFee = setupMinor.error;
     const trial = Number(trialDays);
     if (!Number.isInteger(trial) || trial < 0) {
@@ -1496,12 +1500,16 @@ function EditPriceDialog({
             />
           </Field>
           <Field label="Currency" required {...(errors.currency ? { error: errors.currency } : {})} htmlFor="ep-currency">
-            <Input
+            <Select
               id="ep-currency"
               value={currency}
               aria-invalid={errors.currency ? true : undefined}
-              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-            />
+              onChange={(e) => setCurrency(e.target.value)}
+            >
+              {[...new Set([currency, ...ACTIVE_CURRENCY_CODES])].map((code) => (
+                <option key={code} value={code}>{code}</option>
+              ))}
+            </Select>
           </Field>
           {price.price_kind === "recurring" ? (
             <>

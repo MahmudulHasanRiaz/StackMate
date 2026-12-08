@@ -38,6 +38,8 @@ import {
   type Expense,
   type ExpenseCategory,
   type ExpenseInput,
+  parseMajorStringToMinor,
+  minorToMajorString,
 } from "../lib/api-client";
 import { listKey } from "../lib/query";
 import {
@@ -657,7 +659,7 @@ function ExpenseForm({
   onCancel: () => void;
 }) {
   const [amountMajor, setAmountMajor] = useState(
-    initial ? String(initial.amountMinor / 100) : "",
+    initial ? minorToMajorString(initial.amountMinor, "BDT") : "",
   );
   const [expenseDate, setExpenseDate] = useState(
     initial?.expenseDate ? isoToDdmmyyyy(initial.expenseDate) : isoToDdmmyyyy(dhakaTodayIso()),
@@ -700,9 +702,13 @@ function ExpenseForm({
 
   const submit = () => {
     const next: Record<string, string> = {};
-    const amount = Number(amountMajor);
-    if (!Number.isFinite(amount) || amount <= 0)
-      next.amount = "Enter an amount greater than 0.";
+    let amountMinor = 0;
+    try {
+      amountMinor = parseMajorStringToMinor(amountMajor, "BDT");
+      if (amountMinor <= 0) next.amount = "Enter an amount greater than 0.";
+    } catch {
+      next.amount = "Enter an amount greater than 0 (max 2 decimals).";
+    }
     const dateIso = ddmmyyyyToIso(expenseDate);
     if (!dateIso) next.expenseDate = "Use DD/MM/YYYY.";
     if (!categoryId) next.categoryId = "Choose a category.";
@@ -711,7 +717,7 @@ function ExpenseForm({
     setFormError(null);
     mutation.mutate(
       {
-        amountMinor: Math.round(amount * 100),
+        amountMinor,
         expenseDate: dateIso,
         categoryId,
         productId: productId || null,

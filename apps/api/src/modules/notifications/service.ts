@@ -38,6 +38,7 @@
  * secondary-email fallback (primary email only).
  */
 import { randomUUID } from "node:crypto";
+import { formatMinorMoney } from "../../../../../packages/contracts/src/index.ts";
 import type {
   DatabaseState,
   OutboxEventRecord,
@@ -93,19 +94,15 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/** Minor units → display amount. BDT matches the renewal-sweep format (`৳1,000.00`); anything else is `CODE 1,000.00`. */
+/** Minor units → display amount, exponent-aware via the currency registry (B10). */
 export function formatMinorAmount(amountMinor: number, currencyCode: string): string {
   const code = currencyCode.toUpperCase();
-  if (code === "BDT") {
-    return `৳${(amountMinor / 100).toLocaleString("en-BD", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
+  try {
+    // formatMinorMoney renders symbol+amount (৳1,000.00 / $1,000.00 / ¥500).
+    return code === "BDT" ? formatMinorMoney(amountMinor, code) : `${code} ${formatMinorMoney(amountMinor, code).replace(/^[^0-9-]*/, "")}`;
+  } catch {
+    return `${code} ${amountMinor}`;
   }
-  return `${code} ${(amountMinor / 100).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 export function buildPaymentApprovedEmail(

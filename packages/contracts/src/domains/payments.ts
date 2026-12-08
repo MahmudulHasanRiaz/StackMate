@@ -1,4 +1,5 @@
 import { v } from "../common/validator.ts";
+import { isKnownCurrency } from "../common/money.ts";
 
 export const PAYMENT_PROVIDER_TYPES = ["manual_mfs", "manual_bank", "automated"] as const;
 export type PaymentProviderType = (typeof PAYMENT_PROVIDER_TYPES)[number];
@@ -54,7 +55,7 @@ export const CreatePaymentMethodSchema = v.object({
 export const SubmitManualPaymentSchema = v.object({
   payment_method_id: v.string().uuid(),
   amount_minor: v.number().int().positive(),
-  currency_code: v.string().trim().min(3).max(3).default("BDT"),
+  currency_code: v.string().trim().min(3).max(3).refine(isKnownCurrency, "currency_code must be a known currency code.").default("BDT"),
   // Null-tolerant (ADR-0009 decision 11): JSON null ≡ absent for every
   // optional field, so callers that send null for empties do not 422.
   sender_phone: v.string().trim().min(6).max(40).nullable().optional(),
@@ -74,7 +75,7 @@ export const SubmitManualPaymentSchema = v.object({
 
 export const ApprovePaymentSubmissionSchema = v.object({
   verified_amount_minor: v.number().int().positive(),
-  currency_code: v.string().trim().min(3).max(3).default("BDT"),
+  currency_code: v.string().trim().min(3).max(3).refine(isKnownCurrency, "currency_code must be a known currency code.").default("BDT"),
   verification_reference: v.string().trim().min(2).max(160),
   internal_note: v.string().trim().max(2000).nullable().optional(),
   // ADR-0009: apply part of the customer's credit balance to this order,
@@ -112,7 +113,7 @@ export const RecordManualRefundSchema = v
     payment_transaction_id: v.string().trim().min(1).nullable().optional(),
     order_id: v.string().trim().min(1).nullable().optional(),
     amount_minor: v.number().int().positive(),
-    currency_code: v.string().trim().regex(/^[A-Za-z]{3}$/, "currency_code must be a 3-letter code."),
+    currency_code: v.string().trim().regex(/^[A-Za-z]{3}$/, "currency_code must be a 3-letter code.").refine(isKnownCurrency, "currency_code must be a known currency code."),
     reason: v.string().trim().min(1).max(1000),
     provider_refund_id: v.string().trim().max(180).nullable().optional(),
   })

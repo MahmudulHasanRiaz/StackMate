@@ -43,6 +43,10 @@ import {
   markReminderSentInTx,
 } from "../reminders/service.ts";
 import { generateRenewalInvoiceInTx } from "../subscriptions/service.ts";
+import {
+  formatMinorMoney,
+  isoDateOnlyInTimeZone,
+} from "../../../../../packages/contracts/src/index.ts";
 
 export interface SweepReminder {
   kind: SentReminderKind;
@@ -79,10 +83,16 @@ export interface SweepReport {
 export const SWEEP_REMINDERS_PER_RUN_CAP = 25;
 
 export function formatMinorBDT(minor: number): string {
-  return `৳${(minor / 100).toLocaleString("en-BD", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return formatMinorMoney(minor, "BDT");
+}
+
+/** Exponent-aware reminder amount in the order's own currency (B10). */
+export function formatMinorForCurrency(minor: number, currencyCode: string): string {
+  try {
+    return formatMinorMoney(minor, currencyCode);
+  } catch {
+    return `${currencyCode} ${minor}`;
+  }
 }
 
 function daysBetween(fromIsoDate: string, toIsoDate: string): number {
@@ -119,10 +129,42 @@ function buildSweepIndexes(state: DatabaseState): SweepIndexes {
   }
   const ordersById = new Map(state.orders.map((o) => [o.id, o]));
   const paidByOrderId = new Map<string, number>();
+  const ordersWithInstallments = new Set<string>();
   for (const inst of state.order_installments) {
+    ordersWithInstallments.add(inst.order_id);
     paidByOrderId.set(
       inst.order_id,
       (paidByOrderId.get(inst.order_id) ?? 0) + inst.paid_amount_minor
+    );
+  }
+  // B1: installment-less orders settle via transactions (money +
+  // applied credit) net of refund from_order portions.
+  const txnOrderById = new Map<string, string>();
+  for (const txn of state.payment_transactions) {
+    txnOrderById.set(txn.id, txn.order_id);
+    if (ordersWithInstallments.has(txn.order_id)) continue;
+    if (
+      txn.status !== "succeeded" &&
+      txn.status !== "partially_refunded" &&
+      txn.status !== "refunded"
+    ) continue;
+    paidByOrderId.set(
+      txn.order_id,
+      (paidByOrderId.get(txn.order_id) ?? 0) +
+        (txn.applied_to_order_minor ?? txn.amount_minor)
+    );
+  }
+  for (const refund of state.payment_refunds ?? []) {
+    if (refund.status !== "succeeded") continue;
+    const orderId = txnOrderById.get(refund.payment_transaction_id);
+    if (!orderId || ordersWithInstallments.has(orderId)) continue;
+    paidByOrderId.set(
+      orderId,
+      Math.max(
+        0,
+        (paidByOrderId.get(orderId) ?? 0) -
+          (refund.from_order_minor ?? refund.amount_minor)
+      )
     );
   }
   const sentReminderKeys = new Set(
@@ -262,7 +304,7 @@ export function planSweepInTx(
   const firstDueOffset = Math.max(...settings.due_offsets_days, 0);
   for (const sub of state.subscriptions) {
     if (sub.status === "cancelled" || sub.billing_kind !== "recurring") continue;
-    const periodEnd = sub.current_period_end ? sub.current_period_end.slice(0, 10) : null;
+    const periodEnd = sub.current_period_end ? isoDateOnlyInTimeZone(sub.current_period_end, timeZone) : null;
     if (!periodEnd) continue;
     const graceEnd = addDays(periodEnd, sub.grace_days ?? 3);
     try {
@@ -358,7 +400,7 @@ export function planSweepInTx(
               offset,
               order.customer_id,
               `Payment due ${offset === 0 ? "today" : `in ${offset} day${offset === 1 ? "" : "s"}`} — Order ${order.order_number}`,
-              `Hi,\n\nA payment of ${formatMinorBDT(remaining)} for order ${order.order_number} (installment #${inst.installment_number}) is due on ${inst.due_date}.\n\nTotal order: ${formatMinorBDT(order.total_minor)} · Paid so far: ${formatMinorBDT(indexes.paidByOrderId.get(order.id) ?? 0)}.\n\n— StackMate`
+              `Hi,\n\nA payment of ${formatMinorForCurrency(remaining, order.currency_code)} for order ${order.order_number} (installment #${inst.installment_number}) is due on ${inst.due_date}.\n\nTotal order: ${formatMinorForCurrency(order.total_minor, order.currency_code)} · Paid so far: ${formatMinorForCurrency(indexes.paidByOrderId.get(order.id) ?? 0, order.currency_code)}.\n\n— StackMate`
             );
             if (r) planReminder(r);
             else if (!indexes.sentReminderKeys.has(`installment_due:${inst.id}:${offset}`) && !indexes.customersById.has(order.customer_id)) report.reminders_skipped_no_email += 1;
@@ -375,7 +417,7 @@ export function planSweepInTx(
               offset,
               order.customer_id,
               `Payment overdue — Order ${order.order_number}`,
-              `Hi,\n\nA payment of ${formatMinorBDT(remaining)} for order ${order.order_number} (installment #${inst.installment_number}) was due on ${inst.due_date} and is now ${offset} day${offset === 1 ? "" : "s"} overdue. Please pay at your earliest convenience.\n\n— StackMate`
+              `Hi,\n\nA payment of ${formatMinorForCurrency(remaining, order.currency_code)} for order ${order.order_number} (installment #${inst.installment_number}) was due on ${inst.due_date} and is now ${offset} day${offset === 1 ? "" : "s"} overdue. Please pay at your earliest convenience.\n\n— StackMate`
             );
             if (r) planReminder(r);
             else if (!indexes.sentReminderKeys.has(`installment_overdue:${inst.id}:${offset}`) && !indexes.customersById.has(order.customer_id)) report.reminders_skipped_no_email += 1;
@@ -389,7 +431,7 @@ export function planSweepInTx(
 
   for (const sub of state.subscriptions) {
     if (sub.status !== "active" || sub.billing_kind !== "recurring") continue;
-    const periodEnd = sub.current_period_end ? sub.current_period_end.slice(0, 10) : null;
+    const periodEnd = sub.current_period_end ? isoDateOnlyInTimeZone(sub.current_period_end, timeZone) : null;
     if (!periodEnd) continue;
     try {
       for (const offset of settings.due_offsets_days) {

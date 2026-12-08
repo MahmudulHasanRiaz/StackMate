@@ -136,7 +136,13 @@ export type BillingIntervalUnit = "day" | "week" | "month" | "year";
 export function addBillingIntervalUTC(
   startIso: string | Date,
   unit: BillingIntervalUnit,
-  count: number
+  count: number,
+  /**
+   * Anchor day-of-month (B7): Jan 31 +1mo clamps to Feb 28, and the
+   * NEXT +1mo must restore to Mar 31, not drift to Mar 28. Callers
+   * pass the original subscription anchor day.
+   */
+  anchorDay?: number
 ): string {
   if (!Number.isInteger(count) || count <= 0) {
     throw new Error("Billing interval count must be a positive integer.");
@@ -151,13 +157,13 @@ export function addBillingIntervalUTC(
   } else if (unit === "week") {
     result.setUTCDate(result.getUTCDate() + count * 7);
   } else if (unit === "month") {
-    const origDay = result.getUTCDate();
+    const origDay = anchorDay ?? result.getUTCDate();
     result.setUTCDate(1);
     result.setUTCMonth(result.getUTCMonth() + count);
     const maxDay = getDaysInMonth(result.getUTCFullYear(), result.getUTCMonth() + 1);
     result.setUTCDate(Math.min(origDay, maxDay));
   } else if (unit === "year") {
-    const origDay = result.getUTCDate();
+    const origDay = anchorDay ?? result.getUTCDate();
     const origMonth = result.getUTCMonth();
     result.setUTCDate(1);
     result.setUTCFullYear(result.getUTCFullYear() + count);
@@ -176,4 +182,82 @@ export function addBillingIntervalUTC(
  */
 export function isoDateOnlyInTimeZone(isoTimestamp: string, timeZone: string): string {
   return parseStrictDDMMYYYYToIsoDate(formatDisplayDateDDMMYYYY(isoTimestamp, timeZone));
+}
+
+interface ZonedParts {
+  year: number; month: number; day: number;
+  hour: number; minute: number; second: number;
+}
+
+function zonedParts(date: Date, timeZone: string): ZonedParts {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  }).formatToParts(date);
+  const map: Record<string, string> = {};
+  for (const part of parts) map[part.type] = part.value;
+  return {
+    year: Number(map.year), month: Number(map.month), day: Number(map.day),
+    // Intl can emit hour "24" at midnight with hour12:false.
+    hour: Number(map.hour) % 24, minute: Number(map.minute), second: Number(map.second),
+  };
+}
+
+/** UTC instant for a wall-clock time in `timeZone` (offset iteration). */
+function zonedWallTimeToUtc(parts: ZonedParts, timeZone: string): Date {
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  let guess = asUtc;
+  for (let i = 0; i < 3; i += 1) {
+    const seen = zonedParts(new Date(guess), timeZone);
+    const seenAsUtc = Date.UTC(seen.year, seen.month - 1, seen.day, seen.hour, seen.minute, seen.second);
+    const diff = asUtc - seenAsUtc;
+    if (diff === 0) break;
+    guess += diff;
+  }
+  return new Date(guess);
+}
+
+/**
+ * Add a billing interval on the BUSINESS timezone's calendar (B7),
+ * preserving the local time-of-day. UTC month math shifts the Dhaka
+ * renewal day for evening starts (Jan 31 02:00 Dhaka is Jan 30 UTC,
+ * so UTC +1mo lands on the wrong Dhaka date). `anchorDay` restores
+ * the original day-of-month after a short month clamps it
+ * (Jan 31 → Feb 28 → Mar 31).
+ */
+export function addBillingIntervalInTimeZone(
+  startIso: string | Date,
+  unit: BillingIntervalUnit,
+  count: number,
+  timeZone = "Asia/Dhaka",
+  anchorDay?: number
+): string {
+  if (!Number.isInteger(count) || count <= 0) {
+    throw new Error("Billing interval count must be a positive integer.");
+  }
+  const base = startIso instanceof Date ? new Date(startIso.getTime()) : new Date(startIso);
+  if (Number.isNaN(base.getTime())) {
+    throw new Error("Invalid start timestamp for billing interval calculation.");
+  }
+  if (unit === "day" || unit === "week") {
+    // Whole days: instant arithmetic preserves the local time-of-day
+    // in fixed-offset zones (Asia/Dhaka has no DST).
+    const days = unit === "day" ? count : count * 7;
+    return new Date(base.getTime() + days * 86_400_000).toISOString();
+  }
+  const parts = zonedParts(base, timeZone);
+  const monthsToAdd = unit === "month" ? count : count * 12;
+  const monthIndex = parts.year * 12 + (parts.month - 1) + monthsToAdd;
+  const year = Math.floor(monthIndex / 12);
+  const month = (monthIndex % 12) + 1;
+  const day = Math.min(anchorDay ?? parts.day, getDaysInMonth(year, month));
+  const result = zonedWallTimeToUtc({ ...parts, year, month, day }, timeZone);
+  // Preserve milliseconds from the start instant.
+  result.setUTCMilliseconds(base.getUTCMilliseconds());
+  return result.toISOString();
+}
+
+/** Day-of-month of an instant in `timeZone` (the billing anchor day). */
+export function dayOfMonthInTimeZone(isoTimestamp: string, timeZone: string): number {
+  return zonedParts(new Date(isoTimestamp), timeZone).day;
 }

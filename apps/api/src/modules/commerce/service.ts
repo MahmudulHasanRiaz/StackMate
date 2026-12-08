@@ -66,12 +66,44 @@ export function generateInvoiceForOrderInTx(
       quantity: item.quantity,
       unit_amount_minor: item.unit_amount_minor,
       line_amount_minor: item.line_total_minor,
+      tax_amount_minor: item.line_tax_minor,
       currency_code: item.currency_code,
     })),
     created_at: now,
   };
   state.invoices.push(invoice);
   return invoice;
+}
+
+/**
+ * Per-unit activation limit for a package line (B5): the package's
+ * max_websites/max_sites/max_activations feature grant wins over the
+ * product default. The snapshot stays PER UNIT; the license limit is
+ * snapshot × quantity at issuance. Both checkout and admin paths use
+ * this — admin previously ignored the feature grant entirely.
+ */
+export function resolveActivationLimitSnapshot(
+  productDefault: number,
+  snapshotItems: Array<{ feature_key_snapshot: string; entitlement_value: unknown }>
+): number {
+  let activationLimit = productDefault;
+  for (const si of snapshotItems) {
+    if (
+      (si.feature_key_snapshot === "max_websites" ||
+        si.feature_key_snapshot === "max_sites" ||
+        si.feature_key_snapshot === "max_activations") &&
+      typeof si.entitlement_value === "object" &&
+      si.entitlement_value !== null
+    ) {
+      const valObj = si.entitlement_value as { value?: number | null; unlimited?: boolean };
+      if (valObj.unlimited) {
+        activationLimit = 10000;
+      } else if (typeof valObj.value === "number" && valObj.value >= 1) {
+        activationLimit = valObj.value;
+      }
+    }
+  }
+  return activationLimit;
 }
 
 /**
@@ -265,10 +297,11 @@ export async function createPublicCheckoutOrder(
         }
 
         price.used_in_orders = true;
-        const unitAmount = price.amount_minor + price.setup_fee_minor;
+        // B2: setup fee once per line, never blended into the unit.
         const linePricing = calculateLineTotals({
-          unit_amount_minor: unitAmount,
+          unit_amount_minor: price.amount_minor,
           quantity: itemReq.quantity,
+          setup_fee_minor: price.setup_fee_minor,
           currency_code: price.currency_code,
         });
         lineSummaries.push(linePricing);
@@ -289,23 +322,10 @@ export async function createPublicCheckoutOrder(
           }))
         );
 
-        let activationLimit = product.default_activation_limit;
-        for (const si of snapshotItems) {
-          if (
-            (si.feature_key_snapshot === "max_websites" ||
-              si.feature_key_snapshot === "max_sites" ||
-              si.feature_key_snapshot === "max_activations") &&
-            typeof si.entitlement_value === "object" &&
-            si.entitlement_value !== null
-          ) {
-            const valObj = si.entitlement_value as { value?: number | null; unlimited?: boolean };
-            if (valObj.unlimited) {
-              activationLimit = 10000;
-            } else if (typeof valObj.value === "number" && valObj.value >= 1) {
-              activationLimit = valObj.value;
-            }
-          }
-        }
+        const activationLimit = resolveActivationLimitSnapshot(
+          product.default_activation_limit,
+          snapshotItems
+        );
 
         orderItems.push({
           id: orderItemId,
@@ -325,6 +345,7 @@ export async function createPublicCheckoutOrder(
           activation_limit_snapshot: activationLimit,
           quantity: itemReq.quantity,
           unit_amount_minor: linePricing.unit_amount_minor,
+          setup_fee_minor: linePricing.setup_fee_minor,
           line_subtotal_minor: linePricing.line_subtotal_minor,
           line_discount_minor: linePricing.line_discount_minor,
           line_tax_minor: linePricing.line_tax_minor,
@@ -664,6 +685,7 @@ export async function createOrderByAdmin(
         activation_limit_snapshot: offer.activation_limit,
         quantity: input.quantity,
         unit_amount_minor: linePricing.unit_amount_minor,
+        setup_fee_minor: 0,
         line_subtotal_minor: linePricing.line_subtotal_minor,
         line_discount_minor: linePricing.line_discount_minor,
         line_tax_minor: linePricing.line_tax_minor,
@@ -705,9 +727,11 @@ export async function createOrderByAdmin(
       }
       price.used_in_orders = true;
 
+      // B2: setup fee once per line, never blended into the unit.
       const linePricing = calculateLineTotals({
-        unit_amount_minor: price.amount_minor + price.setup_fee_minor,
+        unit_amount_minor: price.amount_minor,
         quantity: input.quantity,
+        setup_fee_minor: price.setup_fee_minor,
         line_discount_minor: input.discount_minor,
         line_tax_minor: input.tax_minor,
         currency_code: price.currency_code,
@@ -743,9 +767,13 @@ export async function createOrderByAdmin(
         price_kind_snapshot: price.price_kind,
         interval_unit_snapshot: price.interval_unit,
         interval_count_snapshot: price.interval_count,
-        activation_limit_snapshot: product.default_activation_limit,
+        activation_limit_snapshot: resolveActivationLimitSnapshot(
+          product.default_activation_limit,
+          snapshotItems
+        ),
         quantity: input.quantity,
         unit_amount_minor: linePricing.unit_amount_minor,
+        setup_fee_minor: linePricing.setup_fee_minor,
         line_subtotal_minor: linePricing.line_subtotal_minor,
         line_discount_minor: linePricing.line_discount_minor,
         line_tax_minor: linePricing.line_tax_minor,
@@ -771,6 +799,7 @@ export async function createOrderByAdmin(
           currency_code: orderItem.currency_code,
           unit_amount_minor: orderItem.unit_amount_minor,
           quantity: orderItem.quantity,
+          setup_fee_minor: orderItem.setup_fee_minor ?? 0,
           line_subtotal_minor: orderItem.line_subtotal_minor,
           line_discount_minor: orderItem.line_discount_minor,
           line_tax_minor: orderItem.line_tax_minor,
@@ -1004,7 +1033,7 @@ export async function completeOrderByAdmin(
     const prevStatus = order.status;
     const nowIso = new Date().toISOString();
     order.status = "completed";
-    order.completed_at = nowIso;
+    if (!order.completed_at) order.completed_at = nowIso;
     order.updated_at = nowIso;
 
     appendAuditLog(state, {

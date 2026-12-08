@@ -19,7 +19,11 @@
  * this resolver must call the service instead.
  */
 import { GraphQLError, GraphQLScalarType, Kind, valueFromASTUntyped } from "graphql";
-import { formatDisplayDateDDMMYYYY } from "../../../../packages/contracts/src/index.ts";
+import {
+  formatDisplayDateDDMMYYYY,
+  isoDateOnlyInTimeZone,
+} from "../../../../packages/contracts/src/index.ts";
+import { computeVerifiedRevenueMinor, isRevenueOrder } from "../modules/analytics/revenue.ts";
 import type { StackMateBindings } from "../env.ts";
 import { AppError } from "../shared/errors.ts";
 import {
@@ -119,8 +123,12 @@ function paymentsForOrderIds(ctx: GraphQLContext, orderIds: Set<string>) {
 const RENEWAL_UPCOMING_DAYS = 30;
 const RENEWAL_DUE_DAYS = 7;
 
-function renewalDayOf(iso: string | null | undefined): string | null {
-  return typeof iso === "string" && iso.length >= 10 ? iso.slice(0, 10) : null;
+function renewalDayOf(
+  iso: string | null | undefined,
+  timeZone = "Asia/Dhaka",
+): string | null {
+  if (typeof iso !== "string" || iso.length < 10) return null;
+  try { return isoDateOnlyInTimeZone(iso, timeZone); } catch { return null; }
 }
 
 function addDaysIso(day: string, days: number): string {
@@ -132,10 +140,11 @@ function addDaysIso(day: string, days: number): string {
 function renewalBucketOf(
   sub: { status: string; next_renewal_at: string | null },
   todayDay: string,
+  timeZone = "Asia/Dhaka",
 ): "upcoming" | "due" | "overdue" | "failed" | "cancelled" | null {
   if (sub.status === "cancelled") return "cancelled";
   if (sub.status === "past_due") return "failed";
-  const day = renewalDayOf(sub.next_renewal_at);
+  const day = renewalDayOf(sub.next_renewal_at, timeZone);
   if (day === null) return null;
   if (day < todayDay) return "overdue";
   if (day <= addDaysIso(todayDay, RENEWAL_DUE_DAYS)) return "due";
@@ -150,8 +159,30 @@ function sortByTimestampDesc<T extends { id: string; created_at: string }>(items
   });
 }
 
+const MinorUnitsScalar = new GraphQLScalarType({
+  name: "MinorUnits",
+  description: "Integer minor units as a JSON number (safe-integer range).",
+  serialize: (value: unknown) => {
+    const n = typeof value === "number" ? value : Number(value);
+    if (!Number.isSafeInteger(n)) throw new GraphQLError("MinorUnits value out of safe integer range.");
+    return n;
+  },
+  parseValue: (value: unknown) => {
+    const n = typeof value === "number" ? value : Number(value);
+    if (!Number.isSafeInteger(n)) throw new GraphQLError("MinorUnits value out of safe integer range.");
+    return n;
+  },
+  parseLiteral: (ast) => {
+    if (ast.kind !== Kind.INT) throw new GraphQLError("MinorUnits must be an integer.");
+    const n = Number(ast.value);
+    if (!Number.isSafeInteger(n)) throw new GraphQLError("MinorUnits value out of safe integer range.");
+    return n;
+  },
+});
+
 export const resolvers = {
   JSON: JSONScalar,
+  MinorUnits: MinorUnitsScalar,
 
   Query: {
     customerDetail(
@@ -262,18 +293,17 @@ export const resolvers = {
       const timeZone = ctx.env.DEFAULT_TIMEZONE;
       const inRange = (iso: string | null | undefined) =>
         isTimestampInOverviewRange(iso, range, timeZone);
-      const paidOrders = state.orders.filter(
-        (o) => o.payment_status === "paid" && (range === null ? true : inRange(o.completed_at)),
-      );
-      const verifiedRevenueMinor = paidOrders.reduce((acc, o) => acc + o.total_minor, 0);
+      const verifiedRevenueMinor = computeVerifiedRevenueMinor(state, {
+        range, timeZone, currencyCode: ctx.env.DEFAULT_CURRENCY,
+      });
       const ordersInRange = state.orders.filter((o) => inRange(o.created_at));
-      const paidOrdersInRange = ordersInRange.filter((o) => o.payment_status === "paid");
+      const paidOrdersInRange = ordersInRange.filter((o) => isRevenueOrder(o) && o.currency_code === ctx.env.DEFAULT_CURRENCY);
       const pendingSubmissions = state.payment_submissions.filter(
         (s) => s.status === "submitted" || s.status === "under_review",
       );
-      const todayDay = new Date().toISOString().slice(0, 10);
+      const todayDay = isoDateOnlyInTimeZone(new Date().toISOString(), timeZone);
       const upcomingRenewals = state.subscriptions.filter((s) => {
-        const bucket = renewalBucketOf(s, todayDay);
+        const bucket = renewalBucketOf(s, todayDay, timeZone);
         return bucket === "upcoming" || bucket === "due";
       });
       const customerById = new Map(state.customers.map((c) => [c.id, c]));
@@ -299,7 +329,7 @@ export const resolvers = {
         expiring_licenses: [...state.licenses]
           .filter((l) => {
             if (l.status !== "active") return false;
-            const day = renewalDayOf(l.expires_at);
+            const day = renewalDayOf(l.expires_at, timeZone);
             return (
               day !== null && day >= todayDay && day <= addDaysIso(todayDay, RENEWAL_UPCOMING_DAYS)
             );

@@ -170,6 +170,9 @@ export const paymentTransactions = pgTable(
     currencyCode: varchar("currency_code", { length: 3 })
       .notNull()
       .references(() => currencies.code, { onDelete: "restrict" }),
+    // Migration 0030 (B1): credit applied + portion settling the order.
+    creditAppliedMinor: bigint("credit_applied_minor", { mode: "number" }).notNull().default(0),
+    appliedToOrderMinor: bigint("applied_to_order_minor", { mode: "number" }),
     status: text("status").notNull().default("succeeded"), // succeeded | pending | failed | partially_refunded | refunded
     paidAt: timestamp("paid_at", { withTimezone: true }),
     verifiedByUserId: text("verified_by_user_id").references(() => users.id, {
@@ -230,6 +233,9 @@ export const paymentRefunds = pgTable("payment_refunds", {
   currencyCode: varchar("currency_code", { length: 3 })
     .notNull()
     .references(() => currencies.code, { onDelete: "restrict" }),
+  // Migration 0030 (B1/B4): refund split order-paid vs unspent credit.
+  fromOrderMinor: bigint("from_order_minor", { mode: "number" }),
+  fromCreditMinor: bigint("from_credit_minor", { mode: "number" }),
   status: text("status").notNull().default("requested"), // requested | pending | succeeded | failed | cancelled
   reason: text("reason").notNull(),
   providerRefundId: varchar("provider_refund_id", { length: 180 }),
