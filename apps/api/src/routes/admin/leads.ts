@@ -140,8 +140,9 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  let parsedBody: unknown;
   try {
-    return JSON.parse(text);
+    parsedBody = JSON.parse(text);
   } catch {
     throw new AppError(
       "VALIDATION_ERROR",
@@ -149,6 +150,10 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  if (parsedBody === null || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+    throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object.", 422);
+  }
+  return parsedBody;
 }
 
 export function registerAdminLeadsRoutes(app: Hono<AppEnv>): void {

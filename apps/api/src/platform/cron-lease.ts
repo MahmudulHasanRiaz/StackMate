@@ -22,9 +22,8 @@
  * healthy tick). The lease is a plain row, not an advisory lock, so
  * it survives across store instances and Worker isolates.
  *
- * Missing table (42P01 — Worker C's migration not applied yet):
- * tryAcquire logs LOUDLY and returns true (fail-open: the cron runs
- * unguarded, exactly as today). It must never 500 the cron.
+ * Missing table (42P01): acquire logs LOUDLY and returns null
+ * (FAIL-CLOSED — the tick is skipped, never run unguarded).
  * Direct drizzle queries only — the store's full-state load is never
  * involved.
  */
@@ -51,54 +50,76 @@ function isMissingTable(error: unknown): boolean {
 }
 
 /**
- * Claim the lease for `jobKey`. Returns true when this caller owns
- * the run and may proceed; false when a previous run still holds a
- * live lease (caller must skip the job this tick).
+ * Claim the lease for `jobKey` atomically (Round B): stale running
+ * rows are flipped to failed, then INSERT ... ON CONFLICT DO
+ * NOTHING against the unique partial index (migration 0031) — of
+ * two concurrent ticks exactly one wins. Returns the lease row id
+ * (release by id), or null when a live lease is held / the table is
+ * missing (FAIL-CLOSED: an unguarded duplicate run is worse than a
+ * skipped tick; the next tick retries).
  */
-export async function tryAcquireCronLease(
+export async function acquireCronLease(
   db: CronLeaseDb,
   jobKey: string
-): Promise<boolean> {
+): Promise<string | null> {
   try {
+    await db.execute(
+      sql`UPDATE scheduled_job_runs
+             SET status = 'failed', finished_at = NOW(),
+                 error = 'stale lease reclaimed'
+           WHERE job_key = ${jobKey} AND status = 'running'
+             AND started_at <= NOW() - (${CRON_LEASE_STALE_MS} * INTERVAL '1 millisecond')`
+    );
     const res = await db.execute(
       sql`INSERT INTO scheduled_job_runs (job_key, status)
-          SELECT ${jobKey}, 'running'
-           WHERE NOT EXISTS (
-             SELECT 1 FROM scheduled_job_runs
-              WHERE job_key = ${jobKey}
-                AND status = 'running'
-                AND started_at > NOW() - (${CRON_LEASE_STALE_MS} * INTERVAL '1 millisecond')
-           )
+          VALUES (${jobKey}, 'running')
+          ON CONFLICT (job_key) WHERE status = 'running' DO NOTHING
           RETURNING id`
     );
-    const claimed =
-      (res.rowCount ?? 0) > 0 || (res.rows?.length ?? 0) > 0;
-    return claimed;
+    const row = (res.rows?.[0] ?? null) as { id?: string } | null;
+    return row?.id ?? null;
   } catch (error) {
     if (isMissingTable(error)) {
-      // Worker C's migration has not landed yet — run unguarded (as
-      // today) but say so loudly on every tick, never silently.
       console.error(
         `[stackmate-cron] CRON LEASE UNAVAILABLE: scheduled_job_runs table is missing ` +
-          `— job '${jobKey}' ran WITHOUT an overlap guard. Apply the scheduled_job_runs migration.`
+          `— job '${jobKey}' SKIPPED (fail-closed). Apply the scheduled_job_runs migration.`
       );
-      return true;
+      return null;
     }
     throw error;
   }
 }
 
+/** Boolean wrapper kept for existing callers/tests. */
+export async function tryAcquireCronLease(
+  db: CronLeaseDb,
+  jobKey: string
+): Promise<boolean> {
+  return (await acquireCronLease(db, jobKey)) !== null;
+}
+
 /**
- * Release the lease for `jobKey`, marking the latest `running` row
- * finished with the given summary (stored as jsonb). A no-op when no
- * running row exists (e.g. the lease was never acquired).
+ * Release the lease BY ID (the row this caller claimed) — never
+ * "the latest running row", which could be another tick's lease.
+ * Without an id (legacy callers) falls back to latest-running.
  */
 export async function releaseCronLease(
   db: CronLeaseDb,
   jobKey: string,
-  summary: unknown
+  summary: unknown,
+  leaseId?: string | null
 ): Promise<void> {
   try {
+    if (leaseId) {
+      await db.execute(
+        sql`UPDATE scheduled_job_runs
+               SET finished_at = NOW(),
+                   status = 'completed',
+                   summary = ${JSON.stringify(summary ?? null)}::jsonb
+             WHERE id = ${leaseId} AND job_key = ${jobKey} AND status = 'running'`
+      );
+      return;
+    }
     await db.execute(
       sql`UPDATE scheduled_job_runs
              SET finished_at = NOW(),

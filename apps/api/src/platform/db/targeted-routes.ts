@@ -71,6 +71,12 @@ export interface TargetedRouteEntry {
   /** Exact pathname, or a path prefix when `prefix` is true. */
   path: string;
   /**
+   * HTTP methods this entry is proven for (audit Round B M1). A
+   * mutation on an allowlisted list path (POST /admin/products)
+   * must NOT get a targeted store. Defaults to GET only.
+   */
+  methods?: string[];
+  /**
    * When true, `path` matches itself and every pathname beneath it
    * (segment-boundary aware). Default false: exact match only.
    */
@@ -87,7 +93,7 @@ export const TARGETED_ONLY_ROUTES: TargetedRouteEntry[] = [
   // License validate signs entitlement tokens → loadSigningKey: true.
   // (modules/licensing/service.ts validateLicenseInstallationTargeted;
   // test/b01-license-catalog.test.ts 8/8 on a createTargeted store.)
-  { path: "/api/v1/licenses/validate", loadSigningKey: true },
+  { path: "/api/v1/licenses/validate", methods: ["POST"], loadSigningKey: true },
   // Public catalog (routes/public/index.ts; test/b01-license-catalog.test.ts).
   // NOTE: checkout (/api/v1/public/sites/:siteKey/checkout/...) and
   // tracking are NOT wired — do NOT add a broad /api/v1/public prefix.
@@ -156,17 +162,21 @@ function matchesExactPattern(pattern: string, pathname: string): boolean {
  * exact entry can never be shadowed by a broader prefix.
  */
 export function isTargetedOnlyRoute(
-  path: string
+  path: string,
+  method?: string
 ): { loadSigningKey: boolean } | null {
   const pathname = normalizePath(path);
+  const methodOk = (entry: TargetedRouteEntry): boolean =>
+    method === undefined ||
+    (entry.methods ?? ["GET"]).includes(method.toUpperCase());
   for (const entry of TARGETED_ONLY_ROUTES) {
-    if (entry.prefix === true) continue;
+    if (entry.prefix === true || !methodOk(entry)) continue;
     if (matchesExactPattern(entry.path, pathname)) {
       return { loadSigningKey: entry.loadSigningKey ?? false };
     }
   }
   for (const entry of TARGETED_ONLY_ROUTES) {
-    if (entry.prefix !== true) continue;
+    if (entry.prefix !== true || !methodOk(entry)) continue;
     const prefix = normalizePath(entry.path);
     if (pathname === prefix || pathname.startsWith(prefix + "/")) {
       return { loadSigningKey: entry.loadSigningKey ?? false };

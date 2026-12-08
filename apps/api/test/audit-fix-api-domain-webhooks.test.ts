@@ -310,7 +310,7 @@ describe("webhooks/outbox — audit fixes (C-2, M-3, M-14e)", () => {
     );
   }
 
-  it("M-3: a redirect to a private IP is blocked (SSRF_BLOCKED)", async () => {
+  it("M-3/Round B: cross-origin redirect is never followed with the signed body", async () => {
     stubFetch("93.184.216.34", (url) =>
       url === "https://example.com/hook"
         ? new Response(null, {
@@ -319,17 +319,13 @@ describe("webhooks/outbox — audit fixes (C-2, M-3, M-14e)", () => {
           })
         : new Response("ok", { status: 200 }),
     );
-    await assert.rejects(
-      () =>
-        fetchWithSsrfCheckedRedirects("https://example.com/hook", {
-          method: "POST",
-          body: "{}",
-        }),
-      (err: AppError) => {
-        assert.equal(err.code, "SSRF_BLOCKED");
-        return true;
-      },
-    );
+    // The 302 is returned as-is (delivery failure) — the signed
+    // body is never re-POSTed to the redirect target, private or not.
+    const res = await fetchWithSsrfCheckedRedirects("https://example.com/hook", {
+      method: "POST",
+      body: "{}",
+    });
+    assert.equal(res.status, 302);
   });
 
   it("M-3: a hostname resolving to a private IP is blocked (SSRF_BLOCKED)", async () => {

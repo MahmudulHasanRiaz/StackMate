@@ -22,6 +22,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
 import { jsonResponse, readJsonBody, getClientIp } from "../../shared/http.ts";
 import { runIdempotentCommand } from "../../shared/idempotency.ts";
+import { sha256Hex } from "../../platform/crypto/index.ts";
 export function registerLicensesRoutes(app: Hono<AppEnv>): void {
   // §6.5 rule — license credentials must never arrive in the query.
   // (The block-level license rate limit, 120/min per IP, is applied
@@ -71,6 +72,8 @@ export function registerLicensesRoutes(app: Hono<AppEnv>): void {
     // idempotency row (A-03 class). The row still guards
     // key-reuse-with-a-different-payload (409).
     const activated = await runIdempotentCommand(c, {
+      // Actor-bound: the license key holder (hashed, never raw).
+      actorId: typeof body?.license_key === "string" ? sha256Hex(body.license_key) : null,
       scope: "license_activate",
       key: request.headers.get("Idempotency-Key"),
       payload: body,

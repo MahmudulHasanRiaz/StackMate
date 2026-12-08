@@ -1,4 +1,5 @@
-import { pgTable, uuid, text, jsonb, timestamp, index } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, jsonb, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 /**
  * Scheduled job runs (migration 0024, audit 2026-11-25 E-21 follow-up).
@@ -27,5 +28,9 @@ export const scheduledJobRuns = pgTable(
   },
   (table) => [
     index("idx_scheduled_job_runs_job_started").on(table.jobKey, table.startedAt.desc()),
+    // Migration 0031: atomic cron lease — one running row per job.
+    uniqueIndex("uq_scheduled_job_runs_one_running")
+      .on(table.jobKey)
+      .where(sql`"status" = 'running'`),
   ]
 );

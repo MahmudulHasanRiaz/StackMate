@@ -216,6 +216,9 @@ export function nextBackupRunAt(
     );
     return (next.getTime() <= now.getTime() ? now : next).toISOString();
   }
+  // A missed/due slot runs on the next tick — display "now", not
+  // the next future slot.
+  if (isBackupScheduleDue(settings, now)) return now.toISOString();
   const slot = slotMinutes(settings.time_of_day);
   for (let daysAhead = 0; daysAhead < 8; daysAhead++) {
     const candidateDhaka = new Date(now.getTime() + DHAKA_OFFSET_MS + daysAhead * 86400000);
@@ -1114,19 +1117,21 @@ export async function runScheduledBackupIfDue(
 ): Promise<{ ran: boolean; backup_id?: string; error?: string }> {
   const settings = await loadBackupSettings(db);
   if (!isBackupScheduleDue(settings, now)) return { ran: false };
-  // Stamp BEFORE running so the slot fires once even if backup fails;
-  // the failed record stays visible and the next slot retries.
-  await db.execute(
-    sql`UPDATE "backup_settings"
-        SET last_scheduled_run_at = ${now.toISOString()}::timestamptz
-        WHERE id = 'default'`
-  );
+  // Stamp only on SUCCESS (Round B): a failed scheduled backup is
+  // retried on the next cron tick instead of waiting for the next
+  // slot. The cron lease prevents overlap; the failed record stays
+  // visible either way.
   try {
     const backup = await createBackup(db, bucket, {
       trigger: "scheduled",
       createdBy: null,
       encryptionPassword: await loadBackupEncryptionPassword(db, encryption),
     });
+    await db.execute(
+      sql`UPDATE "backup_settings"
+          SET last_scheduled_run_at = ${now.toISOString()}::timestamptz
+          WHERE id = 'default'`
+    );
     return { ran: true, backup_id: backup.id };
   } catch (err) {
     return {

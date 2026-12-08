@@ -25,7 +25,7 @@ import { assertStaffPermissionAudited, type StaffPrincipal } from "../../modules
 import { appendAuditLog } from "../../modules/audit/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
-import { jsonResponse, readJsonBodyLenient, sendEmailViaSmtp } from "../../shared/http.ts";
+import { assertBodyFields, jsonResponse, readJsonBodyLenient, sendEmailViaSmtp } from "../../shared/http.ts";
 
 function requireAuthConfigDb(store: StackMateDataStore) {
   const db = (store as unknown as { drizzleDb?: unknown }).drizzleDb;
@@ -104,12 +104,9 @@ export function registerAdminAuthConfigRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as {
-      provider?: string;
-      enabled?: boolean;
-      client_id?: string;
-      client_secret?: string;
-    };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      provider: "string", enabled: "boolean", client_id: "string|null", client_secret: "string|null",
+    }) as { provider?: string; enabled?: boolean; client_id?: string; client_secret?: string };
     const saved = await saveOAuthProvider(
       requireAuthConfigDb(store),
       authConfigDeps(env),
@@ -142,10 +139,9 @@ export function registerAdminAuthConfigRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as {
-      scope?: string;
-      mode?: string;
-    };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      scope: "string", mode: "string",
+    }) as { scope?: string; mode?: string };
     const saved = await saveTwoFactorPolicy(
       requireAuthConfigDb(store),
       { scope: body.scope ?? "", mode: body.mode ?? "" },
@@ -170,16 +166,10 @@ export function registerAdminAuthConfigRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as {
-      host?: string;
-      port?: number;
-      username?: string;
-      password?: string;
-      tls_mode?: string;
-      from_address?: string;
-      from_name?: string;
-      enabled?: boolean;
-    };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      host: "string", port: "number", username: "string|null", password: "string|null",
+      tls_mode: "string", from_address: "string", from_name: "string|null", enabled: "boolean",
+    }) as { host?: string; port?: number; username?: string; password?: string; tls_mode?: string; from_address?: string; from_name?: string; enabled?: boolean };
     const saved = await saveSmtpSettings(
       requireAuthConfigDb(store),
       authConfigDeps(env),
@@ -218,7 +208,7 @@ export function registerAdminAuthConfigRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as { to?: string };
+    const body = assertBodyFields(await readJsonBodyLenient(c), { to: "string" }) as { to?: string };
     // Test mail goes ONLY to the admin's own address — the
     // endpoint must never become an open mail relay.
     const to = (body.to ?? principal.user.email).trim().toLowerCase();

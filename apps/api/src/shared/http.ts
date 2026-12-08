@@ -98,7 +98,19 @@ export function applyListPage<T>(items: T[], limit: number, page: number): T[] {
 }
 
 export function parseTimestampSort(params: URLSearchParams, field: string): "desc" | "asc" {
-  return params.get("sort") === `${field}:asc` ? "asc" : "desc";
+  const raw = params.get("sort");
+  if (raw === null || raw === "") return "desc";
+  if (raw === `${field}:asc`) return "asc";
+  if (raw === `${field}:desc`) return "desc";
+  throw new AppError("VALIDATION_ERROR", `Invalid sort '${raw}'. Use sort=${field}:asc or sort=${field}:desc.`, 422);
+}
+
+/** Validate an enum query filter: absent/empty -> null, unknown -> 422. */
+export function parseEnumFilter<T extends string>(params: URLSearchParams, name: string, allowed: readonly T[]): T | null {
+  const raw = params.get(name);
+  if (raw === null || raw === "") return null;
+  if ((allowed as readonly string[]).includes(raw)) return raw as T;
+  throw new AppError("VALIDATION_ERROR", `Invalid ${name} '${raw}'. Allowed: ${allowed.join(", ")}.`, 422);
 }
 
 export function sortByTimestamp<T extends { id: string }>(
@@ -206,6 +218,47 @@ export function parseJsonText(text: string): unknown {
   }
 }
 
+/** H2: a JSON body must be a plain object — null/array/scalar is 422, never a downstream TypeError 500. */
+export function requireObjectBody(body: unknown): Record<string, unknown> {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object.", 422);
+  }
+  return body as Record<string, unknown>;
+}
+
+export type BodyFieldSpec =
+  | "string" | "number" | "boolean" | "string[]" | "object" | "array"
+  | "string|null" | "number|null" | "boolean|null";
+
+/**
+ * H2 shared body-shape guard: every listed field, when present, must
+ * have the declared type (null only where the spec allows it).
+ * Wrong-typed fields are 422 at the route instead of a raw 500 from
+ * `.trim()`/`.map()` deep in a service.
+ */
+export function assertBodyFields(body: unknown, spec: Record<string, BodyFieldSpec>): Record<string, unknown> {
+  const obj = requireObjectBody(body);
+  for (const [field, kind] of Object.entries(spec)) {
+    const value = obj[field];
+    if (value === undefined) continue;
+    const nullable = kind.endsWith("|null");
+    const base = nullable ? kind.slice(0, -5) : kind;
+    if (value === null) {
+      if (nullable) continue;
+      throw new AppError("VALIDATION_ERROR", `${field} must be a ${base}.`, 422);
+    }
+    const ok =
+      base === "string" ? typeof value === "string" :
+      base === "number" ? typeof value === "number" && Number.isFinite(value) :
+      base === "boolean" ? typeof value === "boolean" :
+      base === "string[]" ? Array.isArray(value) && value.every((v) => typeof v === "string") :
+      base === "array" ? Array.isArray(value) :
+      typeof value === "object" && !Array.isArray(value);
+    if (!ok) throw new AppError("VALIDATION_ERROR", `${field} must be a ${kind}.`, 422);
+  }
+  return obj;
+}
+
 export async function readJsonBody(c: Context<AppEnv>): Promise<any> {
   const text = await readCappedText(c.req.raw);
   if (text.trim() === "") {
@@ -215,16 +268,21 @@ export async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400,
     );
   }
-  return parseJsonText(text);
+  return requireObjectBody(parseJsonText(text));
 }
 
 export async function readJsonBodyLenient(c: Context<AppEnv>): Promise<any> {
+  const text = await readCappedText(c.req.raw);
+  if (text.trim() === "") return {};
+  let parsed: unknown;
   try {
-    return await readJsonBody(c);
-  } catch (error) {
-    if (error instanceof AppError && error.code === "PAYLOAD_TOO_LARGE") throw error;
+    parsed = JSON.parse(text);
+  } catch {
     return {};
   }
+  // Lenient about missing/malformed JSON, strict about shape: a
+  // well-formed non-object body is a client error (422), not "no body".
+  return requireObjectBody(parsed);
 }
 
 export async function readCappedMultipartFormData(
@@ -263,7 +321,12 @@ export async function readCappedMultipartFormData(
     headers: req.headers,
     body: merged,
   });
-  return rebuilt.formData();
+  try {
+    return await rebuilt.formData();
+  } catch {
+    // M5: malformed multipart is a client error, never a raw 500.
+    throw new AppError("VALIDATION_ERROR", "Request body is not valid multipart form data.", 400);
+  }
 }
 
 export function getClientIp(req: Request): string {

@@ -64,7 +64,10 @@ export const CreateCustomerSchema = v
     // Migration 0011: website was collected by the UI but had no column
     // and no schema field — valibot silently stripped it (data loss).
     // It is a real stored field now.
-    website: v.string().trim().max(200).nullable().optional(),
+    website: v.string().trim().max(200).refine(
+        (val) => !/^[a-z][a-z0-9+.-]*:/i.test(val) || /^https?:\/\//i.test(val),
+        "Website must be an http(s) URL or a bare domain."
+      ).nullable().optional(),
     country_code: v.string().trim().min(2).max(2).default("BD"),
     notes: v.string().trim().max(2000).nullable().optional(),
     // SPA H-02: one-request customer create — the body may carry an
@@ -250,7 +253,10 @@ export const UpdateCustomerSchema = v.object({
   whatsapp: v.string().trim().min(6).max(40).nullable().optional(),
   company_name: v.string().trim().max(200).nullable().optional(),
   // Migration 0011 (ADR-0009 decision 11): website is a stored field.
-  website: v.string().trim().max(200).nullable().optional(),
+  website: v.string().trim().max(200).refine(
+        (val) => !/^[a-z][a-z0-9+.-]*:/i.test(val) || /^https?:\/\//i.test(val),
+        "Website must be an http(s) URL or a bare domain."
+      ).nullable().optional(),
   country_code: v.string().trim().min(2).max(2).optional(),
   status: v.enum(CUSTOMER_STATUSES).optional(),
   notes: v.string().trim().max(2000).nullable().optional(),

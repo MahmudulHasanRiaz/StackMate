@@ -83,7 +83,10 @@ function parseTimestampSort(
   query: Record<string, string | undefined>,
   field: string
 ): "desc" | "asc" {
-  return query.sort === `${field}:asc` ? "asc" : "desc";
+  const raw = query.sort;
+  if (raw === undefined || raw === "" || raw === `${field}:desc`) return "desc";
+  if (raw === `${field}:asc`) return "asc";
+  throw new AppError("VALIDATION_ERROR", `Invalid sort '${raw}'. Use sort=${field}:asc or sort=${field}:desc.`, 422);
 }
 
 function sortByTimestamp<T extends { id: string }>(
@@ -146,8 +149,9 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  let parsedBody: unknown;
   try {
-    return JSON.parse(text);
+    parsedBody = JSON.parse(text);
   } catch {
     throw new AppError(
       "VALIDATION_ERROR",
@@ -155,6 +159,10 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  if (parsedBody === null || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+    throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object.", 422);
+  }
+  return parsedBody;
 }
 
 // A-04: dispatcher-level idempotency (see app.ts runIdempotentCommand

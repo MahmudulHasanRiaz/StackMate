@@ -320,7 +320,7 @@ describe("E-01 CAPI drain wiring", () => {
     assert.equal(outbox.attempt_count, 1);
   });
 
-  it("Meta 4xx rejection → retrying, never recorded delivered", async () => {
+  it("Meta 4xx rejection → terminal dead-letter (Round B), never recorded delivered", async () => {
     const site = seedSiteWithDomain("test.example.com");
     seedMetaGroup(site.id);
     const trackId = seedTrackingEvent({
@@ -351,14 +351,15 @@ describe("E-01 CAPI drain wiring", () => {
     });
 
     assert.equal(calls.length, 1);
-    assert.equal(result.retrying, 1);
+    assert.equal(result.retrying, 0);
+    assert.equal(result.dead_lettered, 1);
     assert.equal(result.delivered, 0);
     assert.equal(result.simulated, 0);
     assert.equal(result.skipped, 0);
     const outbox = store.state.outbox_events.find(
       (e) => e.payload.tracking_event_id === trackId
     )!;
-    assert.equal(outbox.status as string, "pending");
+    assert.equal(outbox.status as string, "dead_letter");
     assert.equal(outbox.attempt_count, 1);
     // E-01 diagnostic fix: the recorded error must carry Meta's REAL
     // detail (HTTP status + message + fbtrace), not bare CAPI_rejected.
@@ -367,11 +368,11 @@ describe("E-01 CAPI drain wiring", () => {
       "CAPI_rejected (HTTP 400: Meta error 190: Invalid OAuth access token) [fbtrace: trace-400]"
     );
     const track = store.state.tracking_events.find((t) => t.id === trackId)!;
-    assert.equal(track.status as string, "queued");
+    assert.equal(track.status as string, "rejected");
     assert.equal(track.delivered_at, null);
   });
 
-  it("Meta 2xx but 0 events received → rejected with HTTP status + message + fbtrace", async () => {
+  it("Meta 2xx but 0 events received → terminal rejected with HTTP status + message + fbtrace", async () => {
     const site = seedSiteWithDomain("test.example.com");
     seedMetaGroup(site.id);
     const trackId = seedTrackingEvent({
@@ -399,12 +400,13 @@ describe("E-01 CAPI drain wiring", () => {
     });
 
     assert.equal(calls.length, 1);
-    assert.equal(result.retrying, 1);
+    assert.equal(result.retrying, 0);
+    assert.equal(result.dead_lettered, 1);
     assert.equal(result.delivered, 0);
     const outbox = store.state.outbox_events.find(
       (e) => e.payload.tracking_event_id === trackId
     )!;
-    assert.equal(outbox.status as string, "pending");
+    assert.equal(outbox.status as string, "dead_letter");
     assert.equal(outbox.attempt_count, 1);
     // E-01 diagnostic fix: a 2xx that took 0 events is a rejection
     // whose cause must be visible — HTTP 200 + Meta's message +
@@ -414,7 +416,7 @@ describe("E-01 CAPI drain wiring", () => {
       "CAPI_rejected (HTTP 200: Meta accepted the request but received 0 events.) [fbtrace: trace-zero]"
     );
     const track = store.state.tracking_events.find((t) => t.id === trackId)!;
-    assert.equal(track.status as string, "queued");
+    assert.equal(track.status as string, "rejected");
     assert.equal(track.delivered_at, null);
   });
 

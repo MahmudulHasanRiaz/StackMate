@@ -476,15 +476,15 @@ export const typeDefs = /* GraphQL */ `
     currency_code: String!
     total_products: Int!
     active_products: Int!
-    total_customers: Int!
+    total_customers: Int
     total_orders: Int
     paid_orders: Int
     pending_payment_submissions: Int
     upcoming_renewals: Int!
     panels: DashboardPanels!
     active_subscriptions: Int!
-    active_licenses: Int!
-    expired_or_revoked_licenses: Int!
+    active_licenses: Int
+    expired_or_revoked_licenses: Int
     verified_revenue_minor: MinorUnits
     pending_outbox_events: Int!
     range: OverviewRange

@@ -17,6 +17,7 @@ import {
 import type { AppEnv } from "../../types/context.ts";
 import type { StackMateDataStore } from "../../platform/db/store.ts";
 import { AppError } from "../../shared/errors.ts";
+import { runIdempotentCommandWithStore } from "../../shared/idempotency.ts";
 import {
   decryptSecretAtRest,
   encryptSecretAtRest,
@@ -92,8 +93,9 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  let parsedBody: unknown;
   try {
-    return JSON.parse(text);
+    parsedBody = JSON.parse(text);
   } catch {
     throw new AppError(
       "VALIDATION_ERROR",
@@ -101,114 +103,12 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  if (parsedBody === null || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+    throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object.", 422);
+  }
+  return parsedBody;
 }
 
-// A-04: dispatcher-level idempotency (see app.ts runIdempotentCommand
-// header for the reserve → execute → complete protocol). Copied
-// verbatim, store passed explicitly instead of closed over.
-
-async function runIdempotentCommand<T>(
-  store: StackMateDataStore,
-  options: {
-    scope: string;
-    key: string | null | undefined;
-    payload: unknown;
-    statusCode: number;
-    fn: () => Promise<T>;
-    redactForStore?: (body: T) => unknown;
-    reissueOnReplay?: (storedBody: unknown) => Promise<T> | T;
-  }
-): Promise<{ status: number; body: T; replayed: boolean }> {
-  const rawKey = options.key?.trim() ?? "";
-  if (rawKey === "") {
-    return { status: options.statusCode, body: await options.fn(), replayed: false };
-  }
-  if (rawKey.length < 8 || rawKey.length > 128) {
-    throw new AppError(
-      "VALIDATION_ERROR",
-      "Idempotency-Key header must be between 8 and 128 characters.",
-      400
-    );
-  }
-  const requestHash = sha256Hex(JSON.stringify(options.payload ?? {}));
-  const nowIso = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-  const findRecord = (state: typeof store.state) =>
-    state.idempotency_records.find(
-      (r) => r.scope_key === options.scope && r.idempotency_key === rawKey
-    );
-  const reserved = await store.withTransaction((state) => {
-    const existing = findRecord(state);
-    if (existing) {
-      if (existing.request_hash !== requestHash) {
-        throw new AppError(
-          "IDEMPOTENCY_KEY_REUSED",
-          "Idempotency-Key was already used with a different request payload.",
-          409
-        );
-      }
-      if (existing.status === "processing") {
-        throw new AppError(
-          "IDEMPOTENCY_IN_PROGRESS",
-          "A request with this Idempotency-Key is currently processing.",
-          409
-        );
-      }
-      if (existing.status === "failed") {
-        existing.status = "processing";
-        existing.response_body = null;
-        return { replay: false as const };
-      }
-      return {
-        replay: true as const,
-        body: existing.response_body,
-        status: existing.response_status,
-      };
-    }
-    state.idempotency_records.push({
-      id: randomUUID(),
-      scope_key: options.scope,
-      idempotency_key: rawKey,
-      request_hash: requestHash,
-      status: "processing",
-      response_status: options.statusCode,
-      response_body: null,
-      expires_at: expiresAt,
-      created_at: nowIso,
-    });
-    return { replay: false as const };
-  });
-  if (reserved.replay) {
-    const body = options.reissueOnReplay
-      ? await options.reissueOnReplay(reserved.body)
-      : (reserved.body as T);
-    return { status: reserved.status, body, replayed: true };
-  }
-  let body: T;
-  try {
-    body = await options.fn();
-  } catch (error) {
-    await store
-      .withTransaction((state) => {
-        const rec = findRecord(state);
-        if (rec && rec.status === "processing") rec.status = "failed";
-      })
-      .catch(() => {});
-    throw error;
-  }
-  const storedBody = options.redactForStore ? options.redactForStore(body) : body;
-  await store
-    .withTransaction((state) => {
-      const rec = findRecord(state);
-      if (rec) {
-        rec.status = "completed";
-        rec.response_status = options.statusCode;
-        rec.response_body = storedBody;
-      }
-    })
-    .catch(() => {});
-  return { status: options.statusCode, body, replayed: false };
-}
 
 export function registerAdminPaymentApprovalsRoutes(app: Hono<AppEnv>): void {
   app.post("/api/v1/admin/payment-submissions/:submissionId/approve", async (c) => {
@@ -226,7 +126,8 @@ export function registerAdminPaymentApprovalsRoutes(app: Hono<AppEnv>): void {
     // ENCRYPTED under the master key (same at-rest protection as
     // site credential secrets) and decrypted on replay.
     const submissionId = c.req.param("submissionId");
-    const approved = await runIdempotentCommand(store, {
+    const approved = await runIdempotentCommandWithStore(store, {
+      actorId: principal.user.id,
       scope: `admin_payment_approve:${submissionId}`,
       key: c.req.header("Idempotency-Key"),
       payload: body,
@@ -294,7 +195,8 @@ export function registerAdminPaymentApprovalsRoutes(app: Hono<AppEnv>): void {
     // response carries no secrets, so the stored body is used
     // as-is on replay).
     const submissionId = c.req.param("submissionId");
-    const rejected = await runIdempotentCommand(store, {
+    const rejected = await runIdempotentCommandWithStore(store, {
+      actorId: principal.user.id,
       scope: `admin_payment_reject:${submissionId}`,
       key: c.req.header("Idempotency-Key"),
       payload: body,
@@ -340,7 +242,8 @@ export function registerAdminPaymentApprovalsRoutes(app: Hono<AppEnv>): void {
     // a retried refund replays the first instead of refunding
     // twice. (assertStaffPermission here is swapped to the
     // audited variant by F-01 below.)
-    const created = await runIdempotentCommand(store, {
+    const created = await runIdempotentCommandWithStore(store, {
+      actorId: principal.user.id,
       scope: "admin_refund_create",
       key: c.req.header("Idempotency-Key"),
       payload: {

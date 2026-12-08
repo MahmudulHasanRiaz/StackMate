@@ -287,7 +287,7 @@ describe("Dashboard list ordering (deterministic, newest-first)", () => {
     for (const item of page2.items) assert.ok(!page1Ids.has(item.id));
   });
 
-  it("orders: sort=created_at:asc flips the order; unknown sort falls back to desc", async () => {
+  it("orders: sort=created_at:asc flips the order; unknown sort is 422 (Round B M3)", async () => {
     const asc = await list("/api/v1/admin/orders?limit=100&sort=created_at:asc");
     assert.equal(asc.total, 107);
     assert.equal(asc.items[0]!.id, "ord-001");
@@ -297,8 +297,8 @@ describe("Dashboard list ordering (deterministic, newest-first)", () => {
       ascPage2.items.map((o) => o.id),
       ["ord-101", "ord-102", "ord-103", "ord-104", "ord-105", "ord-tie-a", "ord-tie-b"],
     );
-    const bogus = await list("/api/v1/admin/orders?limit=100&sort=bogus");
-    assert.equal(bogus.items[0]!.id, "ord-tie-a", "unknown sort must fall back to newest-first");
+    const bogusRes = await apiRequest("/api/v1/admin/orders?limit=100&sort=bogus", { cookie: superCookie });
+    assert.equal(bogusRes.status, 422, "unknown sort must be rejected, not silently desc");
     const noSort = await list("/api/v1/admin/orders?limit=100");
     assert.equal(noSort.items[0]!.id, "ord-tie-a", "no sort param must default to newest-first");
   });

@@ -281,6 +281,14 @@ export const resolvers = {
         ctx.principal?.roles.includes("super_admin") ||
         ctx.principal?.permissions.includes("payments.read") ||
         false;
+      const canSeeCustomers =
+        ctx.principal?.roles.includes("super_admin") ||
+        ctx.principal?.permissions.includes("customers.read") ||
+        false;
+      const canSeeLicenses =
+        ctx.principal?.roles.includes("super_admin") ||
+        ctx.principal?.permissions.includes("licenses.read") ||
+        false;
       let range: { from: string; to: string } | null;
       try {
         const params = new URLSearchParams();
@@ -308,25 +316,25 @@ export const resolvers = {
       });
       const customerById = new Map(state.customers.map((c) => [c.id, c]));
       const panels = {
-        recent_orders: sortByTimestampDesc(state.orders)
+        recent_orders: !canSeeRevenue ? [] : sortByTimestampDesc(state.orders)
           .slice(0, 5)
           .map((o) => ({
             ...o,
-            customer: customerById.get(o.customer_id) ?? null,
+            customer: canSeeCustomers ? (customerById.get(o.customer_id) ?? null) : null,
             paid_amount_minor: computeOrderPaid(state, o.id),
             remaining_minor: computeOrderRemaining(state, o),
             created_date_display: formatDisplayDateDDMMYYYY(o.created_at, timeZone),
           })),
-        pending_submissions: [...pendingSubmissions]
+        pending_submissions: !canSeeRevenue ? [] : [...pendingSubmissions]
           .sort((a, b) => (a.submitted_at < b.submitted_at ? 1 : -1))
           .slice(0, 5)
           .map((s) => ({
             ...s,
-            customer: customerById.get(s.customer_id) ?? null,
+            customer: canSeeCustomers ? (customerById.get(s.customer_id) ?? null) : null,
             order_number:
               state.orders.find((o) => o.id === s.order_id)?.order_number ?? null,
           })),
-        expiring_licenses: [...state.licenses]
+        expiring_licenses: !canSeeLicenses ? [] : [...state.licenses]
           .filter((l) => {
             if (l.status !== "active") return false;
             const day = renewalDayOf(l.expires_at, timeZone);
@@ -342,7 +350,7 @@ export const resolvers = {
             const product = state.products.find((p) => p.id === l.product_id);
             return {
               ...safe,
-              customer_name: customer?.name ?? null,
+              customer_name: canSeeCustomers ? (customer?.name ?? null) : null,
               product_code: product?.code ?? null,
               product_name: product?.name ?? null,
               active_activations_count: l.activations.filter((a) => a.status === "active").length,
@@ -356,15 +364,15 @@ export const resolvers = {
         currency_code: ctx.env.DEFAULT_CURRENCY,
         total_products: state.products.length,
         active_products: state.products.filter((p) => p.status === "active").length,
-        total_customers: state.customers.length,
+        total_customers: canSeeCustomers ? state.customers.length : null,
         total_orders: canSeeRevenue ? ordersInRange.length : null,
         paid_orders: canSeeRevenue ? paidOrdersInRange.length : null,
         pending_payment_submissions: canSeeRevenue ? pendingSubmissions.length : null,
         upcoming_renewals: upcomingRenewals.length,
         panels,
         active_subscriptions: state.subscriptions.filter((s) => s.status === "active").length,
-        active_licenses: state.licenses.filter((l) => l.status === "active").length,
-        expired_or_revoked_licenses: state.licenses.filter(
+        active_licenses: canSeeLicenses ? state.licenses.filter((l) => l.status === "active").length : null,
+        expired_or_revoked_licenses: !canSeeLicenses ? null : state.licenses.filter(
           (l) => l.status === "expired" || l.status === "revoked",
         ).length,
         verified_revenue_minor: canSeeRevenue ? verifiedRevenueMinor : null,

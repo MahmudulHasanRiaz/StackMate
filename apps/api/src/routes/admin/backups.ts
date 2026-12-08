@@ -21,6 +21,7 @@ import { AppError } from "../../shared/errors.ts";
 import {
   jsonResponse,
   readCappedMultipartFormData,
+  assertBodyFields,
   readJsonBodyLenient,
 } from "../../shared/http.ts";
 import {
@@ -190,8 +191,13 @@ export function registerAdminBackupsRoutes(app: Hono<AppEnv>): void {
       "backups.manage",
       c.var.requestId
     );
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      enabled: "boolean", schedule_mode: "string", interval_minutes: "number",
+      frequency: "string", time_of_day: "string", weekday: "number",
+      retention_max_count: "number", encryption_enabled: "boolean",
+      encryption_password: "string|null",
+    });
     const db = requireBackupDb(c);
-    const body = (await readJsonBodyLenient(c)) as Record<string, unknown>;
     const settings = await saveBackupSettings(db, body, principal.user.id, encryptionOf(c));
     await auditBackupAction(
       db,
@@ -268,10 +274,9 @@ export function registerAdminBackupsRoutes(app: Hono<AppEnv>): void {
       "backups.manage",
       c.var.requestId
     );
-    const body = (await readJsonBodyLenient(c)) as {
-      confirm?: unknown;
-      password?: unknown;
-    };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      confirm: "string", password: "string|null",
+    }) as { confirm?: unknown; password?: unknown };
     requireRestoreConfirmation(body.confirm);
     const db = requireBackupDb(c);
     const backupId = c.req.param("backupId");

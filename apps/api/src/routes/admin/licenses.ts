@@ -70,11 +70,16 @@ function parseListQuery(query: Record<string, string | undefined>): {
   return { q, limit, page };
 }
 
-function parseTimestampSort(
-  query: Record<string, string | undefined>,
-  field: string
-): "desc" | "asc" {
-  return query.sort === `${field}:asc` ? "asc" : "desc";
+function parseLicenseSort(
+  query: Record<string, string | undefined>
+): { field: "created_at" | "expires_at"; direction: "desc" | "asc" } {
+  const raw = query.sort;
+  if (raw === undefined || raw === "") return { field: "created_at", direction: "desc" };
+  const m = /^(created_at|expires_at):(asc|desc)$/.exec(raw);
+  if (!m) {
+    throw new AppError("VALIDATION_ERROR", `Invalid sort '${raw}'. Use sort=created_at:asc|desc or sort=expires_at:asc|desc.`, 422);
+  }
+  return { field: m[1] as "created_at" | "expires_at", direction: m[2] as "asc" | "desc" };
 }
 
 // --- B-01 targeted license lists -------------------------------------------
@@ -229,6 +234,8 @@ export async function listLicenses(
     limit: number;
     page: number;
     sort?: "asc" | "desc";
+    sortField?: "created_at" | "expires_at";
+    expiringWithinDays?: number | null;
     customerId?: string | null;
   },
 ): Promise<LicenseListResult> {
@@ -253,13 +260,22 @@ function listLicensesInMemory(
     limit: number;
     page: number;
     sort?: "asc" | "desc";
+    sortField?: "created_at" | "expires_at";
+    expiringWithinDays?: number | null;
     customerId?: string | null;
   },
 ): LicenseListResult {
-  const { q, limit, page, sort = "desc", customerId } = params;
+  const { q, limit, page, sort = "desc", sortField = "created_at", expiringWithinDays = null, customerId } = params;
   const needle = q.toLowerCase();
   const filtered = state.licenses
     .filter((l) => (customerId ? l.customer_id === customerId : true))
+    .filter((l) => {
+      if (expiringWithinDays === null) return true;
+      if (!l.expires_at) return false;
+      const exp = new Date(l.expires_at).getTime();
+      const now = Date.now();
+      return exp > now && exp <= now + expiringWithinDays * 86400000;
+    })
     .filter(
       (l) =>
         includesQuery(l.license_number, needle) ||
@@ -272,7 +288,7 @@ function listLicensesInMemory(
           needle,
         ),
     );
-  const sorted = sortByTimestamp(filtered, "created_at", sort);
+  const sorted = sortByTimestamp(filtered, sortField, sort);
   const pageItems = applyPage(sorted, limit, page);
   const refs = new Map<string, LicenseListRef>();
   const items = pageItems.map((l) => {
@@ -297,11 +313,16 @@ async function listLicensesTargeted(
     limit: number;
     page: number;
     sort?: "asc" | "desc";
+    sortField?: "created_at" | "expires_at";
+    expiringWithinDays?: number | null;
     customerId?: string | null;
   },
 ): Promise<LicenseListResult> {
-  const { q, limit, page, sort = "desc", customerId } = params;
+  const { q, limit, page, sort = "desc", sortField = "created_at", expiringWithinDays = null, customerId } = params;
   const conditions: SQL[] = [];
+  if (expiringWithinDays !== null) {
+    conditions.push(sql`${licenses.expiresAt} > NOW() AND ${licenses.expiresAt} <= NOW() + (${expiringWithinDays} * INTERVAL '1 day')`);
+  }
   if (customerId) conditions.push(eq(licenses.customerId, customerId));
   if (q !== "") {
     const like = `%${escapeLikePattern(q)}%`;
@@ -320,10 +341,11 @@ async function listLicensesTargeted(
     .where(where);
   const total = Number(totalRows[0]?.value ?? 0);
 
+  const sortColumn = sortField === "expires_at" ? licenses.expiresAt : licenses.createdAt;
   const orderBy =
     sort === "asc"
-      ? [asc(licenses.createdAt), asc(licenses.id)]
-      : [desc(licenses.createdAt), asc(licenses.id)];
+      ? [sql`${sortColumn} ASC NULLS LAST`, asc(licenses.id)]
+      : [sql`${sortColumn} DESC NULLS LAST`, asc(licenses.id)];
   const rows = await db
     .select()
     .from(licenses)
@@ -652,8 +674,9 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  let parsedBody: unknown;
   try {
-    return JSON.parse(text);
+    parsedBody = JSON.parse(text);
   } catch {
     throw new AppError(
       "VALIDATION_ERROR",
@@ -661,6 +684,10 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  if (parsedBody === null || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+    throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object.", 422);
+  }
+  return parsedBody;
 }
 
 // Lenient variant for handlers that treat a missing/malformed body
@@ -670,7 +697,7 @@ async function readJsonBodyLenient(c: Context<AppEnv>): Promise<any> {
   try {
     return await readJsonBody(c);
   } catch (error) {
-    if (error instanceof AppError && error.code === "PAYLOAD_TOO_LARGE") throw error;
+    if (error instanceof AppError && (error.code === "PAYLOAD_TOO_LARGE" || error.statusCode === 422)) throw error;
     return {};
   }
 }
@@ -685,11 +712,22 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     // Never expose license_key_hash or raw keys in list responses (API Spec §12.3)
     const query = c.req.query();
     const { q, limit, page } = parseListQuery(query);
+    const licenseSort = parseLicenseSort(query);
+    let expiringWithinDays: number | null = null;
+    if (query.expiring_within_days !== undefined && query.expiring_within_days !== "") {
+      const n = Number(query.expiring_within_days);
+      if (!Number.isInteger(n) || n < 1 || n > 3650) {
+        throw new AppError("VALIDATION_ERROR", "expiring_within_days must be an integer between 1 and 3650.", 422);
+      }
+      expiringWithinDays = n;
+    }
     const { items, total, refs } = await listLicenses(store, {
       q,
       limit,
       page,
-      sort: parseTimestampSort(query, "created_at"),
+      sort: licenseSort.direction,
+      sortField: licenseSort.field,
+      expiringWithinDays,
     });
     return pagedCollectionTotal(
       c,
@@ -880,7 +918,8 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     // M-9: the mutation maps to its write permission at the
     // dispatcher (audited variant, so a denial is recorded).
     await assertStaffPermissionAudited(store, principal, "licenses.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as { reason?: string };
+    const body = (await readJsonBodyLenient(c)) as { reason?: unknown };
+    if (body.reason !== undefined && typeof body.reason !== "string") throw new AppError("VALIDATION_ERROR", "reason must be a string.", 422);
     const result = await deactivateLicenseActivationByAdmin(
       store,
       principal,
@@ -932,7 +971,8 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
       action === "revoke" ? "licenses.revoke" : "licenses.manage",
       requestId
     );
-    const body = (await readJsonBodyLenient(c)) as { reason?: string };
+    const body = (await readJsonBodyLenient(c)) as { reason?: unknown };
+    if (body.reason !== undefined && typeof body.reason !== "string") throw new AppError("VALIDATION_ERROR", "reason must be a string.", 422);
     const updated = await transitionLicenseStatusByAdmin(
       store,
       principal,

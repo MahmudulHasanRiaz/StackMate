@@ -43,6 +43,19 @@ export function onErrorHandler(err: Error, c: Context<AppEnv>): Response {
   }
   const headers = buildStandardHeaders(requestId, originHeader, trustedOrigins);
 
+  // H3: 500s are logged (structured, secret-redacted) — a raw 500
+  // must never be invisible in Worker logs.
+  const statusForLog = err instanceof AppError ? err.statusCode : err instanceof SchemaValidationError ? 422 : 500;
+  if (statusForLog >= 500) {
+    const safeMessage = String(err.message ?? "").slice(0, 300)
+      .replace(/(password|secret|token|authorization|api[_-]?key)\s*[:=]\s*\S+/gi, "$1=[redacted]");
+    console.error(JSON.stringify({
+      level: "error", event: "http_500", request_id: requestId,
+      method: c.req.method, path: c.req.path,
+      error_name: err.name, error_message: safeMessage,
+      code: err instanceof AppError ? err.code : "INTERNAL_ERROR",
+    }));
+  }
   if (err instanceof AppError) {
     return new Response(
       JSON.stringify(

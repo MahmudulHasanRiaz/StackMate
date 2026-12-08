@@ -24,7 +24,7 @@ import { createPublicCheckoutOrder } from "../../modules/commerce/service.ts";
 import { submitManualPaymentClaim, toPublicPaymentMethodDto, uploadPrivatePaymentEvidence } from "../../modules/payments/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
-import { jsonResponse, pagedCollectionResponse, parseListQuery, readJsonBody, getClientIp, extractBearerToken, driverDepsForRequest } from "../../shared/http.ts";
+import { assertBodyFields, jsonResponse, pagedCollectionResponse, parseListQuery, readJsonBody, getClientIp, extractBearerToken, driverDepsForRequest } from "../../shared/http.ts";
 export function registerPublicCheckoutRoutes(app: Hono<AppEnv>): void {
   app.post("/api/v1/public/sites/:siteKey/checkout/orders", async (c) => {
     const store = c.var.store;
@@ -183,11 +183,9 @@ export function registerPublicCheckoutRoutes(app: Hono<AppEnv>): void {
     const order = store.state.orders.find((o) => o.id === tokenClaims.oid);
     if (!order) throw new AppError("NOT_FOUND", "Order not found.", 404);
 
-    const body = (await readJsonBody(c)) as {
-      filename?: string;
-      content_type?: string;
-      content_base64?: string;
-    };
+    const body = assertBodyFields(await readJsonBody(c), {
+      filename: "string", content_type: "string", content_base64: "string",
+    }) as { filename?: string; content_type?: string; content_base64?: string };
     if (!body.filename || !body.content_type || !body.content_base64) {
       throw new AppError(
         "VALIDATION_ERROR",
@@ -195,7 +193,17 @@ export function registerPublicCheckoutRoutes(app: Hono<AppEnv>): void {
         422
       );
     }
+    // Upload cap + rate (Round B): 5 MB decoded max, 10 uploads
+    // per order per 10 minutes — evidence is a screenshot, not a
+    // file-hosting endpoint.
+    if (body.content_base64.length > Math.ceil((5 * 1024 * 1024 * 4) / 3) + 4) {
+      throw new AppError("PAYLOAD_TOO_LARGE", "Evidence file exceeds the 5 MB limit.", 413);
+    }
+    await store.checkRateLimit(`evidence-upload:${order.id}`, 10, 10 * 60_000);
     const bytes = new Uint8Array(Buffer.from(body.content_base64, "base64"));
+    if (bytes.byteLength > 5 * 1024 * 1024) {
+      throw new AppError("PAYLOAD_TOO_LARGE", "Evidence file exceeds the 5 MB limit.", 413);
+    }
     // Storage driver (PLAN §31): evidence lands on the selected
     // driver (R2 or Local); resolveStorageDriver fails closed in
     // staging/production when no real R2 bucket is configured.

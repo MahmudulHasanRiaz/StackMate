@@ -27,6 +27,19 @@ export function normalizePhoneE164(rawPhone?: string | null): string | null {
   return digits.startsWith("+") ? digits : `+${digits}`;
 }
 
+/** Website scheme guard: http(s) URL or bare domain only — never javascript:/data:. */
+export function normalizeCustomerWebsite(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  const value = raw.trim();
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^https?:\/\//i.test(value)) {
+    throw new AppError("VALIDATION_ERROR", "Website must be an http(s) URL or a bare domain.", 422);
+  }
+  if (/[\s<>"']/.test(value) || value.startsWith("//")) {
+    throw new AppError("VALIDATION_ERROR", "Website must be an http(s) URL or a bare domain.", 422);
+  }
+  return value;
+}
+
 export function createCustomerInTx(
   state: DatabaseState,
   input: {
@@ -61,7 +74,7 @@ export function createCustomerInTx(
     whatsapp: input.whatsapp ? input.whatsapp.trim() : null,
     credit_balance_minor: 0,
     company_name: input.company_name ? input.company_name.trim() : null,
-    website: input.website ? input.website.trim() : null,
+    website: normalizeCustomerWebsite(input.website),
     country_code: (input.country_code ?? "BD").toUpperCase(),
     status: "active",
     registration_source: input.registration_source,
@@ -202,7 +215,7 @@ export function resolveOrCreateCustomerInTx(
     // Migration 0011: fill a missing website from the incoming input,
     // same as whatsapp above — never overwrite an existing value.
     if (input.website && !customer.website) {
-      customer.website = input.website.trim();
+      customer.website = normalizeCustomerWebsite(input.website);
     }
     customer.updated_at = new Date().toISOString();
     return { customer, created: false };
@@ -254,7 +267,7 @@ export async function createCustomerByAdmin(
       phone: input.phone ?? null,
       whatsapp: input.whatsapp ?? null,
       company_name: input.company_name ?? null,
-      website: input.website ?? null,
+      website: normalizeCustomerWebsite(input.website),
       country_code: input.country_code,
       registration_source: "admin",
       notes: input.notes ?? null,
@@ -357,7 +370,7 @@ export async function updateCustomerByAdmin(
       changes.company_name = customer.company_name;
     }
     if (input.website !== undefined) {
-      customer.website = input.website ? input.website.trim() : null;
+      customer.website = normalizeCustomerWebsite(input.website);
       changes.website = customer.website;
     }
     if (input.country_code !== undefined) {

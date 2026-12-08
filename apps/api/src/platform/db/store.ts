@@ -690,6 +690,7 @@ export interface SiteCredentialRecord {
   scopes: string[];
   status: "active" | "rotated" | "revoked" | "expired";
   created_at: string;
+  expires_at?: string | null;
   revoked_at: string | null;
   last_used_at: string | null;
 }

@@ -78,6 +78,11 @@ function rateLimitBucketsFor(
   if (pathname.startsWith("/api/v1/integrations/")) {
     return [{ key: `integrations:${clientIp}`, maxRequests: 120 }];
   }
+  if (pathname === "/api/v1/graphql") {
+    if (!principal) return null;
+    if (principal.two_factor_setup_required) return null;
+    return [{ key: `graphql:${principal.user.id}:${clientIp}`, maxRequests: 600 }];
+  }
   if (pathname.startsWith("/api/v1/admin")) {
     if (!principal) return null;
     if (

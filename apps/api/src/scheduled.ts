@@ -38,8 +38,8 @@ import {
   CRON_JOB_BACKUP,
   CRON_JOB_OUTBOX_DRAIN,
   CRON_JOB_RENEWAL_SWEEP,
+  acquireCronLease,
   releaseCronLease,
-  tryAcquireCronLease,
 } from "./platform/cron-lease.ts";
 import {
   runScheduledBackupIfDue,
@@ -85,26 +85,26 @@ export async function runScheduledJobs(
   env: StackMateBindings
 ): Promise<ScheduledJobResult> {
   const leaseDb = (store as unknown as { drizzleDb?: unknown }).drizzleDb as
-    | Parameters<typeof tryAcquireCronLease>[0]
+    | Parameters<typeof acquireCronLease>[0]
     | undefined;
-  const acquireLease = async (jobKey: string): Promise<boolean> => {
-    if (!leaseDb) return true;
+  // Returns the lease id, "unguarded" (no DB — in-memory/test), or
+  // null when the job must be SKIPPED (live lease held, or the
+  // lease check itself failed — fail-closed, Round B).
+  const acquireLease = async (jobKey: string): Promise<string | null> => {
+    if (!leaseDb) return "unguarded";
     try {
-      return await tryAcquireCronLease(leaseDb, jobKey);
+      return await acquireCronLease(leaseDb, jobKey);
     } catch (err) {
-      // A lease-acquire DB failure must not kill the tick (the
-      // 2026-11-16 uncaught-exception pattern) — log loudly and run
-      // this job unguarded, as today.
       console.error(
-        `[stackmate-cron] lease acquire failed for '${jobKey}' — running unguarded`,
+        `[stackmate-cron] lease acquire failed for '${jobKey}' — skipping job this tick (fail-closed)`,
         err instanceof Error ? err.message : "unknown error"
       );
-      return true;
+      return null;
     }
   };
-  const releaseLease = async (jobKey: string, summary: unknown): Promise<void> => {
-    if (!leaseDb) return;
-    await releaseCronLease(leaseDb, jobKey, summary).catch((err) => {
+  const releaseLease = async (jobKey: string, summary: unknown, leaseId?: string | null): Promise<void> => {
+    if (!leaseDb || leaseId === "unguarded") return;
+    await releaseCronLease(leaseDb, jobKey, summary, leaseId).catch((err) => {
       console.error(
         `[stackmate-cron] failed to release '${jobKey}' lease`,
         err instanceof Error ? err.message : "unknown error"
@@ -128,7 +128,8 @@ export async function runScheduledJobs(
   // destination is terminal "skipped" (C-2 Option A).
   let drainResult: Awaited<ReturnType<typeof processTransactionalOutboxBatch>> | null =
     null;
-  if (await acquireLease(CRON_JOB_OUTBOX_DRAIN)) {
+  const drainLease = await acquireLease(CRON_JOB_OUTBOX_DRAIN);
+  if (drainLease !== null) {
     try {
       drainResult = await processTransactionalOutboxBatch(store, {
         encryptionKey: env.ENCRYPTION_KEY_V1,
@@ -139,7 +140,7 @@ export async function runScheduledJobs(
         capiDeliver: createCapiDeliver(env),
       });
     } finally {
-      await releaseLease(CRON_JOB_OUTBOX_DRAIN, drainResult ?? { skipped: false });
+      await releaseLease(CRON_JOB_OUTBOX_DRAIN, drainResult ?? { skipped: false }, drainLease);
     }
   } else {
     console.log(
@@ -152,7 +153,8 @@ export async function runScheduledJobs(
   // never throws (its report carries per-item errors); the reminder
   // sends below are best-effort and a failed send is NOT marked
   // sent, so the next minute's run retries it (send-first-then-mark).
-  if (await acquireLease(CRON_JOB_RENEWAL_SWEEP)) {
+  const sweepLease = await acquireLease(CRON_JOB_RENEWAL_SWEEP);
+  if (sweepLease !== null) {
     let sweepSummary: Record<string, unknown> = { skipped: false };
     try {
       const sweep = await runRenewalExpirySweep(store, {
@@ -221,7 +223,7 @@ export async function runScheduledJobs(
         sweep_error: err instanceof Error ? err.message : "unknown error",
       };
     } finally {
-      await releaseLease(CRON_JOB_RENEWAL_SWEEP, sweepSummary);
+      await releaseLease(CRON_JOB_RENEWAL_SWEEP, sweepSummary, sweepLease);
     }
   } else {
     console.log(
@@ -233,7 +235,8 @@ export async function runScheduledJobs(
   // cron checks the admin-configured schedule (daily/weekly, HH:MM
   // Asia/Dhaka) and runs at most one backup per slot. Independent
   // lease, never blocks the drain/sweep, never throws into the tick.
-  if (await acquireLease(CRON_JOB_BACKUP)) {
+  const backupLease = await acquireLease(CRON_JOB_BACKUP);
+  if (backupLease !== null) {
     let backupSummary: Record<string, unknown> = { skipped: false };
     try {
       const backupDb = (store as unknown as { drizzleDb?: unknown })
@@ -273,7 +276,7 @@ export async function runScheduledJobs(
         backup_error: err instanceof Error ? err.message : "unknown error",
       };
     } finally {
-      await releaseLease(CRON_JOB_BACKUP, backupSummary);
+      await releaseLease(CRON_JOB_BACKUP, backupSummary, backupLease);
     }
   }
 

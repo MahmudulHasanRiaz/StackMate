@@ -118,6 +118,7 @@ function computeOverview(
   env: StackMateBindings,
   canSeeRevenue: boolean,
   range: OverviewRange | null,
+  gates: { customers: boolean; licenses: boolean } = { customers: true, licenses: true },
 ) {
   const timeZone = env.DEFAULT_TIMEZONE;
   const inRange = (iso: string | null | undefined) =>
@@ -151,11 +152,11 @@ function computeOverview(
   });
   const customerById = new Map(state.customers.map((cu) => [cu.id, cu]));
   const panels = {
-    recent_orders: sortByTimestamp(state.orders, "created_at", "desc")
+    recent_orders: !canSeeRevenue ? [] : sortByTimestamp(state.orders, "created_at", "desc")
       .slice(0, 5)
       .map((o) => ({
         ...o,
-        customer: customerById.get(o.customer_id) ?? null,
+        customer: gates.customers ? (customerById.get(o.customer_id) ?? null) : null,
         paid_amount_minor: computeOrderPaid(state, o.id),
         remaining_minor: computeOrderRemaining(state, o),
         created_date_display: formatDisplayDateDDMMYYYY(
@@ -163,16 +164,16 @@ function computeOverview(
           env.DEFAULT_TIMEZONE
         ),
       })),
-    pending_submissions: [...pendingSubmissions]
+    pending_submissions: !canSeeRevenue ? [] : [...pendingSubmissions]
       .sort((a, b) => (a.submitted_at < b.submitted_at ? 1 : -1))
       .slice(0, 5)
       .map((s) => ({
         ...s,
-        customer: customerById.get(s.customer_id) ?? null,
+        customer: gates.customers ? (customerById.get(s.customer_id) ?? null) : null,
         order_number:
           state.orders.find((o) => o.id === s.order_id)?.order_number ?? null,
       })),
-    expiring_licenses: [...state.licenses]
+    expiring_licenses: !gates.licenses ? [] : [...state.licenses]
       .filter((l) => {
         if (l.status !== "active") return false;
         const day = renewalDayOf(l.expires_at, timeZone);
@@ -190,7 +191,7 @@ function computeOverview(
         const product = state.products.find((p) => p.id === l.product_id);
         return {
           ...safe,
-          customer_name: customer?.name ?? null,
+          customer_name: gates.customers ? (customer?.name ?? null) : null,
           product_code: product?.code ?? null,
           product_name: product?.name ?? null,
           active_activations_count: l.activations.filter((a) => a.status === "active")
@@ -206,7 +207,7 @@ function computeOverview(
     currency_code: env.DEFAULT_CURRENCY,
     total_products: state.products.length,
     active_products: state.products.filter((p) => p.status === "active").length,
-    total_customers: state.customers.length,
+    total_customers: gates.customers ? state.customers.length : null,
     // F-02: order/payment counts are finance data too — gated
     // on the same canSeeRevenue predicate as
     // verified_revenue_minor (null, not 0, when the caller
@@ -220,8 +221,8 @@ function computeOverview(
     panels,
     active_subscriptions: state.subscriptions.filter((s) => s.status === "active")
       .length,
-    active_licenses: state.licenses.filter((l) => l.status === "active").length,
-    expired_or_revoked_licenses: state.licenses.filter(
+    active_licenses: gates.licenses ? state.licenses.filter((l) => l.status === "active").length : null,
+    expired_or_revoked_licenses: !gates.licenses ? null : state.licenses.filter(
       (l) => l.status === "expired" || l.status === "revoked"
     ).length,
     verified_revenue_minor: canSeeRevenue ? verifiedRevenueMinor : null,
@@ -249,7 +250,10 @@ function computeOverview(
       principal.roles.includes("super_admin") ||
       principal.permissions.includes("payments.read");
     const range = parseOverviewRange(new URL(c.req.url).searchParams);
-    return ok(c, computeOverview(store.state, env, canSeeRevenue, range));
+    return ok(c, computeOverview(store.state, env, canSeeRevenue, range, {
+      customers: principal.roles.includes("super_admin") || principal.permissions.includes("customers.read"),
+      licenses: principal.roles.includes("super_admin") || principal.permissions.includes("licenses.read"),
+    }));
   });
 
   // OD-07 dashboard (PRD §18) — full dashboard surface in one call:
@@ -322,7 +326,10 @@ function computeOverview(
     };
     // Validate + compute BEFORE emitting anything: a bad filter is a
     // normal 400 JSON error, never a half-emitted stream.
-    const overview = computeOverview(store.state, env, canSeeMoney, range);
+    const overview = computeOverview(store.state, env, canSeeMoney, range, {
+      customers: principal.roles.includes("super_admin") || principal.permissions.includes("customers.read"),
+      licenses: principal.roles.includes("super_admin") || principal.permissions.includes("licenses.read"),
+    });
     const dashboard = computeDashboard(store.state, {
       range,
       productId: queryOrNull("productId"),

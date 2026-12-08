@@ -14,6 +14,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../types/context.ts";
 import { handleGraphQLRequest } from "../graphql/server.ts";
+import { createErrorEnvelope } from "../../../../packages/contracts/src/index.ts";
 
 export function registerGraphQLRoutes(app: Hono<AppEnv>): void {
   app.post("/api/v1/graphql", async (c) => {
@@ -21,11 +22,7 @@ export function registerGraphQLRoutes(app: Hono<AppEnv>): void {
     const requestId = c.var.requestId;
     if (!principal) {
       return c.json(
-        {
-          success: false,
-          error: { code: "UNAUTHORIZED", message: "Authentication required." },
-          meta: { request_id: requestId },
-        },
+        createErrorEnvelope("UNAUTHORIZED", "Authentication required.", requestId),
         401,
       );
     }

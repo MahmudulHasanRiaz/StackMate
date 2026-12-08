@@ -835,7 +835,13 @@ export async function assertHostnameResolvesToPublicIp(
     queryDnsOverHttps(host, "A"),
     queryDnsOverHttps(host, "AAAA"),
   ]);
-  const ips = [...a, ...aaaa]
+  // CNAME answers (type 5) name the target host; only A (1) /
+  // AAAA (28) answers are addresses to judge. DoH returns the
+  // target's A/AAAA alongside the CNAME, so filtering is safe.
+  const ips = [
+    ...a.filter((r) => r.type === 1),
+    ...aaaa.filter((r) => r.type === 28),
+  ]
     .map((r) => r.data.replace(/"/g, "").trim())
     .filter(Boolean);
   if (ips.length === 0) {
@@ -883,7 +889,12 @@ export async function fetchWithSsrfCheckedRedirects(
     if (res.status < 300 || res.status >= 400 || hop === MAX_DELIVERY_REDIRECTS) return res;
     const location = res.headers.get("location");
     if (!location) return res;
-    current = new URL(location, current).toString();
+    const next = new URL(location, current);
+    // Never re-POST a signed body cross-origin: a redirect to a
+    // different origin is returned as-is (delivery failure/retry),
+    // so the signature + payload cannot be relayed to a third party.
+    if (next.origin !== new URL(url).origin) return res;
+    current = next.toString();
   }
   throw new AppError("SSRF_BLOCKED", "Too many redirects.", 400);
 }
@@ -1149,6 +1160,15 @@ export function createCapiDeliver(
   };
 }
 
+/**
+ * Outbox claim lease: must exceed the worst batch. 25 events at
+ * concurrency 5 = 5 rounds; each event may fan out to several
+ * endpoints at ~10s fetch + DNS each. 15 minutes covers that with
+ * headroom; ownership checks below stop a zombie worker whose
+ * lease was reclaimed from overwriting the new owner's outcome.
+ */
+export const OUTBOX_CLAIM_LEASE_MS = 15 * 60 * 1000;
+
 export async function processTransactionalOutboxBatch(
   store: StackMateDataStore,
   options: {
@@ -1206,17 +1226,18 @@ export async function processTransactionalOutboxBatch(
   const drizzleStore = store as unknown as {
     claimOutboxEvents?: (
       batchSize: number,
-      workerId: string
+      workerId: string,
+      leaseMs?: number
     ) => Promise<OutboxEventRecord[]>;
   };
   let claimedEvents: OutboxEventRecord[];
   if (typeof drizzleStore.claimOutboxEvents === "function") {
-    claimedEvents = await drizzleStore.claimOutboxEvents(batchSize, workerId);
+    claimedEvents = await drizzleStore.claimOutboxEvents(batchSize, workerId, OUTBOX_CLAIM_LEASE_MS);
   } else {
     claimedEvents = await store.withTransaction((state) => {
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
-      const leaseUntilIso = new Date(nowMs + 60 * 1000).toISOString();
+      const leaseUntilIso = new Date(nowMs + OUTBOX_CLAIM_LEASE_MS).toISOString();
 
       const eligible = state.outbox_events
         .filter(
@@ -1277,7 +1298,7 @@ export async function processTransactionalOutboxBatch(
       // "delivered" (D-6, same as the webhook no-transport path).
       await store.withTransaction((state) => {
         const target = state.outbox_events.find((e) => e.id === ev.id);
-        if (target) {
+        if (target && target.locked_by === workerId) {
           markSimulated(target);
           target.locked_until = null;
           target.locked_by = null;
@@ -1301,7 +1322,7 @@ export async function processTransactionalOutboxBatch(
     }
     await store.withTransaction((state) => {
       const target = state.outbox_events.find((e) => e.id === ev.id);
-      if (target) {
+      if (target && target.locked_by === workerId) {
         target.status = "delivered";
         target.locked_until = null;
         target.locked_by = null;
@@ -1332,6 +1353,7 @@ export async function processTransactionalOutboxBatch(
     // destination (E-01, C-2 Option A) — terminal, never retried.
     let capiDelivered = false;
     let capiSkipped = false;
+    let capiRejected: string | null = null;
     let noSubscribers = false;
     const deliveries: DeliveryOutcome[] = [];
     try {
@@ -1371,6 +1393,11 @@ export async function processTransactionalOutboxBatch(
           const result = await options.capiDeliver({ pixelGroup, event: track, siteDomain });
           if (result.status === "skipped") {
             capiSkipped = true;
+          } else if (!result.delivered && result.status === "rejected") {
+            // Permanent rejection (bad token/pixel/payload, 0 events):
+            // terminal dead-letter, never retried. "failed"
+            // (429/5xx/network) stays retryable below.
+            capiRejected = `CAPI_rejected${result.error ?? ""}`;
           } else if (!result.delivered) {
             // E-01 diagnostic fix: append Meta's real error detail
             // (HTTP status + message + fbtrace, from
@@ -1402,6 +1429,14 @@ export async function processTransactionalOutboxBatch(
         if (endpoints.length === 0) noSubscribers = true;
 
         for (const ep of endpoints) {
+          // Per-endpoint delivery state: an endpoint that already
+          // received this event (recorded on a previous attempt) is
+          // never re-sent on retry.
+          const alreadyDelivered = store.state.webhook_deliveries.some(
+            (d) => d.webhook_endpoint_id === ep.id && d.event_id === ev.id &&
+              (d.status === "delivered" || d.status === "simulated")
+          );
+          if (alreadyDelivered) continue;
           await validateSafeExternalUrlAsync(ep.url, options.allowHttpLocal ?? false);
           const secret = decryptSecretAtRest(
             ep.secret_ciphertext,
@@ -1443,6 +1478,29 @@ export async function processTransactionalOutboxBatch(
             throw new Error(`HTTP_${res.status}`);
           }
           deliveries.push({ endpointId: ep.id, deliveryId, httpStatus: res.status });
+          // Record THIS endpoint's success before attempting the
+          // next one, so a later endpoint failure (or a crash)
+          // never causes a duplicate send to this endpoint.
+          await store.withTransaction((state) => {
+            const existingDeliv = state.webhook_deliveries.find(
+              (x) => x.webhook_endpoint_id === ep.id && x.delivery_id === deliveryId
+            );
+            const nowIso = new Date().toISOString();
+            if (existingDeliv) {
+              existingDeliv.attempt_count += 1;
+              existingDeliv.last_http_status = res.status;
+              if (simulated) { markSimulated(existingDeliv); existingDeliv.delivered_at = null; }
+              else { existingDeliv.status = "delivered"; existingDeliv.delivered_at = nowIso; }
+            } else {
+              const row = {
+                id: randomUUID(), webhook_endpoint_id: ep.id, event_id: ev.id,
+                delivery_id: deliveryId, status: "delivered" as const, attempt_count: 1,
+                last_http_status: res.status, delivered_at: nowIso as string | null,
+              };
+              if (simulated) { markSimulated(row); row.delivered_at = null; }
+              state.webhook_deliveries.push(row);
+            }
+          });
         }
       }
 
@@ -1451,7 +1509,7 @@ export async function processTransactionalOutboxBatch(
       // transaction per delivery row + one terminal transaction).
       const eventSimulated =
         ev.event_type === "tracking.meta_capi.dispatch"
-          ? !capiDelivered && !capiSkipped
+          ? !capiDelivered && !capiSkipped && !capiRejected
           : simulated;
       await store.withTransaction((state) => {
         if (ev.event_type === "tracking.meta_capi.dispatch") {
@@ -1459,7 +1517,10 @@ export async function processTransactionalOutboxBatch(
             (t) => t.id === ev.payload.tracking_event_id
           );
           if (track) {
-            if (capiDelivered) {
+            if (capiRejected) {
+              track.status = "rejected";
+              track.delivery_attempts += 1;
+            } else if (capiDelivered) {
               track.status = "processed";
               track.delivery_attempts += 1;
               track.delivered_at = new Date().toISOString();
@@ -1511,8 +1572,11 @@ export async function processTransactionalOutboxBatch(
         // skipped (no subscribed active endpoints — Q3 — or no Meta
         // destination for a CAPI event — E-01).
         const target = state.outbox_events.find((e) => e.id === ev.id);
-        if (target) {
-          if (noSubscribers || capiSkipped) target.status = "skipped";
+        if (target && target.locked_by === workerId) {
+          if (capiRejected) {
+            target.status = "dead_letter";
+            target.last_error_code = capiRejected;
+          } else if (noSubscribers || capiSkipped) target.status = "skipped";
           else if (eventSimulated) markSimulated(target);
           else target.status = "delivered";
           target.locked_until = null;
@@ -1541,6 +1605,7 @@ export async function processTransactionalOutboxBatch(
               : { event_type: ev.event_type },
         });
       });
+      if (capiRejected) return "dead_lettered";
       if (noSubscribers || capiSkipped) return "skipped";
       if (eventSimulated) return "simulated";
       return "delivered";
@@ -1553,7 +1618,7 @@ export async function processTransactionalOutboxBatch(
       let deadLettered = false;
       await store.withTransaction((state) => {
         const target = state.outbox_events.find((e) => e.id === ev.id);
-        if (!target) return;
+        if (!target || target.locked_by !== workerId) return;
         target.locked_until = null;
         target.locked_by = null;
         target.last_error_code = errorCode;

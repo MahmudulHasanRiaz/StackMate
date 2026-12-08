@@ -495,7 +495,7 @@ describe("audit batch B — email / cron lease / outbox drain", () => {
     assert.ok(maxInFlight > 1, `expected parallelism, max in-flight was ${maxInFlight}`);
   });
 
-  it("A-05: a missing scheduled_job_runs table fails OPEN (loud log, run allowed)", async () => {
+  it("Round B: a missing scheduled_job_runs table fails CLOSED (loud log, tick skipped)", async () => {
     const missingTableDb = {
       execute: async () => {
         throw Object.assign(new Error('relation "scheduled_job_runs" does not exist'), {
@@ -503,7 +503,7 @@ describe("audit batch B — email / cron lease / outbox drain", () => {
         });
       },
     };
-    assert.equal(await tryAcquireCronLease(missingTableDb, "test-job"), true);
+    assert.equal(await tryAcquireCronLease(missingTableDb, "test-job"), false);
     await releaseCronLease(missingTableDb, "test-job", { ok: true });
   });
 

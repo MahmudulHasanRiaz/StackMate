@@ -24,7 +24,7 @@ import { assertStaffPermissionAudited, type StaffPrincipal } from "../../modules
 import { appendAuditLog } from "../../modules/audit/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
-import { jsonResponse, readJsonBody, readJsonBodyLenient, driverDepsForRequest } from "../../shared/http.ts";
+import { assertBodyFields, jsonResponse, readJsonBody, readJsonBodyLenient, driverDepsForRequest } from "../../shared/http.ts";
 
 function requireGeneralSettingsDb(store: StackMateDataStore) {
   const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
@@ -86,13 +86,10 @@ export function registerAdminGeneralSettingsRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = (await readJsonBodyLenient(c)) as {
-      app_name?: string;
-      app_title?: string;
-      app_description?: string;
-      support_email?: string;
-      clear_favicon?: boolean;
-    };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      app_name: "string", app_title: "string", app_description: "string",
+      support_email: "string", clear_favicon: "boolean",
+    }) as { app_name?: string; app_title?: string; app_description?: string; support_email?: string; clear_favicon?: boolean };
     const saved = await saveGeneralSettings(requireGeneralSettingsDb(store), body);
     const changes: Record<string, unknown> = {};
     if (body.app_name !== undefined) changes.app_name = body.app_name.trim();
@@ -116,11 +113,9 @@ export function registerAdminGeneralSettingsRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = (await readJsonBody(c)) as {
-      filename?: string;
-      content_type?: string;
-      content_base64?: string;
-    };
+    const body = assertBodyFields(await readJsonBody(c), {
+      filename: "string", content_type: "string", content_base64: "string",
+    }) as { filename?: string; content_type?: string; content_base64?: string };
     if (!body.filename || !body.content_type || !body.content_base64) {
       throw new AppError(
         "VALIDATION_ERROR",

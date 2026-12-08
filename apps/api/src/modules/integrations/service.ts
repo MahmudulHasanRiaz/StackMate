@@ -278,12 +278,10 @@ export async function authenticateSignedServerRequest(
       throw new AppError("UNAUTHORIZED", "Active server signing credential not found.", 401);
     }
 
-    if (!cred.scopes.includes(input.requiredScope)) {
-      throw new AppError(
-        "FORBIDDEN",
-        `Credential lacks required scope '${input.requiredScope}'.`,
-        403
-      );
+    // Credential expiry is enforced (Round B) — an expired
+    // credential is unauthenticated, whatever its scopes say.
+    if (cred.expires_at && new Date(cred.expires_at).getTime() <= Date.now()) {
+      throw new AppError("UNAUTHORIZED", "Server signing credential has expired.", 401);
     }
 
     const sharedSecret = decryptSecretAtRest(
@@ -308,6 +306,16 @@ export async function authenticateSignedServerRequest(
       sharedSecret,
       { nowUnixSeconds: nowSec, maxSkewSeconds: 300 }
     );
+
+    // Scope is checked only AFTER the signature verifies, so an
+    // unauthenticated caller learns nothing about credential scopes.
+    if (!cred.scopes.includes(input.requiredScope)) {
+      throw new AppError(
+        "FORBIDDEN",
+        `Credential lacks required scope '${input.requiredScope}'.`,
+        403
+      );
+    }
 
     // Purge expired nonces and verify uniqueness (API Spec §7.3)
     const nowIso = new Date(nowSec * 1000).toISOString();

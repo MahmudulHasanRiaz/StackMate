@@ -36,6 +36,7 @@ import {
   testWebhookEndpointByAdmin,
   updateWebhookEndpoint,
 } from "../../modules/webhooks/service.ts";
+import { acquireCronLease, releaseCronLease, CRON_JOB_OUTBOX_DRAIN } from "../../platform/cron-lease.ts";
 
 // --- HTTP plumbing copied from app.ts handleRequest (closures there) ---
 
@@ -202,8 +203,9 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  let parsedBody: unknown;
   try {
-    return JSON.parse(text);
+    parsedBody = JSON.parse(text);
   } catch {
     throw new AppError(
       "VALIDATION_ERROR",
@@ -211,6 +213,10 @@ async function readJsonBody(c: Context<AppEnv>): Promise<any> {
       400
     );
   }
+  if (parsedBody === null || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+    throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object.", 422);
+  }
+  return parsedBody;
 }
 
 export function registerAdminWebhooksRoutes(app: Hono<AppEnv>): void {
@@ -410,6 +416,17 @@ export function registerAdminWebhooksRoutes(app: Hono<AppEnv>): void {
     const principal = requirePrincipal(c);
     const requestId = c.var.requestId;
     await assertStaffPermissionAudited(store, principal, "integrations.manage", requestId);
+    // Manual dispatch takes the same lease as the cron drain, so a
+    // manual + scheduled drain never process the same batch twice.
+    const leaseDb = (store as unknown as { drizzleDb?: Parameters<typeof acquireCronLease>[0] }).drizzleDb;
+    let leaseId: string | null = null;
+    if (leaseDb) {
+      leaseId = await acquireCronLease(leaseDb, CRON_JOB_OUTBOX_DRAIN).catch(() => null);
+      if (leaseId === null) {
+        throw new AppError("CONFLICT", "Outbox dispatch already in progress.", 409);
+      }
+    }
+    try {
     // C-2: pass the real transport — without it the dispatcher
     // runs simulated and records "simulated" (never "delivered").
     // E-01: pass capiDeliver too — without it Meta CAPI events stay
@@ -423,5 +440,10 @@ export function registerAdminWebhooksRoutes(app: Hono<AppEnv>): void {
       capiDeliver: createCapiDeliver(env),
     });
     return ok(c, summary);
+    } finally {
+      if (leaseDb && leaseId) {
+        await releaseCronLease(leaseDb, CRON_JOB_OUTBOX_DRAIN, { manual: true }, leaseId).catch(() => undefined);
+      }
+    }
   });
 }

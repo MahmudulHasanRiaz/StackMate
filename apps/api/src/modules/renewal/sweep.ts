@@ -203,6 +203,26 @@ function reminderFor(
 }
 
 /** Plan + apply the whole sweep inside one transaction; returns the report. */
+
+/** Catch-up grace: a reminder whose exact day was missed (cron
+ * down) still sends up to this many days late; sent_reminders
+ * dedupe makes repeats impossible. Only the most urgent matching
+ * offset sends, so an outage never bursts several reminders. */
+export const REMINDER_CATCHUP_GRACE_DAYS = 3;
+
+function pickDueOffset(offsets: number[], daysUntil: number): number | null {
+  const candidates = offsets.filter(
+    (o) => daysUntil <= o && daysUntil >= o - REMINDER_CATCHUP_GRACE_DAYS
+  );
+  return candidates.length ? Math.min(...candidates) : null;
+}
+function pickOverdueOffset(offsets: number[], daysOverdue: number): number | null {
+  const candidates = offsets.filter(
+    (o) => daysOverdue >= o && daysOverdue <= o + REMINDER_CATCHUP_GRACE_DAYS
+  );
+  return candidates.length ? Math.max(...candidates) : null;
+}
+
 export function planSweepInTx(
   state: DatabaseState,
   now: Date,
@@ -390,16 +410,18 @@ export function planSweepInTx(
     const remaining = inst.amount_minor - inst.paid_amount_minor;
     try {
       if (inst.due_date >= today) {
-        // Due reminders: today == due_date - offset.
-        for (const offset of settings.due_offsets_days) {
-          if (daysBetween(today, inst.due_date) === offset) {
+        // Due reminders: due_date - offset, with catch-up grace.
+        {
+          const daysUntil = daysBetween(today, inst.due_date);
+          const offset = pickDueOffset(settings.due_offsets_days, daysUntil);
+          if (offset !== null) {
             const r = reminderFor(
               indexes,
               "installment_due",
               inst.id,
               offset,
               order.customer_id,
-              `Payment due ${offset === 0 ? "today" : `in ${offset} day${offset === 1 ? "" : "s"}`} — Order ${order.order_number}`,
+              `Payment due ${daysUntil === 0 ? "today" : `in ${daysUntil} day${daysUntil === 1 ? "" : "s"}`} — Order ${order.order_number}`,
               `Hi,\n\nA payment of ${formatMinorForCurrency(remaining, order.currency_code)} for order ${order.order_number} (installment #${inst.installment_number}) is due on ${inst.due_date}.\n\nTotal order: ${formatMinorForCurrency(order.total_minor, order.currency_code)} · Paid so far: ${formatMinorForCurrency(indexes.paidByOrderId.get(order.id) ?? 0, order.currency_code)}.\n\n— StackMate`
             );
             if (r) planReminder(r);
@@ -407,9 +429,11 @@ export function planSweepInTx(
           }
         }
       } else if (settings.overdue_enabled) {
-        // Overdue reminders: today == due_date + offset.
-        for (const offset of settings.overdue_offsets_days) {
-          if (daysBetween(inst.due_date, today) === offset) {
+        // Overdue reminders: due_date + offset, with catch-up grace.
+        {
+          const daysOverdue = daysBetween(inst.due_date, today);
+          const offset = pickOverdueOffset(settings.overdue_offsets_days, daysOverdue);
+          if (offset !== null) {
             const r = reminderFor(
               indexes,
               "installment_overdue",
@@ -417,7 +441,7 @@ export function planSweepInTx(
               offset,
               order.customer_id,
               `Payment overdue — Order ${order.order_number}`,
-              `Hi,\n\nA payment of ${formatMinorForCurrency(remaining, order.currency_code)} for order ${order.order_number} (installment #${inst.installment_number}) was due on ${inst.due_date} and is now ${offset} day${offset === 1 ? "" : "s"} overdue. Please pay at your earliest convenience.\n\n— StackMate`
+              `Hi,\n\nA payment of ${formatMinorForCurrency(remaining, order.currency_code)} for order ${order.order_number} (installment #${inst.installment_number}) was due on ${inst.due_date} and is now ${daysOverdue} day${daysOverdue === 1 ? "" : "s"} overdue. Please pay at your earliest convenience.\n\n— StackMate`
             );
             if (r) planReminder(r);
             else if (!indexes.sentReminderKeys.has(`installment_overdue:${inst.id}:${offset}`) && !indexes.customersById.has(order.customer_id)) report.reminders_skipped_no_email += 1;
@@ -434,15 +458,17 @@ export function planSweepInTx(
     const periodEnd = sub.current_period_end ? isoDateOnlyInTimeZone(sub.current_period_end, timeZone) : null;
     if (!periodEnd) continue;
     try {
-      for (const offset of settings.due_offsets_days) {
-        if (daysBetween(today, periodEnd) === offset) {
+      {
+        const daysUntil = daysBetween(today, periodEnd);
+        const offset = pickDueOffset(settings.due_offsets_days, daysUntil);
+        if (offset !== null) {
           const r = reminderFor(
             indexes,
             "subscription_renewal",
             sub.id,
             offset,
             sub.customer_id,
-            `Renewal due ${offset === 0 ? "today" : `in ${offset} day${offset === 1 ? "" : "s"}`} — Subscription ${sub.subscription_number}`,
+            `Renewal due ${daysUntil === 0 ? "today" : `in ${daysUntil} day${daysUntil === 1 ? "" : "s"}`} — Subscription ${sub.subscription_number}`,
             `Hi,\n\nYour subscription ${sub.subscription_number} renews on ${periodEnd}. Your renewal invoice is ready — please pay before the renewal date to keep your license active without interruption.\n\n— StackMate`
           );
           if (r) planReminder(r);

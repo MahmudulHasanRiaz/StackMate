@@ -66,6 +66,9 @@ jobs:
       - name: Verify SQL migrations and Drizzle schema alignment
         run: node scripts/check-migrations.mjs
 
+      - name: Verify OpenAPI document is current
+        run: node scripts/check-openapi.mjs
+
       - name: Run static security and code lint checks
         run: pnpm run lint
 

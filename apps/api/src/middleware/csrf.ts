@@ -50,7 +50,8 @@ export function csrfGate(): MiddlewareHandler<AppEnv> {
     const isGatedPath =
       pathname === "/api/auth/sign-out" ||
       pathname === "/api/auth/change-password" ||
-      pathname.startsWith("/api/v1/admin");
+      pathname.startsWith("/api/v1/admin") ||
+      pathname === "/api/v1/graphql";
     if (!isGatedPath) {
       await next();
       return;
