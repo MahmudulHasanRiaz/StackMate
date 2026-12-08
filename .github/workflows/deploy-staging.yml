@@ -1,0 +1,213 @@
+name: Deploy Staging
+
+# Manual only. There is NO push trigger: the owner triggers this from
+# the Actions tab and approves it via the GitHub `staging` environment.
+# A staging deployment is complete only when this workflow and the
+# post-deployment live smoke checks succeed.
+#
+# Order (ADR-0002): verify -> migrations (direct STAGING Supabase URL,
+# NEVER Hyperdrive, NEVER Neon — dropped 2026-12-08) -> deploy API Worker
+# (env staging, with the admin SPA served as static assets from the
+# same Worker so relative /api calls and Better Auth cookies stay
+# same-origin) -> live smoke checks.
+#
+# Staging resources (verified live 2026-12-08, commerciansbd account):
+# - Supabase staging database, origin host
+#   db.wputqrlpwwxoiunnwves.supabase.co. Migrations use the DIRECT
+#   (session-mode, non-transaction-pooled) staging connection string.
+#   Neon was dropped by the owner (limits too small) — no staging
+#   resource may point at Neon again.
+# - Hyperdrive stackmate-supabase 9bf5dd1e18da462c86fb42a94a9b6e5f
+#   (caching disabled) pointing at the staging Supabase database;
+#   bound in apps/api/wrangler.jsonc under env.staging as
+#   HYPERDRIVE_NO_CACHE. There is NO HYPERDRIVE_CACHED binding.
+# - R2 bucket stackmate-private-assets.
+# Worker secrets (BETTER_AUTH_SECRET, ENCRYPTION_KEY_V1,
+# LICENSE_VERIFIER_SECRET, CHECKOUT_TOKEN_SECRET, BETTER_AUTH_URL,
+# TRUSTED_ORIGINS, APP_URL, API_URL) live on the Worker in the
+# Cloudflare dashboard, never in this file. BETTER_AUTH_URL /
+# TRUSTED_ORIGINS / APP_URL / API_URL must equal the deployed staging
+# Worker URL; the first deploy creates the Worker, after which those
+# secrets are set in the dashboard and the workflow is re-run.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "staging" to confirm this deploys to STAGING (never production)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Pre-Deployment Verification Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm staging deployment was explicitly typed
+        run: |
+          if [ "${{ inputs.confirm }}" != "staging" ]; then
+            echo 'Aborting: the confirm input must be exactly "staging".'
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # Exact version from the packageManager field in package.json.
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Node version from .nvmrc (26.14.0).
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Run repository, migration, lint, typecheck, test, and build gates
+        # pnpm test here runs unit tests only (no DATABASE_URL, so the
+        # Postgres integration suite skips cleanly). The integration
+        # suite runs, unskipped, in CI on the same commit.
+        run: |
+          pnpm run validate:repo
+          pnpm run db:check
+          pnpm run lint
+          pnpm run typecheck
+          pnpm test
+          pnpm run build
+
+  migrate-staging:
+    name: Apply Forward-Only PostgreSQL Migrations (Direct Staging Supabase URL)
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Guard STAGING_DIRECT_DATABASE_URL (must be set, direct Supabase, never Hyperdrive, never Neon)
+        # Migrations use the DIRECT staging Supabase connection, NEVER
+        # Hyperdrive (Hyperdrive transaction pooling breaks DDL
+        # advisory locks), NEVER the Supabase transaction pooler
+        # (port 6543), and NEVER Neon (dropped 2026-12-08). The
+        # migrate runner itself also fails closed when the URL is
+        # unset or points at Neon; this guard additionally rejects a
+        # Hyperdrive/Neon/transaction-pooler URL pasted into the
+        # secret by mistake. The secret value is never printed.
+        env:
+          STAGING_DIRECT_DATABASE_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+        run: |
+          if [ -z "$STAGING_DIRECT_DATABASE_URL" ]; then
+            echo "ERROR: secrets.STAGING_DIRECT_DATABASE_URL is not set. Add the direct (session-mode) staging Supabase connection string to the staging environment secrets."
+            exit 1
+          fi
+          case "$STAGING_DIRECT_DATABASE_URL" in
+            *[Hh]yperdrive*)
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL looks like a Hyperdrive URL. Migrations must use the direct Supabase connection string, never Hyperdrive."
+              exit 1
+              ;;
+          esac
+          case "$STAGING_DIRECT_DATABASE_URL" in
+            *neon.tech*)
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL points at Neon, which was dropped 2026-12-08. Update the secret to the direct staging Supabase connection string."
+              exit 1
+              ;;
+            *:6543/*|*:6543\?*)
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL uses the Supabase transaction pooler (port 6543). Migrations need the direct/session-mode connection for advisory locks."
+              exit 1
+              ;;
+            *supabase.co*|*pooler.supabase.com*)
+              ;;
+            *)
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL does not look like a Supabase connection string. Refusing to migrate an unknown database from the staging workflow."
+              exit 1
+              ;;
+          esac
+          echo "STAGING_DIRECT_DATABASE_URL is set, is a Supabase URL, and is not a Hyperdrive/Neon/transaction-pooler URL."
+
+      - name: Verify migration journal and SQL checksums
+        run: pnpm run db:check
+
+      - name: Execute forward-only SQL migrations against STAGING_DIRECT_DATABASE_URL
+        # scripts/migrate.mjs: advisory-locked, checksum-verified,
+        # transactional per migration; fails closed on checksum
+        # mismatch or SQL error. Reads DATABASE_MIGRATION_URL first,
+        # then DATABASE_URL. No destructive down-migrations exist.
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+        run: pnpm run db:migrate:deploy
+
+  deploy-api-staging:
+    name: Deploy Cloudflare Worker API (staging env) + Admin SPA assets
+    needs: migrate-staging
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build API bundle and Admin SPA
+        run: pnpm run build
+
+      - name: Deploy Worker API (staging env) to Cloudflare
+        # --env staging selects apps/api/wrangler.jsonc env.staging:
+        # Worker name stackmate-api-staging, staging Hyperdrive
+        # bindings, R2 bucket, and the admin SPA served as static
+        # assets from ../../apps/admin/dist (built by the step above).
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm --filter @stackmate/api exec wrangler deploy --env staging
+
+      - name: Guard deployed staging API URL variable
+        run: |
+          if [ -z "${{ vars.STACKMATE_STAGING_API_URL }}" ]; then
+            echo "ERROR: vars.STACKMATE_STAGING_API_URL is not set. Set the deployed staging API base URL (e.g. https://stackmate-api-staging.<subdomain>.workers.dev) as a staging environment variable."
+            exit 1
+          fi
+
+      - name: Live smoke check against the deployed staging API
+        run: curl -fsS "${{ vars.STACKMATE_STAGING_API_URL }}/api/v1/health"
+
+      - name: Live smoke check against the deployed staging Admin SPA
+        # Same origin as the API (Worker static assets).
+        run: curl -fsS "${{ vars.STACKMATE_STAGING_API_URL }}"
