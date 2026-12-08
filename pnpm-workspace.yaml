@@ -2,3 +2,35 @@ packages:
   - "apps/*"
   - "packages/*"
   - "db"
+
+# pnpm 11 defaults minimumReleaseAge to 1440 (24h). These 12 exact
+# versions were registry-verified in Batch A (2026-12-08), installed
+# and CI-green under pnpm 10, and were published 2026-12-07 — inside
+# the 24h window when pnpm 11 landed. Version-pinned exclusions only:
+# future releases of these packages still go through the gate.
+minimumReleaseAgeExclude:
+  - "@better-auth/core@1.7.30"
+  - "@better-auth/drizzle-adapter@1.7.30"
+  - "@better-auth/kysely-adapter@1.7.30"
+  - "@better-auth/memory-adapter@1.7.30"
+  - "@better-auth/mongo-adapter@1.7.30"
+  - "@better-auth/prisma-adapter@1.7.30"
+  - "@better-auth/telemetry@1.7.30"
+  - "@cloudflare/workers-types@5.20261205.1"
+  - "@cloudflare/workers-utils@0.62.0"
+  - "better-auth@1.7.30"
+  - "miniflare@5.20261203.0-beta"
+  - "wrangler@4.171.1"
+minimumReleaseAgeExcludePrune: true
+
+# pnpm 11 defaults strictDepBuilds to true: any dependency with an
+# unreviewed build script fails the install (ERR_PNPM_IGNORED_BUILDS).
+# Audit (2026-12-08): esbuild's postinstall only fetches the platform
+# binary, already provided by the @esbuild/linux-x64 optional dep
+# (vite/vitest run without it); workerd's postinstall only fetches the
+# binary, already shipped in the workerd package. Both scripts were
+# already skipped under pnpm 10 with all gates green, so both are
+# explicitly denied — behavior unchanged, error silenced.
+allowBuilds:
+  esbuild: false
+  workerd: false
