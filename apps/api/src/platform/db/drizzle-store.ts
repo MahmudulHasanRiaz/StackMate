@@ -3876,7 +3876,7 @@ async function loadStateInternalImpl(
         activation_limit_snapshot: reqNum(it, "activation_limit_snapshot", "order_items"),
         quantity: reqNum(it, "quantity", "order_items"),
         unit_amount_minor: reqNum(it, "unit_amount_minor", "order_items"),
-        setup_fee_minor: num(it, "setup_fee_minor") ?? undefined,
+        ...(num(it, "setup_fee_minor") !== undefined ? { setup_fee_minor: num(it, "setup_fee_minor")! } : {}),
         line_subtotal_minor: reqNum(it, "line_subtotal_minor", "order_items"),
         line_discount_minor: reqNum(it, "line_discount_minor", "order_items"),
         line_tax_minor: reqNum(it, "line_tax_minor", "order_items"),
@@ -4186,7 +4186,7 @@ async function loadStateInternalImpl(
       amount_minor: reqNum(row, "amount_minor", "payment_transactions"),
       currency_code: reqStr(row, "currency_code", "payment_transactions"),
       credit_applied_minor: num(row, "credit_applied_minor") ?? 0,
-      applied_to_order_minor: num(row, "applied_to_order_minor") ?? undefined,
+      ...(num(row, "applied_to_order_minor") !== undefined ? { applied_to_order_minor: num(row, "applied_to_order_minor")! } : {}),
       status: asEnum(
         str(row, "status"),
         ["succeeded", "pending", "failed", "partially_refunded", "refunded"] as const,
@@ -4234,8 +4234,8 @@ async function loadStateInternalImpl(
     payment_transaction_id: reqStr(row, "payment_transaction_id", "payment_refunds"),
     amount_minor: reqNum(row, "amount_minor", "payment_refunds"),
     currency_code: reqStr(row, "currency_code", "payment_refunds"),
-    from_order_minor: num(row, "from_order_minor") ?? undefined,
-    from_credit_minor: num(row, "from_credit_minor") ?? undefined,
+    ...(num(row, "from_order_minor") !== undefined ? { from_order_minor: num(row, "from_order_minor")! } : {}),
+    ...(num(row, "from_credit_minor") !== undefined ? { from_credit_minor: num(row, "from_credit_minor")! } : {}),
     status: asEnum(
       str(row, "status"),
       ["requested", "pending", "succeeded", "failed", "cancelled"] as const,

@@ -274,6 +274,16 @@ export function minorToMajorNumber(
  * weights fall back to equal weights (fully-discounted lines still
  * attribute their order total once, never once per product).
  */
+/** Exact major-unit string for an input field (no float round-trip). */
+export function minorToMajorString(amountMinor: number, currencyCode: string): string {
+  const meta = getCurrencyMeta(currencyCode);
+  const negative = amountMinor < 0;
+  const digits = String(Math.abs(amountMinor));
+  if (meta.exponent === 0) return `${negative ? "-" : ""}${digits}`;
+  const padded = digits.padStart(meta.exponent + 1, "0");
+  return `${negative ? "-" : ""}${padded.slice(0, -meta.exponent)}.${padded.slice(-meta.exponent)}`;
+}
+
 export function allocateMinorByWeights(
   totalMinor: number,
   weights: readonly number[],

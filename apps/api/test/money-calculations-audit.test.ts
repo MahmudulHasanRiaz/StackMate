@@ -33,7 +33,6 @@ import { computeProfitLoss } from "../src/modules/analytics/pnl.ts";
 import { planSweepInTx } from "../src/modules/renewal/sweep.ts";
 import { issueLicenseForOrderItemInTx } from "../src/modules/licensing/service.ts";
 import { typeDefs } from "../src/graphql/schema.ts";
-// @ts-expect-error new export in this round
 import { addBillingIntervalInTimeZone, minorToMajorNumber } from "../../../packages/contracts/src/index.ts";
 
 const APPROVE = { licenseVerifierSecret: "test-secret", requestId: "test:money" };
