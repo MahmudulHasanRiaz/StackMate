@@ -41,7 +41,7 @@
  * ~line 218). Until then it is undefined and the UI shows NO
  * verification state rather than inventing one.
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   KeyRound,
@@ -70,6 +70,7 @@ import {
   Skeleton,
   StatusBadge,
   Tabs,
+  tabPanelProps,
   Textarea,
   useConfirm,
   GroupField,
@@ -346,7 +347,8 @@ const createRole = useAdminMutation<Role, { key: string; name: string; descripti
   const rolePermissionsLocked = editingRole?.is_system ?? false;
 
   /* ---- Invitation dialog state ---- */
-  const [inviteDialog, setInviteDialog] = useState(false);
+  const [inviteDialog, setInviteDialog] = useState(() => rawSearch.invite === "1"); // QuickNav ?invite=1
+  useEffect(() => { if (rawSearch.invite === "1") setInviteDialog(true); }, [rawSearch.invite]);
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRoles, setInviteRoles] = useState<string[]>([]);
@@ -769,13 +771,13 @@ const revokeInvitation = useAdminMutation<
 
   return (
     <section aria-labelledby="staff-heading">
-      <PageHeader
+      <PageHeader headingId="staff-heading"
         breadcrumb={[{ label: "Staff & Roles" }]}
         title="Staff & Roles"
         help="Staff users, roles, and invitations"
         action={headerAction}
       />
-      <Tabs
+      <Tabs idPrefix="staff-tabs"
         tabs={[
           { key: "users", label: "Users" },
           { key: "roles", label: "Roles" },
@@ -785,6 +787,7 @@ const revokeInvitation = useAdminMutation<
         onChange={(key) => setTab(key as TabKey)}
       />
 
+      <div {...tabPanelProps("staff-tabs", tab)}>
       {tab === "users" ? (
         <ListTable<StaffUser>
           columns={userColumns}
@@ -937,6 +940,7 @@ const revokeInvitation = useAdminMutation<
       ) : null}
 
       {/* ---- Create / edit role dialog ---- */}
+      </div>
       <Dialog
         open={roleDialog !== null}
         onClose={() => setRoleDialog(null)}
@@ -1345,7 +1349,7 @@ export function StaffUserDetailSection({ id }: { id: string }) {
 
   return (
     <section aria-labelledby="staff-user-heading">
-      <PageHeader
+      <PageHeader headingId="staff-user-heading"
         breadcrumb={[
           { label: "Staff & Roles", href: "/staff" },
           { label: user ? user.name : id },

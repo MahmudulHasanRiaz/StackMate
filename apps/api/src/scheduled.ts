@@ -38,6 +38,7 @@ import {
   CRON_JOB_BACKUP,
   CRON_JOB_OUTBOX_DRAIN,
   CRON_JOB_RENEWAL_SWEEP,
+  CRON_JOB_RETENTION,
   acquireCronLease,
   releaseCronLease,
 } from "./platform/cron-lease.ts";
@@ -277,6 +278,47 @@ export async function runScheduledJobs(
       };
     } finally {
       await releaseLease(CRON_JOB_BACKUP, backupSummary, backupLease);
+    }
+  }
+
+  // Round C H4 retention pruning: config-gated (RETENTION_*_DAYS,
+  // default off), terminal rows only, bounded batches. Also runs the
+  // expiry cleanup (sessions/nonces/idempotency/rate-limit) which
+  // previously had no cron caller. Independent lease, never throws.
+  const retentionLease = await acquireLease(CRON_JOB_RETENTION);
+  if (retentionLease !== null) {
+    let retentionSummary: Record<string, unknown> = { skipped: false };
+    try {
+      const storeWithPrune = store as unknown as {
+        pruneRetentionRows?: (c: Record<string, number>) => Promise<Record<string, number>>;
+        cleanupExpiredRows?: () => Promise<Record<string, number>>;
+      };
+      const days = (v: string | undefined): number => {
+        const n = Number(v ?? 0);
+        return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      };
+      const pruned = storeWithPrune.pruneRetentionRows
+        ? await storeWithPrune.pruneRetentionRows({
+            trackingDays: days(env.RETENTION_TRACKING_DAYS),
+            webhookDays: days(env.RETENTION_WEBHOOK_DAYS),
+            outboxDays: days(env.RETENTION_OUTBOX_DAYS),
+            licenseEventsDays: days(env.RETENTION_LICENSE_EVENTS_DAYS),
+          })
+        : {};
+      const expired = storeWithPrune.cleanupExpiredRows
+        ? await storeWithPrune.cleanupExpiredRows()
+        : {};
+      retentionSummary = { pruned, expired };
+    } catch (err) {
+      console.error(
+        "[stackmate-cron] retention pruning failed",
+        err instanceof Error ? err.message : "unknown error"
+      );
+      retentionSummary = {
+        retention_error: err instanceof Error ? err.message : "unknown error",
+      };
+    } finally {
+      await releaseLease(CRON_JOB_RETENTION, retentionSummary, retentionLease);
     }
   }
 

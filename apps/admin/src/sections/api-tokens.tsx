@@ -344,7 +344,7 @@ export function ApiTokensSection() {
 
   return (
     <section aria-labelledby="api-tokens-heading">
-      <PageHeader
+      <PageHeader headingId="api-tokens-heading"
         breadcrumb={[{ label: "Settings" }, { label: "API Tokens" }]}
         title="API Tokens"
         help="Scoped bearer tokens for external API clients — a token grants exactly the scopes it was created with, never staff management or token management"

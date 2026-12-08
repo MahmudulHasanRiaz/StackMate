@@ -19,7 +19,7 @@ import { type StackMateBindings } from "../../env.ts";
 import { and } from "drizzle-orm";
 import { StackMateDataStore } from "../../platform/db/store.ts";
 import { buildTestEmail } from "../../modules/email/service.ts";
-import { loadAuthConfig, saveOAuthProvider, saveSmtpSettings, saveTwoFactorPolicy, toAuthConfigView, type ResolvedAuthConfig } from "../../modules/auth-config/service.ts";
+import { loadAuthConfig, resolveSmtpTestSettings, saveOAuthProvider, saveSmtpSettings, saveTwoFactorPolicy, toAuthConfigView, type ResolvedAuthConfig } from "../../modules/auth-config/service.ts";
 import { AppError } from "../../shared/errors.ts";
 import { assertStaffPermissionAudited, type StaffPrincipal } from "../../modules/identity/service.ts";
 import { appendAuditLog } from "../../modules/audit/service.ts";
@@ -208,7 +208,11 @@ export function registerAdminAuthConfigRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const body = assertBodyFields(await readJsonBodyLenient(c), { to: "string" }) as { to?: string };
+    const body = assertBodyFields(await readJsonBodyLenient(c), {
+      to: "string", host: "string", port: "number", username: "string|null",
+      password: "string|null", tls_mode: "string", from_address: "string",
+      from_name: "string|null", enabled: "boolean",
+    }) as { to?: string; host?: string; port?: number; username?: string; password?: string; tls_mode?: string; from_address?: string; from_name?: string; enabled?: boolean };
     // Test mail goes ONLY to the admin's own address — the
     // endpoint must never become an open mail relay.
     const to = (body.to ?? principal.user.email).trim().toLowerCase();
@@ -219,9 +223,19 @@ export function registerAdminAuthConfigRoutes(app: Hono<AppEnv>): void {
         422
       );
     }
+    // Round C: test the FORM values (unsaved) — blank password
+    // keeps the stored one; nothing is persisted.
+    const testSettings = await resolveSmtpTestSettings(
+      requireAuthConfigDb(store), authConfigDeps(env), body,
+    );
     const result = await sendEmailViaSmtp(store, env, {
       to,
       ...buildTestEmail(),
+    }, testSettings);
+    await auditAuthConfigChange(store, principal, requestId, "auth.smtp.test", {
+      host: testSettings.host, port: testSettings.port,
+      tls_mode: testSettings.tls_mode, from_address: testSettings.from_address,
+      enabled: testSettings.enabled, sent: result.sent,
     });
     if (!result.sent) {
       throw new AppError(

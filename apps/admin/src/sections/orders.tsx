@@ -437,7 +437,7 @@ export function OrdersSection() {
 
   return (
     <section aria-labelledby="orders-heading">
-      <PageHeader
+      <PageHeader headingId="orders-heading"
         breadcrumb={[{ label: "Commerce" }, { label: "Orders & Invoices" }]}
         title="Orders & Invoices"
         help="Orders placed through admin, website, API, or import"
@@ -589,7 +589,7 @@ export function OrderDetailSection({ id }: { id: string }) {
       }));
     return (
       <section aria-labelledby="order-heading">
-        <PageHeader
+        <PageHeader headingId="order-heading"
           breadcrumb={[{ label: "Orders", href: "/orders" }, { label: "…" }]}
           title="Order"
         />
@@ -631,7 +631,7 @@ export function OrderDetailSection({ id }: { id: string }) {
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="order-heading">
-        <PageHeader
+        <PageHeader headingId="order-heading"
           breadcrumb={[{ label: "Orders", href: "/orders" }, { label: "Order" }]}
           title="Order"
         />
@@ -742,7 +742,7 @@ export function OrderDetailSection({ id }: { id: string }) {
 
   return (
     <section aria-labelledby="order-heading">
-      <PageHeader
+      <PageHeader headingId="order-heading"
         breadcrumb={[{ label: "Orders", href: "/orders" }, { label: order.order_number }]}
         title={`Order ${order.order_number}`}
         subtitle={`${order.public_reference} · ${humanizeType(order.source)}${order.site_name ? ` · ${order.site_name}` : ""}`}
@@ -1907,6 +1907,8 @@ function CreateOrderWizard({
         next.discount = "Discount must be 0 or more (minor units).";
       if (!Number.isInteger(taxMinor) || taxMinor < 0)
         next.tax = "Tax must be 0 or more (minor units).";
+      if (Number.isInteger(discountMinor) && discountMinor > unitAmount * qty + setupFeeMinor)
+        next.discount = "Discount cannot exceed the line subtotal.";
       setItemErrors(next);
       return Object.keys(next).length === 0;
     }

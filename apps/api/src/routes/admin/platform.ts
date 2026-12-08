@@ -29,6 +29,7 @@ import {
   resolveStorageDriver,
   type DriverDeps,
 } from "../../platform/storage/driver.ts";
+import { sql } from "drizzle-orm";
 import { sendTrackingTestEvent } from "../../modules/tracking/service.ts";
 // --- HTTP plumbing copied from app.ts handleRequest (closures there) ---
 
@@ -265,42 +266,83 @@ export function registerAdminPlatformRoutes(app: Hono<AppEnv>): void {
     const store = c.var.store;
     const principal = requirePrincipal(c);
     const requestId = c.var.requestId;
-    // L-6: read-only roles hold tracking.read (migration 0016).
     await assertStaffPermissionAudited(store, principal, "tracking.read", requestId);
     const query = c.req.query();
-    const { limit, page } = parseListQuery(query);
-    // E-19: dedup flag on every row. Duplicates are never stored
-    // (ingest returns the first-seen row instead of inserting a
-    // second one), so a stored row is first-seen unless another
-    // row shares (site, event_name, event_id) with an earlier
-    // created_at — derived here, so the flag stays truthful if
-    // duplicates ever do get stored.
+    const { q, limit, page } = parseListQuery(query);
+    // Round C HIGH4: q + status are server-side filters (SPA sent
+    // them; API ignored them and the SPA filtered only the page).
+    const statusFilter = query.status;
+    const cursorParam = query.cursor ?? null;
+    const escapeLike = (v: string): string =>
+      v.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+
+    const db = (store as unknown as { drizzleDb?: { execute: (q: unknown) => Promise<{ rows?: Array<Record<string, unknown>> }> } }).drizzleDb;
+    if (db) {
+      const conditions = [sql`TRUE`];
+      if (statusFilter) conditions.push(sql`e.status = ${statusFilter}`);
+      if (q) {
+        const like = `%${escapeLike(q)}%`;
+        conditions.push(sql`(e.event_name ILIKE ${like} OR e.event_id ILIKE ${like} OR e.status ILIKE ${like} OR e.event_source_url ILIKE ${like} OR e.integrated_site_id::text ILIKE ${like} OR e.order_id::text ILIKE ${like})`);
+      }
+      const where = sql.join(conditions, sql` AND `);
+      let cursorCondition = sql``;
+      if (cursorParam !== null && cursorParam !== "") {
+        let decoded: { created_at: string; id: string };
+        try { decoded = decodeCursor(cursorParam); }
+        catch { throw new AppError("VALIDATION_ERROR", "Malformed pagination cursor.", 400); }
+        cursorCondition = sql` AND (e.created_at, e.id) < (${decoded.created_at}::timestamptz, ${decoded.id}::uuid)`;
+      }
+      const offset = cursorParam !== null ? 0 : (page - 1) * limit;
+      const [rowsRes, countRes] = await Promise.all([
+        db.execute(sql`SELECT e.*,
+            EXISTS (SELECT 1 FROM tracking_events earlier
+                     WHERE earlier.integrated_site_id = e.integrated_site_id
+                       AND earlier.event_name = e.event_name
+                       AND earlier.event_id = e.event_id
+                       AND (earlier.created_at, earlier.id) < (e.created_at, e.id)) AS deduplicated
+          FROM tracking_events e
+          WHERE ${where}${cursorCondition}
+          ORDER BY e.created_at DESC, e.id DESC
+          LIMIT ${limit + 1} OFFSET ${offset}`),
+        db.execute(sql`SELECT count(*)::int AS value FROM tracking_events e WHERE ${where}`),
+      ]);
+      const rows = rowsRes.rows ?? [];
+      const hasMore = rows.length > limit;
+      const items = (hasMore ? rows.slice(0, limit) : rows).map((r) => ({
+        ...r,
+        event_time: r.event_time instanceof Date ? r.event_time.toISOString() : r.event_time,
+        created_at: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+        delivered_at: r.delivered_at instanceof Date ? r.delivered_at.toISOString() : (r.delivered_at ?? null),
+      }));
+      const last = items[items.length - 1] as { created_at?: string; id?: string } | undefined;
+      const nextCursor = hasMore && last?.created_at && last?.id
+        ? encodeCursor({ created_at: last.created_at, id: last.id }) : null;
+      return collection(c, items, nextCursor, 200, Number(countRes.rows?.[0]?.value ?? 0));
+    }
+
     const firstSeenByKey = new Map<string, { created_at: string; id: string }>();
     for (const e of store.state.tracking_events) {
       const key = `${e.integrated_site_id}|${e.event_name}|${e.event_id}`;
       const prev = firstSeenByKey.get(key);
-      if (
-        !prev ||
-        e.created_at < prev.created_at ||
-        (e.created_at === prev.created_at && e.id < prev.id)
-      ) {
+      if (!prev || e.created_at < prev.created_at || (e.created_at === prev.created_at && e.id < prev.id)) {
         firstSeenByKey.set(key, { created_at: e.created_at, id: e.id });
       }
     }
-    const items = store.state.tracking_events.map((e) => ({
-      ...e,
-      deduplicated:
-        firstSeenByKey.get(`${e.integrated_site_id}|${e.event_name}|${e.event_id}`)
-          ?.id !== e.id,
-    }));
-    // B-05: cursor pagination (?cursor=) — see audit-logs.
-    const cursorParam = query.cursor ?? null;
+    const items = sortNewestFirst(
+      store.state.tracking_events
+        .filter((e) => (!statusFilter ? true : e.status === statusFilter))
+        .filter((e) =>
+          includesQuery(e.event_name, q) || includesQuery(e.event_id, q) ||
+          includesQuery(e.status, q) || includesQuery(e.event_source_url, q) ||
+          includesQuery(e.integrated_site_id, q) || includesQuery(e.order_id, q))
+        .map((e) => ({
+          ...e,
+          deduplicated:
+            firstSeenByKey.get(`${e.integrated_site_id}|${e.event_name}|${e.event_id}`)?.id !== e.id,
+        }))
+    );
     if (cursorParam !== null) {
-      const { page: cursorPage, nextCursor } = applyCursorPage(
-        sortNewestFirst(items),
-        limit,
-        cursorParam
-      );
+      const { page: cursorPage, nextCursor } = applyCursorPage(items, limit, cursorParam);
       return collection(c, cursorPage, nextCursor, 200, items.length);
     }
     return pagedCollection(c, items, limit, page);

@@ -20,6 +20,34 @@ const journalPath = join(migrationsDir, "meta", "_journal.json");
 const journal = JSON.parse(await readFile(journalPath, "utf8"));
 const migrations = [];
 
+// Append-only enforcement (Audit Round C M9): journal must be a
+// strictly increasing, duplicate-free append log. A migration may
+// only ever be ADDED at the end — never inserted, reordered, or
+// renumbered (applied-checksum + DB-ahead checks below enforce the
+// same rule against the live database).
+{
+  const seen = new Set();
+  let prevIdx = -1;
+  let prevWhen = -1;
+  for (const entry of journal.entries) {
+    if (typeof entry.idx !== "number" || entry.idx <= prevIdx) {
+      console.error(`ERROR: migration journal idx must strictly increase (bad entry: ${entry.tag}). Migrations are append-only.`);
+      process.exit(1);
+    }
+    if (typeof entry.when === "number" && entry.when <= prevWhen) {
+      console.error(`ERROR: migration journal when must strictly increase (bad entry: ${entry.tag}). Migrations are append-only.`);
+      process.exit(1);
+    }
+    if (seen.has(entry.tag)) {
+      console.error(`ERROR: duplicate migration journal tag: ${entry.tag}`);
+      process.exit(1);
+    }
+    seen.add(entry.tag);
+    prevIdx = entry.idx;
+    if (typeof entry.when === "number") prevWhen = entry.when;
+  }
+}
+
 for (const entry of journal.entries) {
   const filePath = join(migrationsDir, `${entry.tag}.sql`);
   const sql = await readFile(filePath, "utf8");
@@ -72,8 +100,24 @@ const { Client } = pgModule.default ?? pgModule;
 const client = new Client({ connectionString });
 const ADVISORY_LOCK_ID = "849201746291045";
 
+// Lock/statement timeouts (M9): a migration must never wait forever
+// on a lock or run unbounded. Defaults are generous (index builds on
+// hot tables); operators may override via env for a known-large DB.
+const lockTimeoutMs = Number(process.env.MIGRATION_LOCK_TIMEOUT_MS ?? 30_000);
+const statementTimeoutMs = Number(process.env.MIGRATION_STATEMENT_TIMEOUT_MS ?? 600_000);
+for (const [name, value] of [["MIGRATION_LOCK_TIMEOUT_MS", lockTimeoutMs], ["MIGRATION_STATEMENT_TIMEOUT_MS", statementTimeoutMs]]) {
+  if (!Number.isInteger(value) || value < 1000) {
+    console.error(`ERROR: ${name} must be an integer >= 1000 (milliseconds).`);
+    process.exit(1);
+  }
+}
+
+let connected = false;
 try {
   await client.connect();
+  connected = true;
+  await client.query(`SET lock_timeout = ${lockTimeoutMs}`);
+  await client.query(`SET statement_timeout = ${statementTimeoutMs}`);
   const lockRes = await client.query(`SELECT pg_try_advisory_lock(${ADVISORY_LOCK_ID}) AS acquired`);
   if (!lockRes.rows[0]?.acquired) {
     throw new Error("Could not acquire PostgreSQL migration advisory lock; another migration is in progress.");
@@ -91,6 +135,33 @@ try {
   const appliedRes = await client.query(`SELECT "tag", "checksum" FROM "__stackmate_migrations" ORDER BY "id" ASC`);
   const appliedMap = new Map(appliedRes.rows.map((r) => [r.tag, r.checksum]));
 
+  // Append-only vs the live DB (M9): an applied tag missing from the
+  // journal means the database is AHEAD of this code (or a migration
+  // was deleted) — fail closed instead of silently ignoring it. A
+  // pending migration whose idx is below the highest applied idx was
+  // inserted into history — also fail closed.
+  const journalTags = new Set(migrations.map((m) => m.tag));
+  const unknownApplied = [...appliedMap.keys()].filter((tag) => !journalTags.has(tag));
+  if (unknownApplied.length > 0) {
+    throw new Error(
+      `CRITICAL: database has applied migration(s) not in this journal: ${unknownApplied.join(", ")}. ` +
+      `The database is ahead of this code or a migration file was deleted. Refusing to migrate.`
+    );
+  }
+  const maxAppliedIdx = Math.max(
+    -1,
+    ...migrations.filter((m) => appliedMap.has(m.tag)).map((m) => m.idx)
+  );
+  const insertedIntoHistory = migrations.filter(
+    (m) => !appliedMap.has(m.tag) && m.idx < maxAppliedIdx
+  );
+  if (insertedIntoHistory.length > 0) {
+    throw new Error(
+      `CRITICAL: pending migration(s) ${insertedIntoHistory.map((m) => m.tag).join(", ")} sit below already-applied idx ${maxAppliedIdx}. ` +
+      `Migrations are append-only; add new work as a new migration at the end.`
+    );
+  }
+
   for (const m of migrations) {
     const existingChecksum = appliedMap.get(m.tag);
     if (existingChecksum) {
@@ -105,6 +176,8 @@ try {
 
     console.log(`Applying migration: ${m.tag}...`);
     await client.query("BEGIN");
+    await client.query(`SET LOCAL lock_timeout = ${lockTimeoutMs}`);
+    await client.query(`SET LOCAL statement_timeout = ${statementTimeoutMs}`);
     try {
       await client.query(m.sql);
       await client.query(
@@ -121,6 +194,8 @@ try {
 
   console.log("All pending database migrations applied successfully.");
 } finally {
-  await client.query(`SELECT pg_advisory_unlock(${ADVISORY_LOCK_ID})`).catch(() => {});
+  if (connected) {
+    await client.query(`SELECT pg_advisory_unlock(${ADVISORY_LOCK_ID})`).catch(() => {});
+  }
   await client.end().catch(() => {});
 }

@@ -252,7 +252,7 @@ export function LeadsSection() {
 
   return (
     <section aria-labelledby="leads-heading">
-      <PageHeader
+      <PageHeader headingId="leads-heading"
         breadcrumb={[{ label: "Commerce" }, { label: "Leads" }]}
         title="Leads"
         help="People who showed interest on a connected website or were added by staff"
@@ -585,7 +585,7 @@ const assignMutation = useAdminMutation<LeadDetailDto, Record<string, unknown>>(
   if (query.isPending) {
     return (
       <section aria-labelledby="lead-heading">
-        <PageHeader
+        <PageHeader headingId="lead-heading"
           breadcrumb={[{ label: "Leads", href: "/leads" }, { label: "…" }]}
           title="Lead"
         />
@@ -597,7 +597,7 @@ const assignMutation = useAdminMutation<LeadDetailDto, Record<string, unknown>>(
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="lead-heading">
-        <PageHeader
+        <PageHeader headingId="lead-heading"
           breadcrumb={[{ label: "Leads", href: "/leads" }, { label: "Lead" }]}
           title="Lead"
         />
@@ -646,7 +646,7 @@ const assignMutation = useAdminMutation<LeadDetailDto, Record<string, unknown>>(
 
   return (
     <section aria-labelledby="lead-heading">
-      <PageHeader
+      <PageHeader headingId="lead-heading"
         breadcrumb={[{ label: "Leads", href: "/leads" }, { label: lead.lead_number }]}
         title={lead.name}
         subtitle={`${lead.lead_number} · ${humanizeType(lead.status)}`}

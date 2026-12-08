@@ -363,58 +363,90 @@ function transactionOf(row: typeof paymentTransactions.$inferSelect): PaymentTra
 }
 
 /**
- * Customer-detail payments tab: { submissions, transactions } for
- * the customer's orders (same shape as the old in-memory handler).
- * Not paged, like the old handler.
+ * Customer-detail payments tab: submissions page + transactions for
+ * that page, with true totals. q matches status/reference/sender.
  */
 export async function listCustomerPayments(
   source: ListSource,
   customerId: string,
+  params: { q?: string; limit?: number; page?: number } = {},
 ): Promise<{
   submissions: PaymentSubmissionRecord[];
   transactions: PaymentTransactionRecord[];
+  submissions_total: number;
+  transactions_total: number;
+  total: number;
 }> {
+  const q = (params.q ?? "").toLowerCase();
+  const limit = params.limit ?? 25;
+  const page = params.page ?? 1;
   const db = drizzleDbOf(source);
   if (!db) {
-    // Pre-B-01 route logic, verbatim: submissions for the customer's
-    // orders (state order), transactions for those submissions (state
-    // order). Not paged, like the old handler.
     const state = (source as StackMateDataStore).state;
     const orderIds = new Set(
       state.orders.filter((o) => o.customer_id === customerId).map((o) => o.id),
     );
-    const submissions = state.payment_submissions.filter((s) => orderIds.has(s.order_id));
+    const allSubs = state.payment_submissions.filter((s) =>
+      orderIds.has(s.order_id) &&
+      (!q || [s.status, s.transaction_reference, s.sender_name, s.sender_bank_name]
+        .some((v) => (v ?? "").toLowerCase().includes(q))),
+    );
+    const submissions = applyPage(allSubs, limit, page);
     const submissionIds = new Set(submissions.map((s) => s.id));
-    return {
-      submissions,
-      transactions: state.payment_transactions.filter(
-        (t) =>
-          t.payment_submission_id !== null &&
-          submissionIds.has(t.payment_submission_id),
-      ),
-    };
+    const allSubIds = new Set(allSubs.map((s) => s.id));
+    const transactions = state.payment_transactions.filter(
+      (t) => t.payment_submission_id !== null && submissionIds.has(t.payment_submission_id),
+    );
+    const transactionsTotal = state.payment_transactions.filter(
+      (t) => t.payment_submission_id !== null && allSubIds.has(t.payment_submission_id),
+    ).length;
+    return { submissions, transactions, submissions_total: allSubs.length, transactions_total: transactionsTotal, total: allSubs.length };
   }
-  return listCustomerPaymentsTargeted(db, customerId);
+  return listCustomerPaymentsTargeted(db, customerId, { q, limit, page });
 }
 
 async function listCustomerPaymentsTargeted(
   db: ListDb,
   customerId: string,
+  params: { q: string; limit: number; page: number },
 ): Promise<{
   submissions: PaymentSubmissionRecord[];
   transactions: PaymentTransactionRecord[];
+  submissions_total: number;
+  transactions_total: number;
+  total: number;
 }> {
   const orderRows = await db
     .select({ id: schema.orders.id })
     .from(schema.orders)
     .where(eq(schema.orders.customerId, customerId));
   const orderIds = orderRows.map((r) => r.id);
-  if (orderIds.length === 0) return { submissions: [], transactions: [] };
+  if (orderIds.length === 0)
+    return { submissions: [], transactions: [], submissions_total: 0, transactions_total: 0, total: 0 };
+  const pattern = `%${params.q.replace(/[%_\\]/g, "\\$&")}%`;
+  const where = params.q
+    ? and(
+        inArray(paymentSubmissions.orderId, orderIds),
+        or(
+          ilike(paymentSubmissions.status, pattern),
+          ilike(paymentSubmissions.transactionReference, pattern),
+          ilike(paymentSubmissions.senderName, pattern),
+          ilike(paymentSubmissions.senderBankName, pattern),
+        ),
+      )
+    : inArray(paymentSubmissions.orderId, orderIds);
+  const totalRows = await db
+    .select({ value: sql<number>`count(*)` })
+    .from(paymentSubmissions)
+    .where(where);
+  const submissionsTotal = Number(totalRows[0]?.value ?? 0);
   const submissions = await db
     .select()
     .from(paymentSubmissions)
-    .where(inArray(paymentSubmissions.orderId, orderIds))
-    .orderBy(asc(paymentSubmissions.submittedAt), asc(paymentSubmissions.id));
+    .where(where)
+    .orderBy(asc(paymentSubmissions.submittedAt), asc(paymentSubmissions.id))
+    .limit(params.limit)
+    .offset((params.page - 1) * params.limit);
   const submissionIds = submissions.map((s) => s.id);
   const transactions =
     submissionIds.length === 0
@@ -424,8 +456,20 @@ async function listCustomerPaymentsTargeted(
           .from(paymentTransactions)
           .where(inArray(paymentTransactions.paymentSubmissionId, submissionIds))
           .orderBy(asc(paymentTransactions.createdAt), asc(paymentTransactions.id));
+  // transactions_total over all matching submissions (join via subquery ids)
+  const allSubRows = await db
+    .select({ id: paymentSubmissions.id })
+    .from(paymentSubmissions)
+    .where(where);
+  const txTotalRows = allSubRows.length === 0 ? [] : await db
+    .select({ value: sql<number>`count(*)` })
+    .from(paymentTransactions)
+    .where(inArray(paymentTransactions.paymentSubmissionId, allSubRows.map((r) => r.id)));
   return {
     submissions: submissions.map(submissionOf),
     transactions: transactions.map(transactionOf),
+    submissions_total: submissionsTotal,
+    transactions_total: Number(txTotalRows[0]?.value ?? 0),
+    total: submissionsTotal,
   };
 }

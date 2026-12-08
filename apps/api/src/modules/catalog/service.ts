@@ -38,7 +38,8 @@ export async function createProduct(
     if (state.products.some((p) => p.code === input.code)) {
       throw new AppError("CONFLICT", `Product code '${input.code}' already exists.`, 409);
     }
-    if (state.products.some((p) => p.slug === input.slug)) {
+    const slug = input.slug.trim().toLowerCase();
+    if (state.products.some((p) => p.slug.toLowerCase() === slug)) {
       throw new AppError("CONFLICT", `Product slug '${input.slug}' already exists.`, 409);
     }
 
@@ -70,7 +71,7 @@ export async function createProduct(
     const product: ProductRecord = {
       id: randomUUID(),
       code: input.code,
-      slug: input.slug,
+      slug,
       name: input.name,
       description: input.description ?? null,
       product_type: input.product_type,

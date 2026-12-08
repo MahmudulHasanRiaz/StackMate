@@ -84,12 +84,15 @@ export function PageHeader({
   subtitle,
   help,
   action,
+  headingId,
 }: {
   breadcrumb: { label: string; href?: string }[];
   title: string;
   subtitle?: string;
   help?: string;
   action?: ReactNode;
+  /** id for the <h1> so a wrapping section's aria-labelledby resolves. */
+  headingId?: string;
 }) {
   /* F7 (2026-11-16): the breadcrumb's last crumb repeats the page
      title verbatim on most list pages ("Products" under "Products").
@@ -105,7 +108,7 @@ export function PageHeader({
       <div className="sm-page-header">
         <div>
           <div className="sm-page-title-row">
-            <h1 className="sm-page-title">{title}</h1>
+            <h1 className="sm-page-title" id={headingId}>{title}</h1>
             {help ? <InfoButton text={help} /> : null}
           </div>
           {subtitle && !help ? <p className="sm-page-subtitle">{subtitle}</p> : null}
@@ -564,6 +567,9 @@ export function ListTable<T extends RowData>({
     toDetail?: (row: T) => unknown;
   };
 }) {
+  // Round C: a server-paginated list without a server sort must not
+  // client-sort one page and imply a global order.
+  const effectiveDisableSorting = disableSorting || (serverPagination && !serverSort);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
@@ -637,7 +643,7 @@ export function ListTable<T extends RowData>({
     // v9: the v8 conditional get*RowModel spreads become manual modes.
     // D-01: no client-side sort when the server sorts (serverSort)
     // or when sorting is disabled — the rows arrive already ordered.
-    ...(serverSort || disableSorting ? { manualSorting: true } : {}),
+    ...(serverSort || effectiveDisableSorting ? { manualSorting: true } : {}),
     // Audit follow-up (server pagination): when the rows are the
     // server's page, TanStack must NOT slice them — its pagination
     // row model would take rows 25–50 of a 25-row page and render
@@ -876,7 +882,7 @@ export function ListTable<T extends RowData>({
                   {headerGroup.headers.map((header) => {
                     // D-01: serverSort → only the listed columns sort,
                     // via the server; disableSorting → nothing sorts.
-                    const canSort = disableSorting
+                    const canSort = effectiveDisableSorting
                       ? false
                       : serverSort
                         ? serverSort.sortableColumns.includes(header.column.id)

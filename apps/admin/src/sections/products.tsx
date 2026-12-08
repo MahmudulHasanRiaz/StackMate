@@ -21,7 +21,7 @@
  *  POST   /api/v1/admin/products/:id/publish     products.update
  *  POST   /api/v1/admin/products/:id/archive     products.update
  */
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import type { ListTableColumnDef } from "../lib/section-kit";
 import { Package, Pencil, Plus } from "lucide-react";
@@ -226,7 +226,7 @@ const create = useAdminMutation({
       next.activationLimit = "Whole number, 1–10000.";
     }
     const grace = Number(graceHours);
-    if (!Number.isInteger(grace) || grace < 0 || grace > 720) {
+    if (graceHours.trim() === "" || !Number.isInteger(grace) || grace < 0 || grace > 720) {
       next.graceHours = "Whole number, 0–720.";
     }
     setErrors(next);
@@ -238,7 +238,7 @@ const create = useAdminMutation({
     if (!validate()) return;
     const body: Record<string, unknown> = {
       code: code.trim(),
-      slug: slug.trim(),
+      slug: slug.trim().toLowerCase(),
       name: name.trim(),
       product_type: productType,
       fulfillment_type: fulfillmentType,
@@ -491,7 +491,8 @@ const STATUS_FILTERS = ["all", "draft", "active", "archived"] as const;
 export function ProductsSection() {
   const { raw, list } = useRouteSearch();
   const updateSearch = useSearchUpdater();
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(() => raw.create === "1"); // QuickNav deep-link ?create=1
+  useEffect(() => { if (raw.create === "1") setCreateOpen(true); }, [raw.create]);
   const search = list.q ?? "";
   const statusFilter =
     typeof raw.status === "string" &&
@@ -604,7 +605,7 @@ export function ProductsSection() {
 
   return (
     <section aria-labelledby="products-heading">
-      <PageHeader
+      <PageHeader headingId="products-heading"
         breadcrumb={[{ label: "Products" }]}
         title="Products"
         help="Catalog products, their features and packages"
@@ -881,7 +882,7 @@ const setStatus = useAdminMutation({
   if (query.isPending) {
     return (
       <section aria-labelledby="product-detail-heading">
-        <PageHeader
+        <PageHeader headingId="product-detail-heading"
           breadcrumb={[{ label: "Products", href: "/products" }, { label: "…" }]}
           title="Product"
         />
@@ -893,7 +894,7 @@ const setStatus = useAdminMutation({
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="product-detail-heading">
-        <PageHeader
+        <PageHeader headingId="product-detail-heading"
           breadcrumb={[{ label: "Products", href: "/products" }, { label: "Product" }]}
           title="Product"
         />
@@ -932,7 +933,7 @@ const setStatus = useAdminMutation({
 
   return (
     <section aria-labelledby="product-detail-heading">
-      <PageHeader
+      <PageHeader headingId="product-detail-heading"
         breadcrumb={[
           { label: "Products", href: "/products" },
           { label: product.name },

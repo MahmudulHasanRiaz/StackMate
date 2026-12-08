@@ -172,32 +172,13 @@ export function AuditLogsSection() {
     () => distinctSorted((query.data ?? []).map((e) => e.resource_type)),
     [query.data],
   );
-  const actorTypes = useMemo(
-    () => distinctSorted((query.data ?? []).map((e) => e.actor_type)),
-    [query.data],
-  );
+  const actorTypes = ["staff", "system", "integration"];
 
   const filtersActive = Boolean(
     search.action ?? search.resource_type ?? search.outcome ?? search.actor_type,
   );
 
-  const filtered = useMemo(
-    () =>
-      (query.data ?? []).filter(
-        (e) =>
-          (!search.action || e.action === search.action) &&
-          (!search.resource_type || e.resource_type === search.resource_type) &&
-          (!search.outcome || e.outcome === search.outcome) &&
-          (!search.actor_type || e.actor_type === search.actor_type),
-      ),
-    [
-      query.data,
-      search.action,
-      search.resource_type,
-      search.outcome,
-      search.actor_type,
-    ],
-  );
+  const filtered = query.data ?? [];
 
   const updateSearch = (patch: Partial<AuditLogSearch>, resetPage: boolean) => {
     const next: AuditLogSearch = {
@@ -320,7 +301,7 @@ export function AuditLogsSection() {
 
   return (
     <section aria-labelledby="audit-logs-heading">
-      <PageHeader
+      <PageHeader headingId="audit-logs-heading"
         breadcrumb={[{ label: "Administration" }, { label: "Audit Log" }]}
         title="Audit Log"
         help="Immutable record of staff, system, and integration actions"

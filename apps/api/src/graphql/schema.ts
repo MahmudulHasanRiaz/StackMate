@@ -467,6 +467,11 @@ export const typeDefs = /* GraphQL */ `
     active_activations_count: Int!
     expires_date_display: String!
   }
+  type DashboardPanelTotals {
+    recent_orders: Int
+    pending_submissions: Int
+    expiring_licenses: Int
+  }
   type DashboardPanels {
     recent_orders: [DashboardOrderRow!]!
     pending_submissions: [DashboardPendingSubmissionRow!]!
@@ -482,6 +487,7 @@ export const typeDefs = /* GraphQL */ `
     pending_payment_submissions: Int
     upcoming_renewals: Int!
     panels: DashboardPanels!
+    panel_totals: DashboardPanelTotals
     active_subscriptions: Int!
     active_licenses: Int
     expired_or_revoked_licenses: Int

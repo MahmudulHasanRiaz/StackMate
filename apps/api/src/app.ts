@@ -184,10 +184,54 @@ export function createStackMateApp(
     // A-10: /health and /ready answer BEFORE any store resolution —
     // the cheapest, most-polled endpoints used to pay a full store
     // creation (~10 pg queries + a fresh connect) for a one-bit answer.
-    if (
-      earlyMethod === "GET" &&
-      (earlyPathname === "/api/v1/health" || earlyPathname === "/api/v1/ready")
-    ) {
+    // P0-6: /ready is DB-BACKED readiness (SELECT 1 + migrations
+    // table at the expected latest tag); /health stays cheap liveness.
+    if (earlyMethod === "GET" && earlyPathname === "/api/v1/ready") {
+      const expectedMigration = "0034_audit_round_c_rls_grants";
+      try {
+        const { Client } = await import("pg");
+        const probe = new Client({
+          connectionString: env.HYPERDRIVE_NO_CACHE.connectionString,
+          connectionTimeoutMillis: 10_000,
+          query_timeout: 10_000,
+        });
+        try {
+          await probe.connect();
+          await probe.query("SELECT 1");
+          const res = await probe.query(
+            "SELECT tag FROM __stackmate_migrations ORDER BY id DESC LIMIT 1"
+          );
+          const latestApplied = res.rows[0]?.tag ?? null;
+          const ready = latestApplied === expectedMigration;
+          return earlyResponse(
+            {
+              status: ready ? "ready" : "not_ready",
+              service: "stackmate-api",
+              environment: env.APP_ENV,
+              database: "ok",
+              migrations: { latest_applied: latestApplied, expected: expectedMigration, up_to_date: ready },
+              timestamp: new Date().toISOString(),
+            },
+            ready ? 200 : 503
+          );
+        } finally {
+          await probe.end().catch(() => {});
+        }
+      } catch {
+        return earlyResponse(
+          {
+            status: "not_ready",
+            service: "stackmate-api",
+            environment: env.APP_ENV,
+            database: "unavailable",
+            migrations: { latest_applied: null, expected: expectedMigration, up_to_date: false },
+            timestamp: new Date().toISOString(),
+          },
+          503
+        );
+      }
+    }
+    if (earlyMethod === "GET" && earlyPathname === "/api/v1/health") {
       return earlyResponse({
         status: "ok",
         service: "stackmate-api",

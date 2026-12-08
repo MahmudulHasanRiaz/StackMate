@@ -381,6 +381,79 @@ export async function saveTwoFactorPolicy(
   return loadTwoFactorPolicy(db);
 }
 
+export interface SmtpSettingsInput {
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string | null;
+  tls_mode?: string;
+  from_address?: string;
+  from_name?: string;
+  enabled?: boolean;
+}
+
+/** Shared SMTP validation for save AND test-with-form-values.
+ *  Throws AppError 422; returns normalized values. */
+export function validateSmtpSettings(input: {
+  host: string; port: number; username: string; password: string;
+  tls_mode: string; from_address: string; from_name: string; enabled: boolean;
+}) {
+  const host = input.host.trim();
+  const port = input.port;
+  const tlsMode = input.tls_mode;
+  const enabled = input.enabled;
+  const fromAddress = input.from_address.trim();
+  const username = input.username.trim();
+  const password = input.password.trim();
+  const fromName = input.from_name.trim() || "StackMate";
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new AppError("VALIDATION_ERROR", "port must be an integer between 1 and 65535.", 422);
+  if (port === 25)
+    throw new AppError("VALIDATION_ERROR", "Port 25 is blocked by Cloudflare Workers. Use 465 for implicit TLS or 587 for STARTTLS.", 422);
+  if (!isTlsMode(tlsMode))
+    throw new AppError("VALIDATION_ERROR", "tls_mode must be starttls, ssl, or none.", 422);
+  if (enabled && !host)
+    throw new AppError("VALIDATION_ERROR", "host is required to enable SMTP.", 422);
+  if (enabled && !fromAddress)
+    throw new AppError("VALIDATION_ERROR", "from_address is required to enable SMTP.", 422);
+  if (fromAddress && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromAddress))
+    throw new AppError("VALIDATION_ERROR", "from_address must be a valid email address.", 422);
+  if (host.length > 253) throw new AppError("VALIDATION_ERROR", "host must be at most 253 characters.", 422);
+  if (username.length > 254) throw new AppError("VALIDATION_ERROR", "username must be at most 254 characters.", 422);
+  if (password.length > 512) throw new AppError("VALIDATION_ERROR", "password must be at most 512 characters.", 422);
+  if (fromAddress.length > 254) throw new AppError("VALIDATION_ERROR", "from_address must be at most 254 characters.", 422);
+  if (fromName.length > 160) throw new AppError("VALIDATION_ERROR", "from_name must be at most 160 characters.", 422);
+  return { host, port, username, password, tls_mode: tlsMode, from_address: fromAddress, from_name: fromName, enabled };
+}
+
+/** Resolve test settings: form values override stored; blank
+ *  password keeps the stored decrypted password. Never persists. */
+export async function resolveSmtpTestSettings(
+  db: Db, deps: AuthConfigDeps, input: SmtpSettingsInput,
+): Promise<ResolvedSmtpSettings> {
+  const stored = await loadSmtpSettings(db, deps);
+  const hasForm = input.host !== undefined || input.port !== undefined ||
+    input.username !== undefined || input.tls_mode !== undefined ||
+    input.from_address !== undefined || input.from_name !== undefined ||
+    input.enabled !== undefined || Boolean(input.password?.trim());
+  if (!hasForm) return stored;
+  const v = validateSmtpSettings({
+    host: input.host ?? stored.host,
+    port: input.port ?? stored.port,
+    username: input.username ?? stored.username,
+    password: input.password?.trim() ?? "",
+    tls_mode: input.tls_mode ?? stored.tls_mode,
+    from_address: input.from_address ?? stored.from_address,
+    from_name: input.from_name ?? stored.from_name,
+    enabled: input.enabled ?? stored.enabled,
+  });
+  return {
+    ...stored, ...v,
+    password: v.password ? v.password : stored.password,
+    has_password: Boolean(v.password || stored.password),
+  };
+}
+
 export async function saveSmtpSettings(
   db: Db,
   deps: AuthConfigDeps,

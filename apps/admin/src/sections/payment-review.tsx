@@ -28,7 +28,7 @@
  * picked file's bytes are fetched back and sent through the unchanged
  * base64 evidence endpoint.
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import type { ListTableColumnDef } from "../lib/section-kit";
@@ -72,6 +72,7 @@ import {
   DetailSkeleton,
   StatusBadge,
   Tabs,
+  tabPanelProps,
   Textarea,
   useToast,
 } from "../components/primitives";
@@ -143,6 +144,7 @@ export interface OrderSummary {
   // ADR-0009: computed from verified payments (API order list/detail).
   paid_amount_minor?: number;
   remaining_minor?: number;
+  refundable_minor?: number;
   created_at: string;
 }
 
@@ -230,7 +232,10 @@ export function PaymentReviewSection() {
   const { parsed, setSearch } = useListSearch();
   const goDetail = useGoDetail("/payment-review", "submissionId");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [recordOpen, setRecordOpen] = useState(false);
+  const recordSearch = useRouterState({ select: (st) => st.location.search }) as unknown as Record<string, unknown>;
+  const recordParam = recordSearch.record;
+  const [recordOpen, setRecordOpen] = useState(() => recordParam === "1"); // QuickNav ?record=1
+  useEffect(() => { if (recordParam === "1") setRecordOpen(true); }, [recordParam]);
   const [tab, setTab] = useState<"submissions" | "refunds">("submissions");
   const [refundOpen, setRefundOpen] = useState(false);
 
@@ -360,7 +365,7 @@ export function PaymentReviewSection() {
 
   return (
     <section aria-labelledby="payment-review-heading">
-      <PageHeader
+      <PageHeader headingId="payment-review-heading"
         breadcrumb={[{ label: "Commerce" }, { label: "Payment Review" }]}
         title="Payment Review"
         help={
@@ -380,7 +385,7 @@ export function PaymentReviewSection() {
           )
         }
       />
-      <Tabs
+      <Tabs idPrefix="payment-review-tabs"
         tabs={[
           { key: "submissions", label: "Submissions" },
           { key: "refunds", label: "Refunds" },
@@ -388,6 +393,7 @@ export function PaymentReviewSection() {
         active={tab}
         onChange={(key) => setTab(key as "submissions" | "refunds")}
       />
+      <div {...tabPanelProps("payment-review-tabs", tab)}>
       {tab === "submissions" ? (
       <ListTable<PaymentSubmission>
         columns={columns}
@@ -458,6 +464,7 @@ export function PaymentReviewSection() {
       ) : (
         <RefundsList />
       )}
+      </div>
       {recordOpen ? (
         <Dialog open size="md" onClose={() => setRecordOpen(false)} title="Record manual payment">
           <RecordPaymentForm onDone={() => setRecordOpen(false)} onCancel={() => setRecordOpen(false)} />
@@ -649,18 +656,19 @@ function RecordRefundForm({ onDone, onCancel }: { onDone: () => void; onCancel: 
       ? formatMinorMoney(amountNum, currency.trim().toUpperCase() || "BDT")
       : null;
   const paidMinor = selectedOrder
-    ? selectedOrder.total_minor - (selectedOrder.remaining_minor ?? 0)
+    ? (selectedOrder.paid_amount_minor ?? selectedOrder.total_minor - (selectedOrder.remaining_minor ?? 0))
     : null;
+  const refundableMinor = selectedOrder?.refundable_minor ?? null;
 
   const onOrderChange = (nextId: string, option?: { data?: unknown }) => {
     setOrderId(nextId);
     const order = (option?.data as OrderSummary | undefined) ?? null;
     setSelectedOrder(order);
     if (order) {
-      // Default to the order's paid amount — the server enforces the
-      // refundable ceiling (transaction amount minus refunds already
-      // recorded) and 422s above it.
-      setAmountMinor(String(order.total_minor - (order.remaining_minor ?? 0)));
+      // Default to the server refundable ceiling (latest transaction
+      // remaining, capped by paid + credit) — not paid, which can
+      // exceed it after a partial refund.
+      setAmountMinor(String(order.refundable_minor ?? Math.max(0, order.total_minor - (order.remaining_minor ?? 0))));
       setCurrency(order.currency_code);
     }
   };
@@ -670,6 +678,13 @@ function RecordRefundForm({ onDone, onCancel }: { onDone: () => void; onCancel: 
     if (!orderId) next.order_id = "Choose an order.";
     if (amountMinor.trim() === "" || !Number.isInteger(amountNum) || amountNum <= 0) {
       next.amount_minor = "Enter a positive whole amount in minor units.";
+    } else if (refundableMinor !== null && amountNum > refundableMinor) {
+      next.amount_minor = refundableMinor === 0
+        ? "This order has no refundable amount left."
+        : `Amount exceeds the refundable ceiling (${refundableMinor} minor units).`;
+    }
+    if (selectedOrder && currency.trim().toUpperCase() !== selectedOrder.currency_code) {
+      next.currency_code = `Currency must match the order (${selectedOrder.currency_code}).`;
     }
     if (!/^[A-Z]{3}$/.test(currency.trim().toUpperCase())) {
       next.currency_code = "Currency must be a 3-letter code.";
@@ -738,7 +753,7 @@ function RecordRefundForm({ onDone, onCancel }: { onDone: () => void; onCancel: 
         htmlFor="refund-amount"
         hint={
           amountPreview
-            ? `= ${amountPreview}${paidMinor !== null ? ` · Paid ${formatMinorMoney(paidMinor, currency.trim().toUpperCase() || "BDT")}` : ""}`
+            ? `= ${amountPreview}${paidMinor !== null ? ` · Paid ${formatMinorMoney(paidMinor, currency.trim().toUpperCase() || "BDT")}` : ""}${refundableMinor !== null ? ` · Refundable up to ${formatMinorMoney(refundableMinor, currency.trim().toUpperCase() || "BDT")}` : ""}`
             : "Minor units, e.g. 50000 = ৳500.00."
         }
         error={errors.amount_minor ?? ""}
@@ -1266,7 +1281,7 @@ export function PaymentSubmissionDetailSection({ id }: { id: string }) {
   if (detail.isPending) {
     return (
       <section aria-labelledby="submission-detail-heading">
-        <PageHeader
+        <PageHeader headingId="submission-detail-heading"
           breadcrumb={[{ label: "Commerce" }, { label: "Payment Review", href: "/payment-review" }, { label: "…" }]}
           title="Payment submission"
         />
@@ -1277,7 +1292,7 @@ export function PaymentSubmissionDetailSection({ id }: { id: string }) {
   if (detail.isError || !detail.data) {
     return (
       <section aria-labelledby="submission-detail-heading">
-        <PageHeader
+        <PageHeader headingId="submission-detail-heading"
           breadcrumb={[{ label: "Commerce" }, { label: "Payment Review", href: "/payment-review" }, { label: "Not found" }]}
           title="Payment submission"
         />
@@ -1297,7 +1312,7 @@ export function PaymentSubmissionDetailSection({ id }: { id: string }) {
 
   return (
     <section aria-labelledby="submission-detail-heading">
-      <PageHeader
+      <PageHeader headingId="submission-detail-heading"
         breadcrumb={[
           { label: "Commerce" },
           { label: "Payment Review", href: "/payment-review" },

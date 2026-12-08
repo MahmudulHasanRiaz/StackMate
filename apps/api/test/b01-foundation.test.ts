@@ -110,11 +110,11 @@ function stubAuth(email: string): BetterAuthInstance {
 // ---------------------------------------------------------------------------
 
 describe("B-01 foundation: allowlist matching (no DB)", () => {
-  it("the shipped allowlist holds exactly the B-01 batch-1 routes (27)", () => {
+  it("the shipped allowlist holds exactly the targeted routes (30, incl. Round C audit/jobs/tracking)", () => {
     // Batch 1 (2026-11-26 integration): license validate (signing key),
     // 4 public catalog routes, 22 admin list routes. Checkout, tracking,
     // detail GETs, /admin/search, and mutations are deliberately absent.
-    assert.equal(TARGETED_ONLY_ROUTES.length, 27);
+    assert.equal(TARGETED_ONLY_ROUTES.length, 30);
     assert.deepEqual(
       isTargetedOnlyRoute("/api/v1/licenses/validate"),
       { loadSigningKey: true },

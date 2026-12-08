@@ -961,6 +961,18 @@ export interface DatabaseState {
     ticket: number;
     lead: number;
   };
+  /**
+   * Round C H4: honest truncation metadata for capped full-state
+   * loads. Present only when a capped table actually had more rows
+   * than were loaded; consumers must not treat the loaded window as
+   * complete for those tables (targeted SQL lists are complete).
+   */
+  load_truncation?: Record<
+    string,
+    { limit: number; total: number; truncated: boolean }
+  >;
+  /** Stored counter values as loaded (M3), before derive-max merge. */
+  sequence_counters_stored?: DatabaseState["sequence_counters"];
 }
 
 /**

@@ -275,7 +275,7 @@ export function LicensesSection() {
 
   return (
     <section aria-labelledby="licenses-heading">
-      <PageHeader
+      <PageHeader headingId="licenses-heading"
         breadcrumb={[{ label: "Licenses & Activations" }]}
         title="Licenses & Activations"
         help="Issued licenses, activation seats, and key checks"
@@ -829,7 +829,7 @@ export function LicenseDetailSection({ id }: { id: string }) {
   if (query.isPending) {
     return (
       <section aria-labelledby="license-detail-heading">
-        <PageHeader
+        <PageHeader headingId="license-detail-heading"
           breadcrumb={[{ label: "Licenses", href: "/licenses" }, { label: "…" }]}
           title="License"
         />
@@ -841,7 +841,7 @@ export function LicenseDetailSection({ id }: { id: string }) {
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="license-detail-heading">
-        <PageHeader
+        <PageHeader headingId="license-detail-heading"
           breadcrumb={[{ label: "Licenses", href: "/licenses" }, { label: "Not found" }]}
           title="License"
         />
@@ -860,7 +860,7 @@ export function LicenseDetailSection({ id }: { id: string }) {
 
   return (
     <section aria-labelledby="license-detail-heading">
-      <PageHeader
+      <PageHeader headingId="license-detail-heading"
         breadcrumb={[{ label: "Licenses", href: "/licenses" }, { label: lic.license_number }]}
         title={`License ${lic.license_number}`}
         help="License detail, activations, and entitlement snapshots"

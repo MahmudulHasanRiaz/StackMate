@@ -2818,6 +2818,70 @@ export class DrizzleStore extends StackMateDataStore {
   }
 
   /**
+   * Round C H4 retention pruning — config-gated, terminal rows only,
+   * bounded batches. Days <= 0 / undefined = disabled for that table
+   * (the safe default; Boss opts in via RETENTION_*_DAYS). Audit
+   * logs are NEVER pruned here (immutability trigger + legal
+   * retention decision). Outbox pruning cascades to its webhook
+   * deliveries (FK ON DELETE CASCADE) — that is why outbox has its
+   * own separate opt-in. License events keep the latest event per
+   * license forever.
+   */
+  public async pruneRetentionRows(
+    config: {
+      trackingDays?: number;
+      webhookDays?: number;
+      outboxDays?: number;
+      licenseEventsDays?: number;
+    },
+    limitPerTable = 1000
+  ): Promise<Record<string, number>> {
+    this.assertOpen();
+    const release = await this.acquireStoreLock();
+    try {
+      const counts: Record<string, number> = {};
+      const prune = async (table: string, where: string, days: number): Promise<void> => {
+        if (!Number.isFinite(days) || days <= 0) { counts[table] = 0; return; }
+        const res = await this.pgClient.query(
+          `DELETE FROM "${table}" WHERE id IN (
+             SELECT id FROM "${table}"
+              WHERE ${where} AND created_at < NOW() - ($2 * INTERVAL '1 day')
+              ORDER BY created_at ASC, id ASC LIMIT $1
+           )`,
+          [limitPerTable, Math.floor(days)]
+        );
+        this.queryMetrics.uncachedQueries += 1;
+        counts[table] = res.rowCount ?? 0;
+      };
+      await prune("tracking_events", "status IN ('processed','rejected','simulated')", config.trackingDays ?? 0);
+      await prune("webhook_deliveries", "status IN ('delivered','failed','simulated')", config.webhookDays ?? 0);
+      await prune("outbox_events", "status IN ('delivered','dead_letter','simulated','skipped')", config.outboxDays ?? 0);
+      // License events: never delete the latest event per license.
+      const days = config.licenseEventsDays ?? 0;
+      if (Number.isFinite(days) && days > 0) {
+        const res = await this.pgClient.query(
+          `DELETE FROM "license_events" WHERE id IN (
+             SELECT le.id FROM "license_events" le
+              WHERE le.created_at < NOW() - ($2 * INTERVAL '1 day')
+                AND EXISTS (SELECT 1 FROM "license_events" newer
+                             WHERE newer.license_id = le.license_id
+                               AND (newer.created_at, newer.id) > (le.created_at, le.id))
+              ORDER BY le.created_at ASC, le.id ASC LIMIT $1
+           )`,
+          [limitPerTable, Math.floor(days)]
+        );
+        this.queryMetrics.uncachedQueries += 1;
+        counts["license_events"] = res.rowCount ?? 0;
+      } else {
+        counts["license_events"] = 0;
+      }
+      return counts;
+    } finally {
+      release();
+    }
+  }
+
+  /**
    * A-07: readiness probe for the DB-backed rate limiter — true when
    * the `rate_limit_buckets` table (migration 0016) exists. The cron /
    * boot path can call this and fail loudly instead of silently
@@ -3073,8 +3137,9 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             ${caps.usersAvatarUrl ? ", u.avatar_url" : ""}
        FROM users u
        LEFT JOIN staff_profiles sp ON sp.user_id = u.id` },
+    // H4: expired sessions are useless for auth — load unexpired only.
     { key: "sessions", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, token, user_id, ip_address, user_agent, expires_at, created_at
-       FROM sessions` },
+       FROM sessions WHERE expires_at > now()` },
     { key: "roles", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, "key", name, description, is_system, created_at
        FROM roles` },
     { key: "rolePerms", orderBy: null, sql: `SELECT rp.role_id, p."key" AS permission_key
@@ -3249,11 +3314,15 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             access_token_ciphertext, encryption_key_version, test_event_code,
             enabled_events, status, created_at, updated_at, rotated_at
        FROM tracking_configurations` },
+    // H4 cap: all non-terminal tracking + newest 5000 terminal.
     { key: "trackingEvents", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, integrated_site_id, event_name, event_id, event_time,
             event_source_url, order_id, consent_state,
             consent_policy_version, sanitized_payload, status, created_at
             ${caps.trackingEventsDelivery ? ", delivery_attempts, delivered_at" : ""}
-       FROM tracking_events` },
+       FROM tracking_events
+       WHERE status IN ('received','queued')
+          OR id IN (SELECT id FROM tracking_events WHERE status NOT IN ('received','queued')
+                    ORDER BY created_at DESC, id DESC LIMIT 5000)` },
     { key: "endpointSecrets", orderBy: "t.webhook_endpoint_id, t.created_at ASC", sql: `SELECT webhook_endpoint_id, key_id, secret_ciphertext, key_version, status, created_at
        FROM webhook_endpoint_secrets` },
     { key: "endpoints", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, integrated_site_id, url, description, subscribed_events,
@@ -3261,21 +3330,32 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
        FROM webhook_endpoints` },
     { key: "deliveries", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, webhook_endpoint_id, event_id, delivery_id, status,
             attempt_count, last_http_status, delivered_at, created_at
-       FROM webhook_deliveries` },
+       FROM webhook_deliveries
+       WHERE status IN ('pending','retrying')
+          OR id IN (SELECT id FROM webhook_deliveries WHERE status NOT IN ('pending','retrying')
+                    ORDER BY created_at DESC, id DESC LIMIT 5000)` },
     { key: "outbox", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, event_key, aggregate_type, aggregate_id, event_type, payload,
             status, attempt_count, available_at, locked_until, locked_by,
             last_error_code, created_at, processed_at
-       FROM outbox_events` },
+       FROM outbox_events
+       WHERE status IN ('pending','processing')
+          OR id IN (SELECT id FROM outbox_events WHERE status NOT IN ('pending','processing')
+                    ORDER BY created_at DESC, id DESC LIMIT 5000)` },
     { key: "idempotency", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, scope_key, idempotency_key, request_hash, status,
             response_status, expires_at, created_at
             ${caps.idempotencyResponseBody ? ", response_body" : ", response_reference"}
        FROM idempotency_records` },
+    // H4 cap: newest 5000 audit rows in state; complete list is targeted SQL.
     { key: "audit", orderBy: "t.created_at DESC, t.id DESC", sql: `SELECT id, actor_type, actor_user_id, integrated_site_id, action,
             resource_type, resource_id, outcome, request_id, changes, created_at
-       FROM audit_logs` },
+       FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 5000` },
+    // H4 cap: latest event per license (never lost) + newest 5000 overall.
     { key: "licenseEvents", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, license_id, event_type, actor_type, actor_user_id,
             activation_id, metadata, created_at
-       FROM license_events` },
+       FROM license_events
+       WHERE id IN (SELECT DISTINCT ON (license_id) id FROM license_events
+                    ORDER BY license_id, created_at DESC, id DESC)
+          OR id IN (SELECT id FROM license_events ORDER BY created_at DESC, id DESC LIMIT 5000)` },
     { key: "reminderSettings", orderBy: null, sql: `SELECT id, due_offsets_days, overdue_offsets_days, overdue_enabled, updated_at
        FROM reminder_settings` },
     { key: "sentReminders", orderBy: "t.sent_at ASC, t.id ASC", sql: `SELECT id, kind, reference_id, offset_days, sent_at
@@ -3304,6 +3384,17 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
   if (caps.sequenceCounters) {
     queries.push({ key: "counters", orderBy: null, sql: `SELECT counter_key, counter_value FROM sequence_counters` });
   }
+  // H4 honest truncation: true totals for capped tables.
+  queries.push({
+    key: "loadTotals",
+    orderBy: null,
+    sql: `SELECT 'audit_logs' AS tbl, count(*)::int AS total FROM audit_logs
+          UNION ALL SELECT 'tracking_events', count(*)::int FROM tracking_events
+          UNION ALL SELECT 'webhook_deliveries', count(*)::int FROM webhook_deliveries
+          UNION ALL SELECT 'outbox_events', count(*)::int FROM outbox_events
+          UNION ALL SELECT 'license_events', count(*)::int FROM license_events
+          UNION ALL SELECT 'sessions', count(*)::int FROM sessions`,
+  });
   const cols = queries
     .map((q) =>
       q.orderBy
@@ -4790,12 +4881,43 @@ async function loadStateInternalImpl(
         values[key] = value;
       }
     }
+    state.sequence_counters_stored = { ...values };
+    // M3: never reissue a number — stored counter may be stale after
+    // a restore; merge with the max derived from the data itself.
+    const derived = deriveCountersFromData(state);
+    for (const key of Object.keys(values) as Array<keyof typeof values>) {
+      values[key] = Math.max(values[key], derived[key]);
+    }
     state.sequence_counters = values;
   } else {
     // No migration 0002: derive from the data (in-memory only — a restart
     // re-derives; numbers already minted stay reserved because they exist
     // as rows). Persisted counters require 0002.
     state.sequence_counters = deriveCountersFromData(state);
+  }
+
+  // H4: surface truncation honestly (only when actually truncated).
+  try {
+    const totals = loadRows(combined, "loadTotals");
+    const loaded: Record<string, number> = {
+      audit_logs: state.audit_logs.length,
+      tracking_events: state.tracking_events.length,
+      webhook_deliveries: state.webhook_deliveries.length,
+      outbox_events: state.outbox_events.length,
+      license_events: state.license_events.length,
+      sessions: state.sessions.length,
+    };
+    const truncation: NonNullable<DatabaseState["load_truncation"]> = {};
+    for (const row of totals) {
+      const tbl = str(row, "tbl");
+      const total = num(row, "total");
+      if (tbl && total !== null && loaded[tbl] !== undefined && total > loaded[tbl]) {
+        truncation[tbl] = { limit: loaded[tbl], total, truncated: true };
+      }
+    }
+    if (Object.keys(truncation).length > 0) state.load_truncation = truncation;
+  } catch {
+    // Older combined-load shape (tests) — truncation unknown, not faked.
   }
 
   return state;
@@ -8914,11 +9036,16 @@ async function persistStateDiff(
   if (caps.sequenceCounters) {
     const keys = ["customer", "order", "invoice", "subscription", "license", "ticket", "lead"] as const;
     for (const key of keys) {
-      if (before.sequence_counters[key] !== after.sequence_counters[key]) {
+      const stored = before.sequence_counters_stored?.[key];
+      if (
+        before.sequence_counters[key] !== after.sequence_counters[key] ||
+        (stored !== undefined && after.sequence_counters[key] > stored)
+      ) {
+        // M3: GREATEST — a stale writer can never regress a counter.
         await execSql(
           client,
           `INSERT INTO sequence_counters (counter_key, counter_value) VALUES ($1, $2)
-           ON CONFLICT (counter_key) DO UPDATE SET counter_value = EXCLUDED.counter_value, updated_at = now()`,
+           ON CONFLICT (counter_key) DO UPDATE SET counter_value = GREATEST(sequence_counters.counter_value, EXCLUDED.counter_value), updated_at = now()`,
           [key, after.sequence_counters[key]]
         );
       }

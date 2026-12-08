@@ -151,6 +151,11 @@ function computeOverview(
     return bucket === "upcoming" || bucket === "due";
   });
   const customerById = new Map(state.customers.map((cu) => [cu.id, cu]));
+  const expiringLicensesAll = !gates.licenses ? [] : state.licenses.filter((l) => {
+    if (l.status !== "active") return false;
+    const day = renewalDayOf(l.expires_at, timeZone);
+    return day !== null && day >= todayDay && day <= addDaysIso(todayDay, RENEWAL_UPCOMING_DAYS);
+  });
   const panels = {
     recent_orders: !canSeeRevenue ? [] : sortByTimestamp(state.orders, "created_at", "desc")
       .slice(0, 5)
@@ -173,16 +178,7 @@ function computeOverview(
         order_number:
           state.orders.find((o) => o.id === s.order_id)?.order_number ?? null,
       })),
-    expiring_licenses: !gates.licenses ? [] : [...state.licenses]
-      .filter((l) => {
-        if (l.status !== "active") return false;
-        const day = renewalDayOf(l.expires_at, timeZone);
-        return (
-          day !== null &&
-          day >= todayDay &&
-          day <= addDaysIso(todayDay, RENEWAL_UPCOMING_DAYS)
-        );
-      })
+    expiring_licenses: [...expiringLicensesAll]
       .sort((a, b) => (a.expires_at ?? "") < (b.expires_at ?? "") ? -1 : 1)
       .slice(0, 5)
       .map((l) => {
@@ -219,6 +215,13 @@ function computeOverview(
     pending_payment_submissions: canSeeRevenue ? pendingSubmissions.length : null,
     upcoming_renewals: upcomingRenewals.length,
     panels,
+    // Honest panel totals: panels slice top 5; totals are full counts.
+    panel_totals: {
+      recent_orders: canSeeRevenue ? state.orders.length : null,
+      pending_submissions: canSeeRevenue ? pendingSubmissions.length : null,
+      expiring_licenses: gates.licenses ? expiringLicensesAll.length : null,
+    },
+    load_truncation: state.load_truncation ?? null,
     active_subscriptions: state.subscriptions.filter((s) => s.status === "active")
       .length,
     active_licenses: gates.licenses ? state.licenses.filter((l) => l.status === "active").length : null,

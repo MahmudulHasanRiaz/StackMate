@@ -111,6 +111,16 @@ export interface StackMateBindings {
   HYPERDRIVE_CACHED?: HyperdriveBinding;
   R2_BUCKET?: R2BucketBinding | undefined;
   /**
+   * Round C H4 retention (days, 0/unset = disabled — the safe
+   * default). Only terminal rows older than the window are pruned,
+   * in bounded batches, by the cron retention job. Audit logs are
+   * never pruned by this job (immutability + legal retention).
+   */
+  RETENTION_TRACKING_DAYS?: string | undefined;
+  RETENTION_WEBHOOK_DAYS?: string | undefined;
+  RETENTION_OUTBOX_DAYS?: string | undefined;
+  RETENTION_LICENSE_EVENTS_DAYS?: string | undefined;
+  /**
    * Plain Postgres connection string (OD-11, 2026-11-28): Hyperdrive
    * is OPTIONAL. When no HYPERDRIVE_NO_CACHE binding is configured,
    * resolveRuntimeConfig fills the connection from this value (Worker
@@ -290,6 +300,10 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
     HYPERDRIVE_CACHED:
       rawEnv.HYPERDRIVE_CACHED ?? rawEnv.HYPERDRIVE_NO_CACHE ?? { connectionString: fallbackDbUrl },
     R2_BUCKET: rawEnv.R2_BUCKET,
+    RETENTION_TRACKING_DAYS: rawEnv.RETENTION_TRACKING_DAYS ?? process.env.RETENTION_TRACKING_DAYS,
+    RETENTION_WEBHOOK_DAYS: rawEnv.RETENTION_WEBHOOK_DAYS ?? process.env.RETENTION_WEBHOOK_DAYS,
+    RETENTION_OUTBOX_DAYS: rawEnv.RETENTION_OUTBOX_DAYS ?? process.env.RETENTION_OUTBOX_DAYS,
+    RETENTION_LICENSE_EVENTS_DAYS: rawEnv.RETENTION_LICENSE_EVENTS_DAYS ?? process.env.RETENTION_LICENSE_EVENTS_DAYS,
   };
 }
 

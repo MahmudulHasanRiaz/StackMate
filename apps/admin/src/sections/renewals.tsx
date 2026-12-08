@@ -30,18 +30,17 @@ type RenewalBucket = (typeof BUCKETS)[number];
 
 export interface RenewalRow {
   id: string;
-  subscription_id?: string | null;
   subscription_number?: string | null;
   customer_id?: string | null;
-  customer_name?: string | null;
+  customer?: { id: string; name: string } | null;
   product_id?: string | null;
-  product_name?: string | null;
+  product?: { id: string; name: string } | null;
   status?: string | null;
+  bucket?: string | null;
   next_renewal_at?: string | null;
-  due_at?: string | null;
-  amount_minor?: number | null;
+  next_renewal_display?: string | null;
+  unit_amount_minor?: number | null;
   currency_code?: string | null;
-  last_error?: string | null;
   created_at?: string | null;
 }
 
@@ -87,19 +86,19 @@ export function RenewalsSection() {
         header: "Subscription",
         cell: ({ row }) => (
           <span className="sm-mono">
-            {row.original.subscription_number ?? row.original.subscription_id ?? "—"}
+            {row.original.subscription_number ?? "—"}
           </span>
         ),
       },
       {
         accessorKey: "customer_name",
         header: "Customer",
-        cell: ({ row }) => row.original.customer_name ?? "—",
+        cell: ({ row }) => row.original.customer?.name ?? "—",
       },
       {
         accessorKey: "product_name",
         header: "Product",
-        cell: ({ row }) => row.original.product_name ?? "—",
+        cell: ({ row }) => row.original.product?.name ?? "—",
       },
       {
         accessorKey: "status",
@@ -111,21 +110,21 @@ export function RenewalsSection() {
         accessorKey: "next_renewal_at",
         header: "Renewal due",
         cell: ({ row }) => (
-          <DateCell value={row.original.next_renewal_at ?? row.original.due_at ?? null} />
+          <DateCell value={row.original.next_renewal_at ?? null} />
         ),
       },
       {
-        accessorKey: "amount_minor",
+        accessorKey: "unit_amount_minor",
         header: "Amount",
         cell: ({ row }) =>
-          row.original.amount_minor !== undefined && row.original.amount_minor !== null
-            ? formatMinorMoney(row.original.amount_minor, row.original.currency_code ?? "BDT")
+          row.original.unit_amount_minor !== undefined && row.original.unit_amount_minor !== null
+            ? formatMinorMoney(row.original.unit_amount_minor, row.original.currency_code ?? "BDT")
             : "—",
       },
       {
-        accessorKey: "last_error",
-        header: "Last error",
-        cell: ({ row }) => row.original.last_error ?? "—",
+        accessorKey: "bucket",
+        header: "Bucket",
+        cell: ({ row }) => row.original.bucket ?? "—",
       },
       {
         accessorKey: "created_at",
@@ -138,7 +137,7 @@ export function RenewalsSection() {
 
   return (
     <section aria-labelledby="renewals-heading">
-      <PageHeader
+      <PageHeader headingId="renewals-heading"
         breadcrumb={[{ label: "Recurring & Access" }, { label: "Renewals" }]}
         title="Renewals"
         help="Upcoming, due, overdue, failed and cancelled renewals — the queue staff work, instead of one subscription at a time"

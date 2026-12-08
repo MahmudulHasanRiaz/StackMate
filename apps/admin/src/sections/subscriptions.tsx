@@ -277,7 +277,7 @@ export function SubscriptionsSection() {
 
   return (
     <section aria-labelledby="subscriptions-heading">
-      <PageHeader
+      <PageHeader headingId="subscriptions-heading"
         breadcrumb={[{ label: "Subscriptions" }]}
         title="Subscriptions"
         help="Recurring and lifetime subscriptions"
@@ -381,7 +381,7 @@ const lifecycle = useAdminMutation<unknown, string>({
   if (query.isPending) {
     return (
       <section aria-labelledby="subscription-detail-heading">
-        <PageHeader
+        <PageHeader headingId="subscription-detail-heading"
           breadcrumb={[{ label: "Subscriptions", href: "/subscriptions" }, { label: "…" }]}
           title="Subscription"
         />
@@ -393,7 +393,7 @@ const lifecycle = useAdminMutation<unknown, string>({
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="subscription-detail-heading">
-        <PageHeader
+        <PageHeader headingId="subscription-detail-heading"
           breadcrumb={[{ label: "Subscriptions", href: "/subscriptions" }, { label: "Not found" }]}
           title="Subscription"
         />
@@ -414,7 +414,7 @@ const lifecycle = useAdminMutation<unknown, string>({
 
   return (
     <section aria-labelledby="subscription-detail-heading">
-      <PageHeader
+      <PageHeader headingId="subscription-detail-heading"
         breadcrumb={[
           { label: "Subscriptions", href: "/subscriptions" },
           { label: sub.subscription_number },

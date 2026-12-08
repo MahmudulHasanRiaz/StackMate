@@ -72,6 +72,7 @@ import {
   Select,
   StatusBadge,
   Tabs,
+  tabPanelProps,
   Textarea,
   useConfirm,
   GroupField,
@@ -625,7 +626,7 @@ const create = useAdminMutation({
         </>
       }
     >
-      <Tabs
+      <Tabs idPrefix="package-wizard-tabs"
         tabs={WIZARD_STEPS.map((s) => ({ key: s.key, label: s.label }))}
         active={step}
         onChange={goStep}
@@ -635,6 +636,7 @@ const create = useAdminMutation({
           {submitError}
         </Alert>
       ) : null}
+      <div {...tabPanelProps("package-wizard-tabs", step)}>
       <form
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
@@ -780,6 +782,7 @@ const create = useAdminMutation({
           </>
         ) : null}
       </form>
+      </div>
     </Dialog>
   );
 }
@@ -808,7 +811,7 @@ export function PackagesSection() {
     queryKey: ["admin", "products", "picker-search", productSearch],
     queryFn: async () => {
       const res = await apiRequest<{ items: ProductListItem[] }>(
-        `/api/v1/admin/products?q=${encodeURIComponent(productSearch.trim())}`,
+        `/api/v1/admin/products?q=${encodeURIComponent(productSearch.trim())}&limit=100`,
       );
       return res.items;
     },
@@ -826,7 +829,17 @@ export function PackagesSection() {
   // product in the URL shows the picker below; a product=… that names
   // nothing is treated the same way.
   const productId = productParam;
-  const selectedProduct = products.find((p) => p.id === productId);
+  // Round C: a product beyond the first 100 must still resolve —
+  // fetch its detail directly when the loaded list misses it.
+  const listedProduct = products.find((p) => p.id === productId);
+  const productDetailQuery = useQuery({
+    queryKey: ["admin", "products", "detail", productId ?? "none"],
+    queryFn: () =>
+      apiRequest<ProductListItem>(`/api/v1/admin/products/${productId}`),
+    enabled: Boolean(productId) && !listedProduct && !productsQuery.isPending,
+    retry: false,
+  });
+  const selectedProduct = listedProduct ?? productDetailQuery.data;
 
   const search = list.q ?? "";
   // Server search + pagination: the product-scoped sub-endpoint
@@ -953,7 +966,7 @@ export function PackagesSection() {
 
   return (
     <section aria-labelledby="packages-heading">
-      <PageHeader
+      <PageHeader headingId="packages-heading"
         breadcrumb={[{ label: "Packages & Pricing" }]}
         title="Packages & Pricing"
         help={
@@ -969,7 +982,7 @@ export function PackagesSection() {
           ) : undefined
         }
       />
-      {productsQuery.isPending ? (
+      {productsQuery.isPending || (productId && !selectedProduct && productDetailQuery.isPending) ? (
         <div className="sm-table-wrap sm-table-wrap-pad">
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <div style={{ height: 20, width: "40%" }} className="sm-skeleton" />
@@ -984,7 +997,7 @@ export function PackagesSection() {
             onRetry={() => void productsQuery.refetch()}
           />
         </div>
-      ) : products.length === 0 ? (
+      ) : products.length === 0 && !selectedProduct ? (
         <div className="sm-table-wrap">
           <EmptyState
             icon={Tags}
@@ -1129,7 +1142,7 @@ export function PackagesSection() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           productId={selectedProduct.id}
-          products={products}
+          products={selectedProduct && !products.some((p) => p.id === selectedProduct.id) ? [selectedProduct, ...products] : products}
         />
       ) : null}
     </section>
@@ -1194,7 +1207,7 @@ const create = useAdminMutation({
     const setupMinor = toMinor(priceKind === "free" ? "0" : setupFee, currency);
     if (setupMinor.error) next.setupFee = setupMinor.error;
     const trial = Number(trialDays);
-    if (!Number.isInteger(trial) || trial < 0) {
+    if (trialDays.trim() === "" || !Number.isInteger(trial) || trial < 0 || trial > 3650) {
       next.trialDays = "Whole number, 0 or more.";
     }
     if (priceKind === "free") {
@@ -1422,7 +1435,7 @@ function EditPriceDialog({
     const setupMinor = toMinor(setupFee, currency);
     if (setupMinor.error) next.setupFee = setupMinor.error;
     const trial = Number(trialDays);
-    if (!Number.isInteger(trial) || trial < 0) {
+    if (trialDays.trim() === "" || !Number.isInteger(trial) || trial < 0 || trial > 3650) {
       next.trialDays = "Whole number, 0 or more.";
     }
     if (price.price_kind === "free" && (amountMinor.minor !== 0 || setupMinor.minor !== 0)) {
@@ -1849,7 +1862,7 @@ const disablePrice = useAdminMutation({
   if (query.isPending) {
     return (
       <section aria-labelledby="package-detail-heading">
-        <PageHeader
+        <PageHeader headingId="package-detail-heading"
           breadcrumb={[{ label: "Packages & Pricing", href: "/packages" }, { label: "…" }]}
           title="Package"
         />
@@ -1861,7 +1874,7 @@ const disablePrice = useAdminMutation({
   if (query.isError || !query.data) {
     return (
       <section aria-labelledby="package-detail-heading">
-        <PageHeader
+        <PageHeader headingId="package-detail-heading"
           breadcrumb={[{ label: "Packages & Pricing", href: "/packages" }, { label: "Package" }]}
           title="Package"
         />
@@ -1929,7 +1942,7 @@ const disablePrice = useAdminMutation({
 
   return (
     <section aria-labelledby="package-detail-heading">
-      <PageHeader
+      <PageHeader headingId="package-detail-heading"
         breadcrumb={[
           { label: "Packages & Pricing", href: "/packages" },
           { label: pkg.name },
@@ -1998,7 +2011,7 @@ const disablePrice = useAdminMutation({
         ]}
       >
 
-        <Tabs
+        <Tabs idPrefix="package-detail-tabs"
           tabs={[
             { key: "versions", label: `Versions (${versions.length})` },
             { key: "prices", label: `Prices (${allPrices.length})` },
@@ -2007,6 +2020,7 @@ const disablePrice = useAdminMutation({
           onChange={setTab}
         />
 
+        <div {...tabPanelProps("package-detail-tabs", tab)}>
         {tab === "versions" ? (
           <Card title="Versions">
             {versions.length === 0 ? (
@@ -2208,6 +2222,7 @@ const disablePrice = useAdminMutation({
           </Card>
         )}
 
+        </div>
         <EditPackageDialog
           open={editOpen}
           onClose={() => setEditOpen(false)}

@@ -60,6 +60,7 @@ import {
   Select,
   StatusBadge,
   Tabs,
+  tabPanelProps,
   Textarea,
   useConfirm,
   useToast,
@@ -537,7 +538,7 @@ const create = useAdminMutation({
           {submitError}
         </Alert>
       ) : null}
-      <Tabs
+      <Tabs idPrefix="feature-create-tabs"
         tabs={[
           { key: "single", label: "One feature" },
           { key: "bulk", label: "Several at once" },
@@ -553,6 +554,7 @@ const create = useAdminMutation({
       <Field label="Product" htmlFor="cf-product">
         <Input id="cf-product" value={productName} disabled />
       </Field>
+      <div {...tabPanelProps("feature-create-tabs", mode)}>
       {mode === "single" ? (
       <form
         onSubmit={(e: FormEvent) => {
@@ -801,6 +803,7 @@ const create = useAdminMutation({
         </Button>
       </form>
       )}
+      </div>
     </Dialog>
   );
 }
@@ -830,7 +833,7 @@ export function FeaturesSection() {
     queryKey: ["admin", "products", "picker-search", productSearch],
     queryFn: async () => {
       const res = await apiRequest<{ items: ProductListItem[] }>(
-        `/api/v1/admin/products?q=${encodeURIComponent(productSearch.trim())}`,
+        `/api/v1/admin/products?q=${encodeURIComponent(productSearch.trim())}&limit=100`,
       );
       return res.items;
     },
@@ -848,7 +851,17 @@ export function FeaturesSection() {
   // product in the URL shows the picker below; a product=… that names
   // nothing is treated the same way.
   const productId = productParam;
-  const selectedProduct = products.find((p) => p.id === productId);
+  // Round C: a product beyond the first 100 must still resolve —
+  // fetch its detail directly when the loaded list misses it.
+  const listedProduct = products.find((p) => p.id === productId);
+  const productDetailQuery = useQuery({
+    queryKey: ["admin", "products", "detail", productId ?? "none"],
+    queryFn: () =>
+      apiRequest<ProductListItem>(`/api/v1/admin/products/${productId}`),
+    enabled: Boolean(productId) && !listedProduct && !productsQuery.isPending,
+    retry: false,
+  });
+  const selectedProduct = listedProduct ?? productDetailQuery.data;
 
   const search = list.q ?? "";
   // Server search + pagination: the product-scoped sub-endpoint
@@ -1031,7 +1044,7 @@ const archive = useAdminMutation({
 
   return (
     <section aria-labelledby="features-heading">
-      <PageHeader
+      <PageHeader headingId="features-heading"
         breadcrumb={[{ label: "Features" }]}
         title="Features"
         help={
@@ -1047,7 +1060,7 @@ const archive = useAdminMutation({
           ) : undefined
         }
       />
-      {productsQuery.isPending ? (
+      {productsQuery.isPending || (productId && !selectedProduct && productDetailQuery.isPending) ? (
         <div className="sm-table-wrap sm-table-wrap-pad">
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <div style={{ height: 20, width: "40%" }} className="sm-skeleton" />
@@ -1062,7 +1075,7 @@ const archive = useAdminMutation({
             onRetry={() => void productsQuery.refetch()}
           />
         </div>
-      ) : products.length === 0 ? (
+      ) : products.length === 0 && !selectedProduct ? (
         <div className="sm-table-wrap">
           <EmptyState
             icon={ListChecks}
@@ -1414,7 +1427,7 @@ const archive = useAdminMutation({
     if (resolveQuery.isPending) {
       return (
         <section aria-labelledby="feature-detail-heading">
-          <PageHeader
+          <PageHeader headingId="feature-detail-heading"
             breadcrumb={[{ label: "Features", href: "/features" }, { label: "…" }]}
             title="Feature"
           />
@@ -1424,7 +1437,7 @@ const archive = useAdminMutation({
     }
     return (
       <section aria-labelledby="feature-detail-heading">
-        <PageHeader
+        <PageHeader headingId="feature-detail-heading"
           breadcrumb={[{ label: "Features", href: "/features" }, { label: "Feature" }]}
           title="Feature"
         />
@@ -1441,7 +1454,7 @@ const archive = useAdminMutation({
   if (detailQuery.isPending) {
     return (
       <section aria-labelledby="feature-detail-heading">
-        <PageHeader
+        <PageHeader headingId="feature-detail-heading"
           breadcrumb={[{ label: "Features", href: "/features" }, { label: "…" }]}
           title="Feature"
         />
@@ -1453,7 +1466,7 @@ const archive = useAdminMutation({
   if (detailQuery.isError || !detailQuery.data) {
     return (
       <section aria-labelledby="feature-detail-heading">
-        <PageHeader
+        <PageHeader headingId="feature-detail-heading"
           breadcrumb={[{ label: "Features", href: "/features" }, { label: "Feature" }]}
           title="Feature"
         />
@@ -1492,7 +1505,7 @@ const archive = useAdminMutation({
 
   return (
     <section aria-labelledby="feature-detail-heading">
-      <PageHeader
+      <PageHeader headingId="feature-detail-heading"
         breadcrumb={[
           { label: "Features", href: "/features" },
           { label: feature.name },

@@ -136,7 +136,7 @@ export function ProfitLossSection() {
 
   return (
     <section aria-labelledby="profit-loss-heading">
-      <PageHeader
+      <PageHeader headingId="profit-loss-heading"
         breadcrumb={[{ label: "Finance" }, { label: "Profit & Loss" }]}
         title="Profit & Loss"
         help="Sales minus expenses for the selected period. Sales come from orders; expenses from recorded expenses. Pick a product to see its own P&L."
@@ -207,19 +207,23 @@ export function ProfitLossSection() {
               {report.byCategory.length === 0 ? (
                 <p className="sm-hint">No expenses in this period.</p>
               ) : (
-                <table className="sm-table">
+                <div style={{ overflowX: "auto" }}>
+                <table className="sm-table" style={{ minWidth: 420 }}>
                   <thead>
                     <tr>
                       <th>Category</th>
                       <th>Expenses</th>
-                      <th>Share</th>
+                      <th>Share (own)</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.byCategory.map((row) => {
+                      // Share is OWN spend only — roll-up shares
+                      // double-count descendants and sum past 100%.
+                      const ownMinor = row.ownTotalMinor ?? row.totalMinor;
                       const share =
                         report.expenses.totalMinor > 0
-                          ? (row.totalMinor / report.expenses.totalMinor) * 100
+                          ? (ownMinor / report.expenses.totalMinor) * 100
                           : 0;
                       return (
                         <tr key={row.categoryId}>
@@ -240,19 +244,14 @@ export function ProfitLossSection() {
                             </span>
                           </td>
                           <td>
-                            <MoneyCell currency={EXPENSE_CURRENCY} minor={row.totalMinor} />
-                            <span className="sm-hint"> · {row.count}</span>
-                            {row.ownTotalMinor !== undefined &&
-                              row.ownTotalMinor < row.totalMinor && (
-                                <span className="sm-hint">
-                                  {" "}
-                                  · own{" "}
-                                  <MoneyCell
-                                    currency={EXPENSE_CURRENCY}
-                                    minor={row.ownTotalMinor}
-                                  />
-                                </span>
-                              )}
+                            <MoneyCell currency={EXPENSE_CURRENCY} minor={ownMinor} />
+                            <span className="sm-hint"> · {row.count} own</span>
+                            {row.totalMinor > ownMinor && (
+                              <span className="sm-hint">
+                                {" "}· incl. sub-categories{" "}
+                                <MoneyCell currency={EXPENSE_CURRENCY} minor={row.totalMinor} />
+                              </span>
+                            )}
                           </td>
                           <td>
                             <span style={{ display: "inline-flex", alignItems: "center", gap: 8, width: "100%" }}>
@@ -286,6 +285,7 @@ export function ProfitLossSection() {
                     })}
                   </tbody>
                 </table>
+                </div>
               )}
             </Card>
 
@@ -297,7 +297,8 @@ export function ProfitLossSection() {
                     : "No sales or expenses by product in this period."}
                 </p>
               ) : (
-                <table className="sm-table">
+                <div style={{ overflowX: "auto" }}>
+                <table className="sm-table" style={{ minWidth: 480 }}>
                   <thead>
                     <tr>
                       <th>Product</th>
@@ -323,12 +324,13 @@ export function ProfitLossSection() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </Card>
           </div>
 
           <div style={{ marginTop: 16 }}>
-            <Card title={`Daily trend (${report.trend.length} day${report.trend.length === 1 ? "" : "s"})`}>
+            <Card title={`${report.trendGranularity === "month" ? "Monthly" : "Daily"} trend (${report.trend.length} ${report.trendGranularity === "month" ? "month" : "day"}${report.trend.length === 1 ? "" : "s"})`}>
               {report.trend.length === 0 ? (
                 <EmptyState
                   icon={ChartNoAxesCombined}
@@ -355,7 +357,11 @@ export function ProfitLossSection() {
                           <tr key={point.date}>
                             <td>
                               <span className="sm-tabular">
-                                {point.date ? isoToDdmmyyyy(point.date) : "—"}
+                                {point.date
+                                  ? report.trendGranularity === "month"
+                                    ? point.date
+                                    : isoToDdmmyyyy(point.date)
+                                  : "—"}
                               </span>
                             </td>
                             <td>

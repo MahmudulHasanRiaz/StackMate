@@ -107,10 +107,14 @@ export function useDashboardStream<TOverview extends { panels?: unknown }, TChar
     setStatus("streaming");
     setError(null);
     const controller = new AbortController();
-    const timer = window.setTimeout(
-      () => controller.abort(new Error("dashboard stream timed out")),
-      API_REQUEST_TIMEOUT_MS,
-    );
+    // HIGH1: distinguish timeout abort from unmount abort — the old
+    // catch returned on ANY abort, so a timeout never fell back and
+    // the dashboard hung in "streaming" forever.
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error("dashboard stream timed out"));
+    }, API_REQUEST_TIMEOUT_MS);
     let cancelled = false;
     let sawTotals = false;
 
@@ -177,6 +181,14 @@ export function useDashboardStream<TOverview extends { panels?: unknown }, TChar
           );
         }
         await consumeNdjsonStream(res, applyEvent, controller.signal);
+        if (timedOut) {
+          throw new ApiClientError(
+            "STREAM_TIMEOUT",
+            "The dashboard stream timed out.",
+            "unknown",
+            0,
+          );
+        }
         if (controller.signal.aborted) return;
         window.clearTimeout(timer);
         // A stream that ends without a totals event is a protocol
@@ -192,13 +204,17 @@ export function useDashboardStream<TOverview extends { panels?: unknown }, TChar
         if (!cancelled) setStatus("ready");
       } catch (err) {
         window.clearTimeout(timer);
-        if (cancelled || controller.signal.aborted) return;
+        if (cancelled) return;
+        if (controller.signal.aborted && !timedOut) return;
+        const failure = timedOut
+          ? new ApiClientError("STREAM_TIMEOUT", "The dashboard stream timed out.", "unknown", 0)
+          : err;
         // Invalidate any half-streamed cache entries so the fallback
         // queries refetch instead of serving partial data as fresh.
         void queryClient.invalidateQueries({ queryKey: overviewKey });
         void queryClient.invalidateQueries({ queryKey: chartsKey });
         if (!cancelled) {
-          setError(err instanceof Error ? err : new Error("Dashboard stream failed"));
+          setError(failure instanceof Error ? failure : new Error("Dashboard stream failed"));
           setStatus("fallback");
         }
       }

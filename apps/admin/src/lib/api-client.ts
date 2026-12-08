@@ -354,6 +354,8 @@ export interface ProfitLossByCategory {
   totalMinor: number;
   /** Own expenses only (excludes descendants); totalMinor is the roll-up. */
   ownTotalMinor?: number;
+  parentCategoryId?: string | null;
+  depth?: number;
   count: number;
 }
 
@@ -384,6 +386,7 @@ export interface ProfitLossReport {
   byCategory: ProfitLossByCategory[];
   byProduct: ProfitLossByProduct[];
   trend: ProfitLossTrendPoint[];
+  trendGranularity: "day" | "month";
 }
 
 export interface ExpenseCategoryInput {
@@ -526,6 +529,9 @@ function normalizeProfitLoss(raw: unknown): ProfitLossReport {
         categoryName: pickString(row, "categoryName", "category_name") ?? "—",
         color: pickString(row, "color", "color"),
         totalMinor: pickNumber(row, "totalMinor", "total_minor"),
+        ownTotalMinor: pickNumber(row, "ownTotalMinor", "own_total_minor"),
+        parentCategoryId: pickString(row, "parentCategoryId", "parent_category_id"),
+        depth: pickNumber(row, "depth", "depth"),
         count: pickNumber(row, "count", "count"),
       };
     }),
@@ -541,6 +547,10 @@ function normalizeProfitLoss(raw: unknown): ProfitLossReport {
         expenseCount: pickNumber(row, "expenseCount", "expense_count"),
       };
     }),
+    trendGranularity:
+      pickString(r, "trendGranularity", "trend_granularity") === "month"
+        ? "month"
+        : "day",
     trend: (trend as unknown[]).map((item) => {
       const row = asRecord(item);
       return {

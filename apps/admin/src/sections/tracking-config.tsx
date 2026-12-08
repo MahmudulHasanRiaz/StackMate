@@ -98,7 +98,7 @@ export function TrackingConfigSection() {
 
   return (
     <section aria-labelledby="tracking-config-heading">
-      <PageHeader
+      <PageHeader headingId="tracking-config-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Tracking" }]}
         title="Tracking"
         help="Pixel groups — Meta Pixel + Conversions API, TikTok, and more"

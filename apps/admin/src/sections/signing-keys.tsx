@@ -185,7 +185,7 @@ export function SigningKeysSection() {
 
   return (
     <section aria-labelledby="signing-keys-heading">
-      <PageHeader
+      <PageHeader headingId="signing-keys-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Signing Keys" }]}
         title="Signing Keys"
         help="License entitlement signing keys — rotate after a suspected compromise, revoke a retired key"

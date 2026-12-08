@@ -1015,11 +1015,18 @@ export function Tabs({
   tabs,
   active,
   onChange,
+  idPrefix,
 }: {
   tabs: { key: string; label: string }[];
   active: string;
   onChange: (key: string) => void;
+  /** Panel wiring: tabs get id `${idPrefix}-tab-<key>` and
+   *  aria-controls `${idPrefix}-panel-<key>`; callers render the
+   *  active panel with role="tabpanel" id + aria-labelledby. */
+  idPrefix?: string;
 }) {
+  const generated = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const prefix = idPrefix ?? `tabs-${generated}`;
   const listRef = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -1041,9 +1048,12 @@ export function Tabs({
       {tabs.map((t) => (
         <button
           key={t.key}
+          id={`${prefix}-tab-${t.key}`}
           type="button"
           role="tab"
           aria-selected={t.key === active}
+          aria-controls={`${prefix}-panel-${t.key}`}
+          tabIndex={t.key === active ? 0 : -1}
           className="sm-tab"
           onClick={() => onChange(t.key)}
         >
@@ -1052,6 +1062,15 @@ export function Tabs({
       ))}
     </div>
   );
+}
+
+/** Props for a Tabs panel wired to the tab with the same prefix/key. */
+export function tabPanelProps(idPrefix: string, key: string) {
+  return {
+    role: "tabpanel" as const,
+    id: `${idPrefix}-panel-${key}`,
+    "aria-labelledby": `${idPrefix}-tab-${key}`,
+  };
 }
 
 /* ------------------------------------------------------------------ */

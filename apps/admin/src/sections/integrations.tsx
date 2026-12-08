@@ -71,6 +71,7 @@ import {
   TableSkeleton,
   DetailSkeleton,
   Tabs,
+  tabPanelProps,
   Textarea,
   Toolbar,
   useConfirm,
@@ -318,7 +319,7 @@ export function IntegrationsSection() {
 
   return (
     <section aria-labelledby="integrations-heading">
-      <PageHeader
+      <PageHeader headingId="integrations-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Websites & Credentials" }]}
         title="Websites & Credentials"
         help="Integrated sites, their credentials and domains"
@@ -625,7 +626,7 @@ const revoke = useAdminMutation<IntegratedSite, void>({
   if (query.isPending) {
     return (
       <section aria-labelledby="site-detail-heading">
-        <PageHeader
+        <PageHeader headingId="site-detail-heading"
           breadcrumb={[{ label: "Settings" }, { label: "Websites & Credentials" }]}
           title="Integrated site"
         />
@@ -637,7 +638,7 @@ const revoke = useAdminMutation<IntegratedSite, void>({
   if (query.isError || !site) {
     return (
       <section aria-labelledby="site-detail-heading">
-        <PageHeader
+        <PageHeader headingId="site-detail-heading"
           breadcrumb={[
             { label: "Settings" },
             { label: "Websites & Credentials", href: "/settings/websites" },
@@ -663,7 +664,7 @@ const revoke = useAdminMutation<IntegratedSite, void>({
 
   return (
     <section aria-labelledby="site-detail-heading">
-      <PageHeader
+      <PageHeader headingId="site-detail-heading"
         breadcrumb={[
           { label: "Settings" },
           { label: "Websites & Credentials", href: "/settings/websites" },
@@ -717,7 +718,7 @@ const revoke = useAdminMutation<IntegratedSite, void>({
             Revoke site
           </Button>
         </Toolbar>
-        <Tabs
+        <Tabs idPrefix="site-detail-tabs"
           tabs={[
             { key: "products", label: `Products (${site.product_ids.length})` },
             {
@@ -729,6 +730,7 @@ const revoke = useAdminMutation<IntegratedSite, void>({
           active={tab}
           onChange={setTab}
         />
+        <div {...tabPanelProps("site-detail-tabs", tab)}>
         {tab === "products" ? (
           <SiteProductsTab site={site} />
         ) : tab === "credentials" ? (
@@ -736,6 +738,7 @@ const revoke = useAdminMutation<IntegratedSite, void>({
         ) : (
           <SiteDomainsTab site={site} />
         )}
+        </div>
         <EditSiteDialog
           open={editOpen}
           onClose={() => setEditOpen(false)}

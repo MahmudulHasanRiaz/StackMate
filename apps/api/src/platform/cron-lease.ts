@@ -44,6 +44,7 @@ export const CRON_LEASE_STALE_MS = 10 * 60 * 1000;
 export const CRON_JOB_OUTBOX_DRAIN = "outbox_drain";
 export const CRON_JOB_RENEWAL_SWEEP = "renewal_sweep";
 export const CRON_JOB_BACKUP = "backup";
+export const CRON_JOB_RETENTION = "retention_prune";
 
 function isMissingTable(error: unknown): boolean {
   return (error as { code?: string })?.code === "42P01";

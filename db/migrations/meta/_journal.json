@@ -225,6 +225,27 @@
       "when": 1795621811000,
       "tag": "0031_cron_lease_unique_running",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "8",
+      "when": 1795621812000,
+      "tag": "0032_audit_round_c_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "8",
+      "when": 1795621813000,
+      "tag": "0033_audit_round_c_constraints",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "8",
+      "when": 1795621814000,
+      "tag": "0034_audit_round_c_rls_grants",
+      "breakpoints": true
     }
   ]
 }
