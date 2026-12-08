@@ -77,6 +77,7 @@ import {
   MoneyCell,
   SearchableSelect,
   Select,
+  Skeleton,
   StatusBadge,
   TableSkeleton,
   Textarea,
@@ -490,6 +491,10 @@ export function OrdersSection() {
           </Select>
         }
         getRowId={(row) => row.id}
+        detailPrefetch={{
+          section: "orders",
+          pathFor: (row) => `/api/v1/admin/orders/${row.id}`,
+        }}
       />
       {wizardOpen ? (
         <CreateOrderWizard
@@ -573,13 +578,52 @@ export function OrderDetailSection({ id }: { id: string }) {
   });
 
   if (query.isPending) {
+    // Progressive detail (streaming round, 2026-12-08): the header,
+    // the inspector facts and the section chrome render immediately;
+    // each body section sits behind its own skeleton instead of one
+    // whole-page block.
+    const skeletonFacts = (labels: string[]) =>
+      labels.map((label) => ({
+        label,
+        value: <Skeleton height={16} width="70%" />,
+      }));
     return (
       <section aria-labelledby="order-heading">
         <PageHeader
           breadcrumb={[{ label: "Orders", href: "/orders" }, { label: "…" }]}
           title="Order"
         />
-        <TableSkeleton rows={5} />
+        <DetailLayout
+          title="Order"
+          facts={skeletonFacts([
+            "Status",
+            "Payment",
+            "Customer",
+            "Total",
+            "Paid",
+            "Due",
+            "Activation",
+            "Grace days",
+            "Created",
+            "Updated",
+          ])}
+        >
+          <Card title="Items">
+            <TableSkeleton
+              rows={4}
+              columns={[
+                { label: "Product" },
+                { label: "Package" },
+                { label: "Qty" },
+                { label: "Unit" },
+                { label: "Line total" },
+              ]}
+            />
+          </Card>
+          <Card title="Payment plan">
+            <TableSkeleton rows={3} />
+          </Card>
+        </DetailLayout>
       </section>
     );
   }

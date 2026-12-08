@@ -48,6 +48,7 @@ import {
   Select,
   StatusBadge,
   TableSkeleton,
+  DetailSkeleton,
   useConfirm,
 } from "../components/primitives";
 
@@ -384,7 +385,7 @@ const lifecycle = useAdminMutation<unknown, string>({
           breadcrumb={[{ label: "Subscriptions", href: "/subscriptions" }, { label: "…" }]}
           title="Subscription"
         />
-        <TableSkeleton rows={6} />
+        <DetailSkeleton />
       </section>
     );
   }

@@ -31,10 +31,10 @@ import {
   Button,
   ErrorState,
   Field,
+  FormSkeleton,
   Input,
   Select,
   Switch,
-  TableSkeleton,
   useToast,
 } from "../components/primitives";
 
@@ -223,7 +223,20 @@ export function EmailSettingsSection() {
     queryKey: ["auth-config"],
     queryFn: () => apiRequest<AuthConfig>("/api/v1/admin/auth-config"),
   });
-  if (query.isPending) return <TableSkeleton rows={5} />;
+  if (query.isPending) {
+    // Form-shaped skeleton WITH the header (streaming round): the
+    // settings page never shows a bare table skeleton with no title.
+    return (
+      <div className="sm-page">
+        <PageHeader
+          breadcrumb={[{ label: "Settings" }, { label: "Email" }]}
+          title="Email"
+          help="Provider-agnostic SMTP settings used for password resets, invitations and 2FA recovery. The test email goes only to your own address."
+        />
+        <FormSkeleton fields={5} />
+      </div>
+    );
+  }
   if (query.isError || !query.data) {
     return (
       <ErrorState
@@ -333,7 +346,7 @@ function RemindersForm() {
     if (Object.keys(next).length > 0) return;
     mutation.mutate();
   };
-  if (query.isPending) return <TableSkeleton rows={3} />;
+  if (query.isPending) return <FormSkeleton fields={2} />;
   if (query.isError) {
     return (
       <ErrorState

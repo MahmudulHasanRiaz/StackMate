@@ -23,9 +23,12 @@ import {
   computeOrderPaid,
   computeOrderRemaining,
 } from "../../modules/customers/service.ts";
+import type { StackMateBindings } from "../../env.ts";
+import type { DatabaseState } from "../../platform/db/store.ts";
 import {
   isTimestampInOverviewRange,
   parseOverviewRange,
+  type OverviewRange,
 } from "../../modules/analytics/overview-range.ts";
 import { computeProfitLoss } from "../../modules/analytics/pnl.ts";
 import { computeDashboard } from "../../modules/analytics/dashboard.ts";
@@ -99,6 +102,130 @@ const renewalBucketOf = (
 };
 
 export function registerAdminPlatformAnalyticsRoutes(app: Hono<AppEnv>): void {
+// Overview payload (totals + panels) computed from the already-loaded
+// in-memory state. Shared by the overview endpoint and the
+// dashboard-stream endpoint so the two can never drift apart.
+function computeOverview(
+  state: DatabaseState,
+  env: StackMateBindings,
+  canSeeRevenue: boolean,
+  range: OverviewRange | null,
+) {
+  const timeZone = env.DEFAULT_TIMEZONE;
+  const inRange = (iso: string | null | undefined) =>
+    isTimestampInOverviewRange(iso, range, timeZone);
+  // Revenue: paid orders completed in the range. A null range
+  // (all time) matches every paid order, including one with no
+  // completed_at — exactly the pre-filter computation.
+  const paidOrders = state.orders.filter(
+    (o) =>
+      o.payment_status === "paid" &&
+      (range === null ? true : inRange(o.completed_at)),
+  );
+  const verifiedRevenueMinor = paidOrders.reduce((acc, o) => acc + o.total_minor, 0);
+  const ordersInRange = state.orders.filter((o) => inRange(o.created_at));
+  const paidOrdersInRange = ordersInRange.filter((o) => o.payment_status === "paid");
+  const pendingSubmissions = state.payment_submissions.filter(
+    (s) => s.status === "submitted" || s.status === "under_review"
+  );
+
+  // B-06: one call instead of four — the overview carries the
+  // three dashboard panels' top-5 rows (Worker D consumes
+  // `panels`; the SPA's separate panel queries stay as a
+  // fallback until it switches over). Panels are server-sorted
+  // over the full set, so a row is never hidden by a
+  // creation-sorted ?limit=100 window (the old D-02 gap).
+  // E-11: upcoming_renewals = renewable subscriptions whose
+  // next renewal falls within 30 days (the upcoming + due
+  // buckets of the renewals view).
+  const todayDay = new Date().toISOString().slice(0, 10);
+  const upcomingRenewals = state.subscriptions.filter((s) => {
+    const bucket = renewalBucketOf(s, todayDay);
+    return bucket === "upcoming" || bucket === "due";
+  });
+  const customerById = new Map(state.customers.map((cu) => [cu.id, cu]));
+  const panels = {
+    recent_orders: sortByTimestamp(state.orders, "created_at", "desc")
+      .slice(0, 5)
+      .map((o) => ({
+        ...o,
+        customer: customerById.get(o.customer_id) ?? null,
+        paid_amount_minor: computeOrderPaid(state, o.id),
+        remaining_minor: computeOrderRemaining(state, o),
+        created_date_display: formatDisplayDateDDMMYYYY(
+          o.created_at,
+          env.DEFAULT_TIMEZONE
+        ),
+      })),
+    pending_submissions: [...pendingSubmissions]
+      .sort((a, b) => (a.submitted_at < b.submitted_at ? 1 : -1))
+      .slice(0, 5)
+      .map((s) => ({
+        ...s,
+        customer: customerById.get(s.customer_id) ?? null,
+        order_number:
+          state.orders.find((o) => o.id === s.order_id)?.order_number ?? null,
+      })),
+    expiring_licenses: [...state.licenses]
+      .filter((l) => {
+        if (l.status !== "active") return false;
+        const day = renewalDayOf(l.expires_at);
+        return (
+          day !== null &&
+          day >= todayDay &&
+          day <= addDaysIso(todayDay, RENEWAL_UPCOMING_DAYS)
+        );
+      })
+      .sort((a, b) => (a.expires_at ?? "") < (b.expires_at ?? "") ? -1 : 1)
+      .slice(0, 5)
+      .map((l) => {
+        const { license_key_hash: _h, issued_raw_key_once: _r, ...safe } = l;
+        const customer = customerById.get(l.customer_id);
+        const product = state.products.find((p) => p.id === l.product_id);
+        return {
+          ...safe,
+          customer_name: customer?.name ?? null,
+          product_code: product?.code ?? null,
+          product_name: product?.name ?? null,
+          active_activations_count: l.activations.filter((a) => a.status === "active")
+            .length,
+          expires_date_display: l.expires_at
+            ? formatDisplayDateDDMMYYYY(l.expires_at, env.DEFAULT_TIMEZONE)
+            : "Lifetime",
+        };
+      }),
+  };
+
+  return {
+    currency_code: env.DEFAULT_CURRENCY,
+    total_products: state.products.length,
+    active_products: state.products.filter((p) => p.status === "active").length,
+    total_customers: state.customers.length,
+    // F-02: order/payment counts are finance data too — gated
+    // on the same canSeeRevenue predicate as
+    // verified_revenue_minor (null, not 0, when the caller
+    // lacks payments.read, so a missing value is never
+    // mistaken for "no orders"). The SPA hides these cards on
+    // null, as it does for revenue.
+    total_orders: canSeeRevenue ? ordersInRange.length : null,
+    paid_orders: canSeeRevenue ? paidOrdersInRange.length : null,
+    pending_payment_submissions: canSeeRevenue ? pendingSubmissions.length : null,
+    upcoming_renewals: upcomingRenewals.length,
+    panels,
+    active_subscriptions: state.subscriptions.filter((s) => s.status === "active")
+      .length,
+    active_licenses: state.licenses.filter((l) => l.status === "active").length,
+    expired_or_revoked_licenses: state.licenses.filter(
+      (l) => l.status === "expired" || l.status === "revoked"
+    ).length,
+    verified_revenue_minor: canSeeRevenue ? verifiedRevenueMinor : null,
+    pending_outbox_events: state.outbox_events.filter(
+      (e) => e.status === "pending"
+    ).length,
+    range,
+  };
+}
+
   app.get("/api/v1/admin/analytics/overview", async (c) => {
     const store = c.var.store;
     const env = c.var.env;
@@ -116,119 +243,7 @@ export function registerAdminPlatformAnalyticsRoutes(app: Hono<AppEnv>): void {
       principal.roles.includes("super_admin") ||
       principal.permissions.includes("payments.read");
     const range = parseOverviewRange(new URL(c.req.url).searchParams);
-    const timeZone = env.DEFAULT_TIMEZONE;
-    const inRange = (iso: string | null | undefined) =>
-      isTimestampInOverviewRange(iso, range, timeZone);
-    // Revenue: paid orders completed in the range. A null range
-    // (all time) matches every paid order, including one with no
-    // completed_at — exactly the pre-filter computation.
-    const paidOrders = store.state.orders.filter(
-      (o) =>
-        o.payment_status === "paid" &&
-        (range === null ? true : inRange(o.completed_at)),
-    );
-    const verifiedRevenueMinor = paidOrders.reduce((acc, o) => acc + o.total_minor, 0);
-    const ordersInRange = store.state.orders.filter((o) => inRange(o.created_at));
-    const paidOrdersInRange = ordersInRange.filter((o) => o.payment_status === "paid");
-    const pendingSubmissions = store.state.payment_submissions.filter(
-      (s) => s.status === "submitted" || s.status === "under_review"
-    );
-
-    // B-06: one call instead of four — the overview carries the
-    // three dashboard panels' top-5 rows (Worker D consumes
-    // `panels`; the SPA's separate panel queries stay as a
-    // fallback until it switches over). Panels are server-sorted
-    // over the full set, so a row is never hidden by a
-    // creation-sorted ?limit=100 window (the old D-02 gap).
-    // E-11: upcoming_renewals = renewable subscriptions whose
-    // next renewal falls within 30 days (the upcoming + due
-    // buckets of the renewals view).
-    const todayDay = new Date().toISOString().slice(0, 10);
-    const upcomingRenewals = store.state.subscriptions.filter((s) => {
-      const bucket = renewalBucketOf(s, todayDay);
-      return bucket === "upcoming" || bucket === "due";
-    });
-    const customerById = new Map(store.state.customers.map((cu) => [cu.id, cu]));
-    const panels = {
-      recent_orders: sortByTimestamp(store.state.orders, "created_at", "desc")
-        .slice(0, 5)
-        .map((o) => ({
-          ...o,
-          customer: customerById.get(o.customer_id) ?? null,
-          paid_amount_minor: computeOrderPaid(store.state, o.id),
-          remaining_minor: computeOrderRemaining(store.state, o),
-          created_date_display: formatDisplayDateDDMMYYYY(
-            o.created_at,
-            env.DEFAULT_TIMEZONE
-          ),
-        })),
-      pending_submissions: [...pendingSubmissions]
-        .sort((a, b) => (a.submitted_at < b.submitted_at ? 1 : -1))
-        .slice(0, 5)
-        .map((s) => ({
-          ...s,
-          customer: customerById.get(s.customer_id) ?? null,
-          order_number:
-            store.state.orders.find((o) => o.id === s.order_id)?.order_number ?? null,
-        })),
-      expiring_licenses: [...store.state.licenses]
-        .filter((l) => {
-          if (l.status !== "active") return false;
-          const day = renewalDayOf(l.expires_at);
-          return (
-            day !== null &&
-            day >= todayDay &&
-            day <= addDaysIso(todayDay, RENEWAL_UPCOMING_DAYS)
-          );
-        })
-        .sort((a, b) => (a.expires_at ?? "") < (b.expires_at ?? "") ? -1 : 1)
-        .slice(0, 5)
-        .map((l) => {
-          const { license_key_hash: _h, issued_raw_key_once: _r, ...safe } = l;
-          const customer = customerById.get(l.customer_id);
-          const product = store.state.products.find((p) => p.id === l.product_id);
-          return {
-            ...safe,
-            customer_name: customer?.name ?? null,
-            product_code: product?.code ?? null,
-            product_name: product?.name ?? null,
-            active_activations_count: l.activations.filter((a) => a.status === "active")
-              .length,
-            expires_date_display: l.expires_at
-              ? formatDisplayDateDDMMYYYY(l.expires_at, env.DEFAULT_TIMEZONE)
-              : "Lifetime",
-          };
-        }),
-    };
-
-    return ok(c, {
-      currency_code: env.DEFAULT_CURRENCY,
-      total_products: store.state.products.length,
-      active_products: store.state.products.filter((p) => p.status === "active").length,
-      total_customers: store.state.customers.length,
-      // F-02: order/payment counts are finance data too — gated
-      // on the same canSeeRevenue predicate as
-      // verified_revenue_minor (null, not 0, when the caller
-      // lacks payments.read, so a missing value is never
-      // mistaken for "no orders"). The SPA hides these cards on
-      // null, as it does for revenue.
-      total_orders: canSeeRevenue ? ordersInRange.length : null,
-      paid_orders: canSeeRevenue ? paidOrdersInRange.length : null,
-      pending_payment_submissions: canSeeRevenue ? pendingSubmissions.length : null,
-      upcoming_renewals: upcomingRenewals.length,
-      panels,
-      active_subscriptions: store.state.subscriptions.filter((s) => s.status === "active")
-        .length,
-      active_licenses: store.state.licenses.filter((l) => l.status === "active").length,
-      expired_or_revoked_licenses: store.state.licenses.filter(
-        (l) => l.status === "expired" || l.status === "revoked"
-      ).length,
-      verified_revenue_minor: canSeeRevenue ? verifiedRevenueMinor : null,
-      pending_outbox_events: store.state.outbox_events.filter(
-        (e) => e.status === "pending"
-      ).length,
-      range,
-    });
+    return ok(c, computeOverview(store.state, env, canSeeRevenue, range));
   });
 
   // OD-07 dashboard (PRD §18) — full dashboard surface in one call:
@@ -269,6 +284,75 @@ export function registerAdminPlatformAnalyticsRoutes(app: Hono<AppEnv>): void {
       canSeeMoney,
     });
     return ok(c, result);
+  });
+
+  // Dashboard stream (streaming + skeleton round, 2026-12-08) — ONE
+  // request that pays the store load once and streams the dashboard
+  // in three NDJSON events: totals → series → panels.
+  //
+  // The store is opened once by the requestStore middleware before
+  // the handler runs and closed in its `finally` after the handler
+  // returns (middleware/store.ts) — so the handler precomputes all
+  // three sections from the already-loaded in-memory state BEFORE
+  // returning, and the ReadableStream only enqueues those precomputed
+  // lines. No DB access happens during stream pull, so the close is
+  // safe. No `{data}` envelope and no Content-Length: the SPA reads
+  // NDJSON lines as they arrive and falls back to the overview +
+  // dashboard endpoints on any stream error.
+  app.get("/api/v1/admin/analytics/dashboard-stream", async (c) => {
+    const store = c.var.store;
+    const env = c.var.env;
+    const principal = requirePrincipal(c);
+    const requestId = c.var.requestId;
+    await assertStaffPermissionAudited(store, principal, "products.read", requestId);
+    const canSeeMoney =
+      principal.roles.includes("super_admin") ||
+      principal.permissions.includes("payments.read");
+    const params = new URL(c.req.url).searchParams;
+    const range = parseOverviewRange(params);
+    const queryOrNull = (name: string): string | null => {
+      const value = c.req.query(name);
+      return value ? value : null;
+    };
+    // Validate + compute BEFORE emitting anything: a bad filter is a
+    // normal 400 JSON error, never a half-emitted stream.
+    const overview = computeOverview(store.state, env, canSeeMoney, range);
+    const dashboard = computeDashboard(store.state, {
+      range,
+      productId: queryOrNull("productId"),
+      paymentStatus: queryOrNull("paymentStatus"),
+      subscriptionStatus: queryOrNull("subscriptionStatus"),
+      source: queryOrNull("source"),
+      currencyCode: env.DEFAULT_CURRENCY,
+      timeZone: env.DEFAULT_TIMEZONE,
+      todayDay: new Date().toISOString().slice(0, 10),
+      canSeeMoney,
+    });
+    const { panels, ...totals } = overview;
+    const lines = [
+      JSON.stringify({ event: "totals", data: totals }),
+      JSON.stringify({ event: "series", data: dashboard }),
+      JSON.stringify({ event: "panels", data: panels }),
+    ];
+    let index = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (index < lines.length) {
+          controller.enqueue(new TextEncoder().encode(`${lines[index]!}\n`));
+          index += 1;
+        } else {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/x-ndjson",
+        "Cache-Control": "no-store",
+        "X-Request-Id": requestId,
+      },
+    });
   });
 
   // Profit & Loss — sales are the dashboard verified-revenue

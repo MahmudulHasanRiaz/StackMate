@@ -2170,16 +2170,129 @@ export function Skeleton({ height = 16, width }: { height?: number; width?: stri
   );
 }
 
-export function TableSkeleton({ rows = 5 }: { rows?: number }) {
+/**
+ * Column-aware table skeleton (streaming + skeleton round, 2026-12-08).
+ * With `columns` it renders the real table chrome — header row plus
+ * column-width-matched skeleton rows — so the list shape does not
+ * jump when the rows arrive. Without `columns` it keeps the old
+ * generic bar stack, so every existing caller is unchanged.
+ */
+export function TableSkeleton({
+  rows = 5,
+  columns,
+}: {
+  rows?: number;
+  columns?: { label: string; width?: string }[];
+}) {
   /* Flat like the list tables (review 2026-11-16: skeletons rendered
      inside a bordered card) — no .sm-table-wrap panel. */
+  if (!columns) {
+    return (
+      <div className="sm-table-flat" aria-label="Loading">
+        <div className="sm-table-skeleton">
+          {Array.from({ length: rows }).map((_, i) => (
+            <Skeleton key={i} height={20} />
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="sm-table-flat" aria-label="Loading">
-      <div className="sm-table-skeleton">
-        {Array.from({ length: rows }).map((_, i) => (
-          <Skeleton key={i} height={20} />
+      <table className="sm-table">
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c.label} style={c.width ? { width: c.width } : undefined}>
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: rows }).map((_, i) => (
+            <tr key={i}>
+              {columns.map((c) => (
+                <td key={c.label}>
+                  <Skeleton height={16} width="80%" />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * Detail-page skeleton (streaming + skeleton round, 2026-12-08):
+ * the facts row + body sections the loaded page shows, as
+ * placeholders — the PageHeader above it renders immediately, so
+ * the page chrome never waits on the detail query.
+ */
+export function DetailSkeleton({
+  facts = 5,
+  sections = 2,
+}: {
+  facts?: number;
+  sections?: number;
+}) {
+  return (
+    <div aria-label="Loading">
+      <div className="sm-facts">
+        {Array.from({ length: facts }).map((_, i) => (
+          <div className="sm-fact" key={i}>
+            <Skeleton height={12} width="50%" />
+            <div style={{ marginTop: 8 }}>
+              <Skeleton height={16} width="80%" />
+            </div>
+          </div>
         ))}
       </div>
+      {Array.from({ length: sections }).map((_, i) => (
+        <div
+          key={i}
+          className="sm-table-wrap sm-table-wrap-pad"
+          style={{ marginBottom: "var(--sm-space-4)" }}
+        >
+          <Skeleton height={18} width="25%" />
+          <div
+            style={{
+              marginTop: 12,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            <Skeleton height={14} />
+            <Skeleton height={14} width="85%" />
+            <Skeleton height={14} width="65%" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Form-shaped skeleton (streaming + skeleton round, 2026-12-08):
+ * label + input placeholders per field, for settings forms — the
+ * PageHeader above it renders immediately instead of a bare table
+ * skeleton with no header.
+ */
+export function FormSkeleton({ fields = 4 }: { fields?: number }) {
+  return (
+    <div aria-label="Loading">
+      {Array.from({ length: fields }).map((_, i) => (
+        <div key={i} style={{ marginBottom: 16 }}>
+          <Skeleton height={12} width="25%" />
+          <div style={{ marginTop: 8 }}>
+            <Skeleton height={36} />
+          </div>
+        </div>
+      ))}
+      <Skeleton height={32} width="120px" />
     </div>
   );
 }

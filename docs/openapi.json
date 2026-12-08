@@ -676,6 +676,53 @@
         ]
       }
     },
+    "/api/v1/admin/analytics/dashboard-stream": {
+      "get": {
+        "operationId": "get_v1_admin_analytics_dashboard_stream",
+        "summary": "GET /api/v1/admin/analytics/dashboard-stream",
+        "description": "Dashboard stream (streaming + skeleton round, 2026-12-08): one request pays the store load once and streams the dashboard as NDJSON events `totals` → `series` → `panels` — the totals payload equals GET /api/v1/admin/analytics/overview minus `panels`, the series payload equals GET /api/v1/admin/analytics/dashboard, and the panels payload equals the overview `panels`. No `{data}` envelope and no Content-Length. Same query params (from/to + productId/paymentStatus/subscriptionStatus/source) as the dashboard endpoint; invalid filters are a normal 400 JSON error, never a half-emitted stream. The SPA falls back to the overview + dashboard endpoints on any stream error.",
+        "tags": [
+          "Admin · analytics"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success (NDJSON stream: one JSON object per line).",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string",
+                  "description": "NDJSON lines: {\"event\":\"totals\",\"data\":{...overview minus panels}}, {\"event\":\"series\",\"data\":{...dashboard}}, {\"event\":\"panels\",\"data\":{...overview panels}}."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/analytics/overview": {
       "get": {
         "operationId": "get_v1_admin_analytics_overview",

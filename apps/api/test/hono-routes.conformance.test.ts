@@ -22,6 +22,9 @@
  *      /api/v1/admin/api-tokens, POST
  *      /api/v1/admin/api-tokens/{id}/revoke) and +1 path / +1 op
  *      OD-07 (GET /api/v1/admin/analytics/dashboard).
+ *      Updated 2026-12-08 (streaming + skeleton round): 189 paths /
+ *      240 operations — +1 path / +1 op (GET
+ *      /api/v1/admin/analytics/dashboard-stream, NDJSON).
  *
  * The test is DB-free: the Hono app is created with
  * `createHonoApp({ env: resolveRuntimeConfig(), storeFactory })` where
@@ -63,8 +66,8 @@ const HONO_APP_SPECIFIER = "../src/hono-app.ts";
  * (see the integration note in the migration plan §4). Any future
  * change to these numbers must be a deliberate, reviewed API change.
  */
-const BASELINE_PATHS = 188;
-const BASELINE_OPERATIONS = 239;
+const BASELINE_PATHS = 189;
+const BASELINE_OPERATIONS = 240;
 
 /**
  * The ONE allowed extra Hono route: the additive GraphQL endpoint
@@ -238,7 +241,7 @@ beforeAll(async () => {
 });
 
 describe("Hono route conformance (OpenAPI gate, migration plan §4)", () => {
-  it("OpenAPI baseline is intact: 188 paths / 239 operations", () => {
+  it("OpenAPI baseline is intact: 189 paths / 240 operations", () => {
     const paths = Object.keys(openApi.paths).length;
     const operations = Object.values(openApi.paths).reduce(
       (n, ops) => n + Object.keys(ops).length,

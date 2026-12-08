@@ -468,6 +468,7 @@ export function ListTable<T extends RowData>({
   enableRowSelection = false,
   onSelectionChange,
   bulkActions,
+  detailPrefetch,
 }: {
   columns: ListTableColumnDef<T>[];
   data: T[] | undefined;
@@ -546,6 +547,22 @@ export function ListTable<T extends RowData>({
     disabled?: boolean;
     onSelect: (rows: T[]) => void;
   }>;
+  /** Streaming + skeleton round (2026-12-08): prefetch the detail
+   *  query when a row is hovered (mouse) or focused (keyboard) — the
+   *  detail page then renders from cache instead of a cold fetch.
+   *  No prefetch on touch devices beyond tap-navigation: hover does
+   *  not exist there, and a tap navigates at once. `toDetail` seeds
+   *  the detail query from the list row — pass it ONLY when the row
+   *  already carries every field the detail page reads; a partial
+   *  seed would render wrong empty states and sit fresh for the
+   *  30s staleTime. No current list row carries a complete detail
+   *  DTO (orders/customers/products all add collections), so the
+   *  wired call sites use `pathFor` prefetch only. */
+  detailPrefetch?: {
+    section: string;
+    pathFor: (row: T) => string;
+    toDetail?: (row: T) => unknown;
+  };
 }) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
@@ -657,6 +674,32 @@ export function ListTable<T extends RowData>({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [columnsOpen]);
 
+  // Detail prefetch (streaming + skeleton round): hover (mouse only —
+  // touch devices report no hover, so a tap just navigates) or
+  // keyboard focus warms the detail query before navigation. A seed
+  // via toDetail skips the network entirely; otherwise prefetchQuery
+  // fetches once and the detail page reads it from cache (a fresh
+  // cache entry is never refetched).
+  const canHoverPrefetch =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: hover)").matches;
+  const prefetchRow = (row: T) => {
+    if (!detailPrefetch) return;
+    const id =
+      getRowId?.(row) ?? (row as unknown as { id?: string }).id;
+    if (!id) return;
+    const key = detailKey(detailPrefetch.section, id);
+    if (detailPrefetch.toDetail) {
+      queryClient.setQueryData(key, detailPrefetch.toDetail(row));
+      return;
+    }
+    void queryClient.prefetchQuery({
+      queryKey: key,
+      queryFn: () => apiRequest(detailPrefetch.pathFor(row)),
+    });
+  };
+
   // Neon list pattern: the search is full-width, directly under the
   // breadcrumb — the toolbar below it holds only filters/actions.
   // The Refresh affordance (audit L-04) sits at the search row's
@@ -711,7 +754,27 @@ export function ListTable<T extends RowData>({
     </div>
   );
 
-  if (isLoading) return <TableSkeleton rows={5} />;
+  // Streaming + skeleton round: the toolbar/search row and the column
+  // headers render immediately; only the tbody is a skeleton while
+  // the first page loads. (With keepPreviousData, page changes never
+  // reach this branch — the old page stays visible.)
+  if (isLoading) {
+    const headerColumns =
+      table.getHeaderGroups()[0]?.headers.map((h) => {
+        const header = h.column.columnDef.header;
+        // No explicit widths anywhere in the app: the skeleton table
+        // uses the same auto layout as the real one, so the columns
+        // line up by content without a width map.
+        return { label: typeof header === "string" ? header : h.column.id };
+      }) ?? [];
+    return (
+      <div>
+        {searchRow}
+        {toolbar ? <Toolbar>{toolbar}</Toolbar> : null}
+        <TableSkeleton rows={5} columns={headerColumns} />
+      </div>
+    );
+  }
   if (isError) {
     return (
       <div className="sm-table-flat">
@@ -875,7 +938,17 @@ export function ListTable<T extends RowData>({
             </thead>
             <tbody>
               {table.getRowModel().rows.map((row) => (
-                <tr key={row.id}>
+                <tr
+                  key={row.id}
+                  {...(detailPrefetch
+                    ? {
+                        onMouseEnter: canHoverPrefetch
+                          ? () => prefetchRow(row.original)
+                          : undefined,
+                        onFocus: () => prefetchRow(row.original),
+                      }
+                    : {})}
+                >
                   {row.getVisibleCells().map((cell) => (
                     <td key={cell.id}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}

@@ -50,6 +50,7 @@ import {
   CopyButton,
   DateCell,
   DateTimeCell,
+  DetailSkeleton,
   Dialog,
   EmptyState,
   ErrorState,
@@ -1362,13 +1363,19 @@ export function FeatureDetailSection({ id }: { id: string }) {
       const { items: products } = await apiRequest<{ items: ProductListItem[] }>(
         "/api/v1/admin/products",
       );
-      for (const p of products) {
-        const { items } = await apiRequest<{ items: FeatureDto[] }>(
-          `/api/v1/admin/products/${p.id}/features`,
-        );
-        if (items.some((f) => f.id === id)) return p.id;
-      }
-      return null;
+      // Parallel (streaming round, 2026-12-08): the sequential scan
+      // fetched one product's features at a time — N round trips for
+      // N products. All reads, same result semantics: the first
+      // product (in list order) whose features contain this id.
+      const hits = await Promise.all(
+        products.map(async (p) => {
+          const { items } = await apiRequest<{ items: FeatureDto[] }>(
+            `/api/v1/admin/products/${p.id}/features`,
+          );
+          return items.some((f) => f.id === id) ? p.id : null;
+        }),
+      );
+      return hits.find((hit) => hit !== null) ?? null;
     },
     enabled: !productParam,
   });
@@ -1411,12 +1418,7 @@ const archive = useAdminMutation({
             breadcrumb={[{ label: "Features", href: "/features" }, { label: "…" }]}
             title="Feature"
           />
-          <div className="sm-table-wrap sm-table-wrap-pad">
-            <div className="sm-stack-sm">
-              <div style={{ height: 20, width: "40%" }} className="sm-skeleton" />
-              <div style={{ height: 20, width: "70%" }} className="sm-skeleton" />
-            </div>
-          </div>
+          <DetailSkeleton />
         </section>
       );
     }
@@ -1443,13 +1445,7 @@ const archive = useAdminMutation({
           breadcrumb={[{ label: "Features", href: "/features" }, { label: "…" }]}
           title="Feature"
         />
-        <div className="sm-table-wrap sm-table-wrap-pad">
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <div style={{ height: 20, width: "40%" }} className="sm-skeleton" />
-            <div style={{ height: 20, width: "70%" }} className="sm-skeleton" />
-            <div style={{ height: 20, width: "55%" }} className="sm-skeleton" />
-          </div>
-        </div>
+        <DetailSkeleton />
       </section>
     );
   }

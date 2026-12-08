@@ -33,10 +33,10 @@ import {
   Button,
   ErrorState,
   Field,
+  FormSkeleton,
   Input,
   Select,
   Switch,
-  TableSkeleton,
   useToast,
 } from "../components/primitives";
 
@@ -219,7 +219,20 @@ export function AuthSettingsSection() {
     queryKey: ["auth-config"],
     queryFn: () => apiRequest<AuthConfig>("/api/v1/admin/auth-config"),
   });
-  if (query.isPending) return <TableSkeleton rows={5} />;
+  if (query.isPending) {
+    // Form-shaped skeleton WITH the header (streaming round): the
+    // settings page never shows a bare table skeleton with no title.
+    return (
+      <div className="sm-page">
+        <PageHeader
+          breadcrumb={[{ label: "Settings" }, { label: "Authentication" }]}
+          title="Authentication"
+          help="OAuth providers shown on the sign-in page and the two-factor policy. Two-factor is off by default; Required forces staff with that role to set up two-factor at sign-in before they can use the admin. Email (SMTP) settings live under Settings → Email."
+        />
+        <FormSkeleton fields={5} />
+      </div>
+    );
+  }
   if (query.isError || !query.data) {
     return (
       <ErrorState
