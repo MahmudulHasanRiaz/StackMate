@@ -48,7 +48,7 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           # Exact version from the packageManager field in package.json.
-          version: 11.29.0
+          version: 12.26.0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
