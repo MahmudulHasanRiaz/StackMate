@@ -35,16 +35,23 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  columnFilteringFeature,
+  columnVisibilityFeature,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
   flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
+  globalFilteringFeature,
+  rowPaginationFeature,
+  rowSelectionFeature,
+  rowSortingFeature,
+  tableFeatures,
+  useTable,
   type ColumnDef,
+  type RowData,
   type RowSelectionState,
   type SortingState,
-  type VisibilityState,
+  type ColumnVisibilityState,
 } from "@tanstack/react-table";
 import { keepPreviousData, useMutation, useQuery, type UseMutationOptions } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, PackageSearch, RefreshCw } from "lucide-react";
@@ -402,7 +409,35 @@ export function parseListSearch(search: Record<string, unknown>): ListSearch {
 /* ------------------------------------------------------------------ */
 /* ListTable — TanStack Table + all five states                        */
 /* ------------------------------------------------------------------ */
-export function ListTable<T>({
+
+/**
+ * TanStack Table v9 feature set for every ListTable. Registered once
+ * at module scope (v9 requires a stable `features` object): sorting,
+ * filtering (column + global), pagination, column visibility and row
+ * selection, with the row-model factories each feature needs.
+ * `globalFilteringFeature` requires `columnFilteringFeature` first.
+ * The core row model is automatic in v9 (no getCoreRowModel option).
+ */
+export const listTableFeatures = tableFeatures({
+  columnFilteringFeature,
+  globalFilteringFeature,
+  rowSortingFeature,
+  rowPaginationFeature,
+  columnVisibilityFeature,
+  rowSelectionFeature,
+  filteredRowModel: createFilteredRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+});
+
+/** Column definition type for ListTable columns (v9: features first). */
+export type ListTableColumnDef<TData extends RowData, TValue = unknown> = ColumnDef<
+  typeof listTableFeatures,
+  TData,
+  TValue
+>;
+
+export function ListTable<T extends RowData>({
   columns,
   data,
   search,
@@ -434,7 +469,7 @@ export function ListTable<T>({
   onSelectionChange,
   bulkActions,
 }: {
-  columns: ColumnDef<T, unknown>[];
+  columns: ListTableColumnDef<T>[];
   data: T[] | undefined;
   search: string;
   onSearchChange: (q: string) => void;
@@ -513,15 +548,15 @@ export function ListTable<T>({
   }>;
 }) {
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnsPickerRef = useRef<HTMLDivElement | null>(null);
   const rows = useMemo(() => data ?? [], [data]);
   // E-20: selection column (never hideable, never sortable).
-  const tableColumns = useMemo<ColumnDef<T, unknown>[]>(() => {
+  const tableColumns = useMemo<ListTableColumnDef<T>[]>(() => {
     if (!enableRowSelection) return columns;
-    const selectColumn: ColumnDef<T, unknown> = {
+    const selectColumn: ListTableColumnDef<T> = {
       id: "__select",
       header: "",
       enableSorting: false,
@@ -559,7 +594,8 @@ export function ListTable<T>({
     }
   }, [isLoading, page, loadedPages, onPageChange]);
 
-  const table = useReactTable({
+  const table = useTable({
+    features: listTableFeatures,
     data: rows,
     columns: tableColumns,
     state: {
@@ -581,19 +617,18 @@ export function ListTable<T>({
       if (next.pageIndex !== page - 1) onPageChange(next.pageIndex + 1);
       if (next.pageSize !== pageSize) onPageSizeChange(next.pageSize);
     },
-    getCoreRowModel: getCoreRowModel(),
+    // v9: the v8 conditional get*RowModel spreads become manual modes.
     // D-01: no client-side sort when the server sorts (serverSort)
     // or when sorting is disabled — the rows arrive already ordered.
-    ...(serverSort || disableSorting ? {} : { getSortedRowModel: getSortedRowModel() }),
-    getFilteredRowModel: getFilteredRowModel(),
+    ...(serverSort || disableSorting ? { manualSorting: true } : {}),
     // Audit follow-up (server pagination): when the rows are the
     // server's page, TanStack must NOT slice them — its pagination
     // row model would take rows 25–50 of a 25-row page and render
     // an empty tbody on every page past the first. The window mode
-    // keeps the row model (client-side paging within the 100 rows).
-    // (Spread, not `getPaginationRowModel: undefined` — the admin
+    // keeps client-side paging within the 100 rows.
+    // (Spread, not `manualPagination: undefined` — the admin
     // tsconfig has exactOptionalPropertyTypes on.)
-    ...(serverPagination ? {} : { getPaginationRowModel: getPaginationRowModel() }),
+    ...(serverPagination ? { manualPagination: true } : {}),
     // Audit H-01: server-driven search passes every row — the server
     // already filtered. The JSON-stringify filter stays for pages
     // that have not migrated yet.

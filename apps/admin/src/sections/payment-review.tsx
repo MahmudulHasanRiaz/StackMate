@@ -31,7 +31,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { AlertTriangle, ClipboardCheck, Plus } from "lucide-react";
 import { ApiClientError, apiRequest, formatMinorMoney } from "../lib/api-client";
 import { detailKey, listKey, queryClient } from "../lib/query";
@@ -277,7 +277,7 @@ export function PaymentReviewSection() {
   const { toast } = useToast();
 
   // D-15: memoized — goDetail is the only changing dep (useCallback).
-  const columns: ColumnDef<PaymentSubmission, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<PaymentSubmission, unknown>[] = useMemo(
     () => [
     {
       accessorKey: "id",
@@ -485,7 +485,7 @@ function RefundsList() {
     pageSize: parsed.pageSize,
   });
 
-  const columns: ColumnDef<PaymentRefund, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<PaymentRefund, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "id",

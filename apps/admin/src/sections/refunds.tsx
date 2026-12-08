@@ -16,7 +16,7 @@
  */
 import { useState, useMemo} from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { ClipboardCheck } from "lucide-react";
 import {
   DetailFacts,
@@ -77,7 +77,7 @@ export function RefundsSection() {
     pageSize: parsed.pageSize,
   });
 
-  const columns: ColumnDef<PaymentRefund, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<PaymentRefund, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "id",

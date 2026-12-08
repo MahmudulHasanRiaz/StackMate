@@ -16,7 +16,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Eye, ScrollText } from "lucide-react";
 import {
   Button,
@@ -221,7 +221,7 @@ export function AuditLogsSection() {
     );
   };
 
-  const columns: ColumnDef<AuditLogRecord, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<AuditLogRecord, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "created_at",

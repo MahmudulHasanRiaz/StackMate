@@ -37,7 +37,7 @@
  */
 import { useState, type FormEvent, useMemo} from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Ban, Eye, Globe, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { SITE_CAPABILITIES } from "../../../../packages/contracts/src/index.ts";
 import { apiRequest } from "../lib/api-client";
@@ -240,7 +240,7 @@ export function IntegrationsSection() {
     navigate({ to: "/settings/websites", search: next });
   };
 
-  const columns: ColumnDef<IntegratedSite, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<IntegratedSite, unknown>[] = useMemo(
     () => [
       {
         header: "Site",
@@ -1146,7 +1146,7 @@ const rotate = useAdminMutation<RotatedCredential, string>({
       }),
   });
 
-  const columns: ColumnDef<SiteCredential, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<SiteCredential, unknown>[] = useMemo(
     () => [
       {
         header: "Key ID",
@@ -1463,7 +1463,7 @@ const challenge = useAdminMutation<IntegratedSite, string>({
     successTitle: "Domain deleted",
   });
 
-  const columns: ColumnDef<SiteDomain, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<SiteDomain, unknown>[] = useMemo(
     () => [
       {
         header: "Domain",

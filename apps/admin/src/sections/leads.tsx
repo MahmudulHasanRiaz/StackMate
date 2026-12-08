@@ -28,7 +28,7 @@
  */
 import { useState, type FormEvent, useMemo} from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Plus, UserPlus } from "lucide-react";
 import { apiRequest } from "../lib/api-client";
 import { detailKey, listKey } from "../lib/query";
@@ -169,7 +169,7 @@ export function LeadsSection() {
     },
   });
 
-  const columns: ColumnDef<LeadDto, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<LeadDto, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "lead_number",

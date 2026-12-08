@@ -35,7 +35,7 @@ import {
   StatusBadge,
   useConfirm,
 } from "../components/primitives";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 
 export interface SigningKey {
@@ -126,7 +126,7 @@ export function SigningKeysSection() {
     if (ok) revoke.mutate(key.id);
   };
 
-  const columns: ColumnDef<SigningKey, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<SigningKey, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "key_id",

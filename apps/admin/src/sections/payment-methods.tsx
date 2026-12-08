@@ -21,7 +21,7 @@
  */
 import { useMemo, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { CreditCard, Pencil, Plus } from "lucide-react";
 import { apiRequest } from "../lib/api-client";
 import { detailKey, listKey } from "../lib/query";
@@ -174,7 +174,7 @@ export function PaymentMethodsSection() {
     [providers.data],
   );
 
-  const columns: ColumnDef<PaymentMethod, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<PaymentMethod, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "display_name",
@@ -353,7 +353,7 @@ function ProvidersTable({
   onCreate: () => void;
 }) {
   const [editing, setEditing] = useState<PaymentProvider | null>(null);
-  const columns: ColumnDef<PaymentProvider, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<PaymentProvider, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "display_name",

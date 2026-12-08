@@ -24,7 +24,7 @@
  */
 import { useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { BarChart3 } from "lucide-react";
 import {
   ListTable,
@@ -146,7 +146,7 @@ export function TrackingSection() {
       : (query.data ?? []).filter((e) => e.status === statusFilter);
 
   // D-15: memoized — the site-names map is the only changing dep.
-  const columns: ColumnDef<TrackingEvent, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<TrackingEvent, unknown>[] = useMemo(
     () => [
     {
       header: "Event",

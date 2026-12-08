@@ -23,7 +23,7 @@
  */
 import { useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { Package, Pencil, Plus } from "lucide-react";
 import {
   PRODUCT_TYPES,
@@ -511,7 +511,7 @@ export function ProductsSection() {
   );
 
   // D-15: memoized — every search keystroke used to rebuild the table.
-  const columns: ColumnDef<ProductListItem, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<ProductListItem, unknown>[] = useMemo(
     () => [
     {
       accessorKey: "code",

@@ -16,7 +16,7 @@
  */
 import { useMemo } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
 import { CalendarClock } from "lucide-react";
 import { ApiClientError } from "../lib/api-client";
 import {
@@ -77,7 +77,7 @@ export function JobsSection() {
     query.error instanceof ApiClientError &&
     query.error.statusCode === 404;
 
-  const columns: ColumnDef<ScheduledJob, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<ScheduledJob, unknown>[] = useMemo(
     () => [
       {
         accessorKey: "key",

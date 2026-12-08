@@ -39,7 +39,8 @@
 import { useState, type FormEvent, useMemo} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ListTableColumnDef } from "../lib/section-kit";
+import type { RowData } from "@tanstack/react-table";
 import {
   ChevronDown,
   ChevronRight,
@@ -654,7 +655,7 @@ export function CustomerFormFields({
 /* ------------------------------------------------------------------ */
 /* Customers list                                                      */
 /* ------------------------------------------------------------------ */
-const customerColumns: ColumnDef<CustomerDto, unknown>[] = [
+const customerColumns: ListTableColumnDef<CustomerDto, unknown>[] = [
   {
     accessorKey: "name",
     header: "Customer",
@@ -733,7 +734,7 @@ export function CustomersSection() {
   // The name cell renders the customer name as text; the row action opens
   // the detail page. (ListTable columns are module-level so they cannot
   // close over goTo — the View button column is added here.)
-  const columns: ColumnDef<CustomerDto, unknown>[] = useMemo(
+  const columns: ListTableColumnDef<CustomerDto, unknown>[] = useMemo(
     () => [
       ...customerColumns,
       {
@@ -913,7 +914,7 @@ function useCustomerCollection<T>(customerId: string, key: string, path: string)
 }
 
 /** One related-records table inside a tab, with its own search + paging. */
-function RelatedList<T>({
+function RelatedList<T extends RowData>({
   columns,
   data,
   isLoading,
@@ -924,7 +925,7 @@ function RelatedList<T>({
   emptyBody,
   getRowId,
 }: {
-  columns: ColumnDef<T, unknown>[];
+  columns: ListTableColumnDef<T, unknown>[];
   data: T[] | undefined;
   isLoading: boolean;
   isError: boolean;
@@ -1089,7 +1090,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
   const secondaryContacts = (customer.contacts ?? []).filter((c) => !c.is_primary);
   const hasConcern = (customer.reports ?? []).some((r) => r.type === "concern");
 
-  const orderColumns: ColumnDef<CustomerOrderDto, unknown>[] = [
+  const orderColumns: ListTableColumnDef<CustomerOrderDto, unknown>[] = [
     {
       accessorKey: "order_number",
       header: "Order",
@@ -1159,7 +1160,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
     },
   ];
 
-  const subscriptionColumns: ColumnDef<CustomerSubscriptionDto, unknown>[] = [
+  const subscriptionColumns: ListTableColumnDef<CustomerSubscriptionDto, unknown>[] = [
     {
       accessorKey: "subscription_number",
       header: "Subscription",
@@ -1197,7 +1198,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
     },
   ];
 
-  const licenseColumns: ColumnDef<CustomerLicenseDto, unknown>[] = [
+  const licenseColumns: ListTableColumnDef<CustomerLicenseDto, unknown>[] = [
     {
       accessorKey: "license_number",
       header: "License",
@@ -1234,7 +1235,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
     },
   ];
 
-  const paymentSubmissionColumns: ColumnDef<CustomerPaymentSubmissionDto, unknown>[] = [
+  const paymentSubmissionColumns: ListTableColumnDef<CustomerPaymentSubmissionDto, unknown>[] = [
     {
       accessorKey: "submitted_at",
       header: "Submitted",
@@ -1267,7 +1268,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
     },
   ];
 
-  const installationColumns: ColumnDef<CustomerInstallationDto, unknown>[] = [
+  const installationColumns: ListTableColumnDef<CustomerInstallationDto, unknown>[] = [
     {
       accessorKey: "license_number",
       header: "License",
@@ -1297,7 +1298,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
     },
   ];
 
-  const activityColumns: ColumnDef<CustomerActivityDto, unknown>[] = [
+  const activityColumns: ListTableColumnDef<CustomerActivityDto, unknown>[] = [
     {
       accessorKey: "created_at",
       header: "When",
@@ -1320,7 +1321,7 @@ export function CustomerDetailSection({ id }: { id: string }) {
     },
   ];
 
-  const issueColumns: ColumnDef<CustomerTicketDto, unknown>[] = [
+  const issueColumns: ListTableColumnDef<CustomerTicketDto, unknown>[] = [
     {
       accessorKey: "ticket_number",
       header: "Ticket",
