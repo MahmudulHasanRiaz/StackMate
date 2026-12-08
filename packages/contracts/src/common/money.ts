@@ -276,7 +276,7 @@ export function minorToMajorNumber(
  */
 /** Exact major-unit string for an input field (no float round-trip). */
 export function minorToMajorString(amountMinor: number, currencyCode: string): string {
-  const meta = getCurrencyMeta(currencyCode);
+  const meta = getCurrencyDefinition(currencyCode);
   const negative = amountMinor < 0;
   const digits = String(Math.abs(amountMinor));
   if (meta.exponent === 0) return `${negative ? "-" : ""}${digits}`;
