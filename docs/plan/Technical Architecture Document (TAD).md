@@ -1,6 +1,13 @@
 # Technical Architecture Document (TAD)
 # StackMate — Centralized Product, Licensing, Subscription & Commerce Platform
 
+
+> **Amendment 2026-12-08 (owner decision):** the database provider is
+> **Supabase** PostgreSQL. Neon was only the initial provider, was dropped
+> for its small limits, and must not be used again (later possibly another
+> or self-hosted Postgres). Neon mentions below are historical record;
+> current truth: ADR-0005 amendment 2026-12-08 + `apps/api/wrangler.jsonc`.
+
 **Document Version:** 1.0  
 **Date:** 15 November 2026  
 **Status:** Architecture baseline — subject to the validation gates in this document  

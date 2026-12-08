@@ -8,8 +8,8 @@ StackMate is a centralized, production-grade SaaS commerce, manual payment verif
 | :--- | :--- |
 | **Admin Application** | React + Vite + TypeScript SPA (`apps/admin`) |
 | **Backend API** | Hono + TypeScript on Cloudflare Workers (`apps/api`) |
-| **Database Connection Layer** | Cloudflare Hyperdrive (`HYPERDRIVE_NO_CACHE` + `HYPERDRIVE_CACHED`) |
-| **Primary Database** | PostgreSQL on Neon (`db/schema`, `db/migrations`) |
+| **Database Connection Layer** | Cloudflare Hyperdrive (`HYPERDRIVE_NO_CACHE`; `HYPERDRIVE_CACHED` optional, unbound on staging) |
+| **Primary Database** | PostgreSQL on Supabase (`db/schema`, `db/migrations`); Neon dropped 2026-12-08 |
 | **ORM & Driver** | Drizzle ORM (`drizzle-orm/node-postgres`) + `pg >= 8.16.3` (`nodejs_compat`) |
 | **Authentication & RBAC** | Genuine Better Auth (`betterAuth()` + Drizzle adapter, `pg`) + 5-role granular RBAC |
 | **Object Storage** | Private Cloudflare R2 (`R2_BUCKET`) for payment proof attachments — fail-closed in staging/production without a real bucket |
@@ -18,7 +18,7 @@ StackMate is a centralized, production-grade SaaS commerce, manual payment verif
 
 ## Key Engineering Guarantees
 
-1. **Cloudflare Hyperdrive (default on Cloudflare deploys; optional — `DATABASE_URL` fallback for Cloudflare-free Docker/VPS, OD-11)**: Dual Hyperdrive bindings ensure zero stale reads on authentication, sessions, RBAC, orders, manual payment verification, subscriptions, and licensing (`HYPERDRIVE_NO_CACHE`), while enabling safe edge query caching (`HYPERDRIVE_CACHED`) strictly for public catalog reads.
+1. **Cloudflare Hyperdrive (default on Cloudflare deploys; optional — `DATABASE_URL` fallback for Cloudflare-free Docker/VPS, OD-11)**: Dual Hyperdrive bindings ensure zero stale reads on authentication, sessions, RBAC, orders, manual payment verification, subscriptions, and licensing (`HYPERDRIVE_NO_CACHE`), while enabling safe edge query caching (`HYPERDRIVE_CACHED`, optional — unbound on staging since 2026-12-08; if added it must target the same Supabase database) strictly for public catalog reads.
 2. **Technology-Agnostic External Websites vs. WordPress Product Licensing**:
    - External marketing websites (Astro, Next.js, React, WordPress, custom stacks) integrate via `/api/v1/public/sites/:siteKey/*` and HMAC-signed `/api/v1/integrations/sites/:siteKey/*`.
    - WordPress plugins (`wordpress_plugin`) and themes (`wordpress_theme`) are first-class sellable product types licensed centrally via `/api/v1/licenses/*` (`activate`, `validate`, `deactivate`, `signing-keys`) alongside `licensed_software`, `saas_application`, `dedicated_deployment`, and `digital_service`.

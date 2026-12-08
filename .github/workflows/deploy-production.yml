@@ -5,15 +5,16 @@ name: Deploy Production
 # environment. A live deployment is complete only when this workflow
 # and the post-deployment live smoke checks succeed.
 #
-# Order (ADR-0002): verify -> migrations (direct Neon URL, NEVER
+# Order (ADR-0002): verify -> migrations (direct Supabase URL, NEVER
 # Hyperdrive) -> deploy API Worker -> deploy Admin SPA -> live smoke
 # checks. A failed migration blocks all application deployment.
 #
-# There is NO staging deploy path in this file yet: no staging
-# Cloudflare resources and no staging Neon branch/database exist
-# (verified 2026-11-15). Do not add one by inventing resource names;
-# staging needs its own Neon branch/database plus its own
-# environment/secrets/vars, documented in
+# There is NO staging deploy path in this file: staging is a
+# separate workflow (deploy-staging.yml) with its own environment,
+# secrets, and Supabase database. Production database provider is
+# Supabase (Neon was dropped 2026-12-08 — never point production
+# at Neon); production resources do not exist yet. Do not invent
+# resource names or IDs; document setup in
 # docs/operations/CI-CD-AND-MIGRATIONS.md first.
 on:
   workflow_dispatch:
@@ -74,7 +75,7 @@ jobs:
           pnpm run build
 
   migrate-db:
-    name: Apply Forward-Only PostgreSQL Migrations (Direct Neon URL)
+    name: Apply Forward-Only PostgreSQL Migrations (Direct Supabase URL)
     needs: verify
     runs-on: ubuntu-latest
     environment: production
@@ -96,8 +97,8 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Guard DIRECT_DATABASE_URL (must be set, must be a direct Neon URL)
-        # Migrations use the DIRECT Neon connection, NEVER Hyperdrive
+      - name: Guard DIRECT_DATABASE_URL (must be set, must be a direct Supabase URL)
+        # Migrations use the DIRECT Supabase connection, NEVER Hyperdrive
         # (Hyperdrive transaction pooling breaks DDL advisory locks).
         # The migrate runner itself also fails closed when the URL is
         # unset; this guard additionally rejects a Hyperdrive URL
@@ -107,16 +108,26 @@ jobs:
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
         run: |
           if [ -z "$DIRECT_DATABASE_URL" ]; then
-            echo "ERROR: secrets.DIRECT_DATABASE_URL is not set. Add the direct (non-pooled) Neon connection string to the production environment secrets."
+            echo "ERROR: secrets.DIRECT_DATABASE_URL is not set. Add the direct (session-mode) Supabase connection string to the production environment secrets."
             exit 1
           fi
           case "$DIRECT_DATABASE_URL" in
             *[Hh]yperdrive*)
-              echo "ERROR: DIRECT_DATABASE_URL looks like a Hyperdrive URL. Migrations must use the direct Neon connection string, never Hyperdrive."
+              echo "ERROR: DIRECT_DATABASE_URL looks like a Hyperdrive URL. Migrations must use the direct Supabase connection string, never Hyperdrive."
               exit 1
               ;;
           esac
-          echo "DIRECT_DATABASE_URL is set and is not a Hyperdrive URL."
+          case "$DIRECT_DATABASE_URL" in
+            *neon.tech*)
+              echo "ERROR: DIRECT_DATABASE_URL points at Neon, which was dropped 2026-12-08. Use the direct production Supabase connection string."
+              exit 1
+              ;;
+            *:6543/*|*:6543\?*)
+              echo "ERROR: DIRECT_DATABASE_URL uses the Supabase transaction pooler (port 6543). Migrations need the direct/session-mode connection for advisory locks."
+              exit 1
+              ;;
+          esac
+          echo "DIRECT_DATABASE_URL is set and is not a Hyperdrive/Neon/transaction-pooler URL."
 
       - name: Verify migration journal and SQL checksums
         run: pnpm run db:check

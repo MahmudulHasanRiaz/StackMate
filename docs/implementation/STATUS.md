@@ -1,5 +1,12 @@
 # StackMate Implementation Status — HONEST RECORD
 
+
+> **Amendment 2026-12-08 (owner decision):** the database provider is
+> **Supabase** PostgreSQL. Neon was only the initial provider, was dropped
+> for its small limits, and must not be used again (later possibly another
+> or self-hosted Postgres). Neon mentions below are historical record;
+> current truth: ADR-0005 amendment 2026-12-08 + `apps/api/wrangler.jsonc`.
+
 > This file replaced the ZIP's false "Stages 0–10 complete/verified" claim on
 > 2026-11-15. Every status below is grounded in a command actually run on
 > branch `feat/stackmate-full-implementation` (see "Verification evidence").

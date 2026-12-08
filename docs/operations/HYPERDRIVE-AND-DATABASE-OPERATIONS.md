@@ -1,8 +1,8 @@
-# Cloudflare Hyperdrive & Neon PostgreSQL Operations Guide
+# Cloudflare Hyperdrive & Supabase PostgreSQL Operations Guide
 
 ## 1. Architecture Overview
 
-StackMate uses **Cloudflare Hyperdrive** as the connection pooling and read-query caching layer between the Cloudflare Worker (`apps/api`) and **Neon PostgreSQL** on Cloudflare deploys. (OD-11, 2026-11-28: Hyperdrive is optional — Cloudflare-free Docker/VPS deploys connect via a plain Postgres `DATABASE_URL` instead; see ADR-0005.)
+StackMate uses **Cloudflare Hyperdrive** as the connection pooling and read-query caching layer between the Cloudflare Worker (`apps/api`) and **Supabase PostgreSQL** on Cloudflare deploys (Neon was dropped by the owner on 2026-12-08 — limits too small; never point any config at Neon again). (OD-11, 2026-11-28: Hyperdrive is optional — Cloudflare-free Docker/VPS deploys connect via a plain Postgres `DATABASE_URL` instead; see ADR-0005.)
 
 ```
 External Sites / WP Plugins / Admin SPA
@@ -14,7 +14,7 @@ External Sites / WP Plugins / Admin SPA
        └── env.HYPERDRIVE_CACHED    ──► Read-cached public catalog (max_age=60s, swr=15s)
                  │
                  ▼
-     Neon PostgreSQL (Primary Source of Truth)
+     Supabase PostgreSQL (Primary Source of Truth)
        ▲
        └── Direct Admin Connection (DIRECT_DATABASE_URL) ──► CI/CD DDL Migrations ONLY
 ```
@@ -29,7 +29,7 @@ Per official Cloudflare Hyperdrive documentation:
 
 ## 3. Dual Hyperdrive Binding Strategy (Cache Safety Policy)
 
-Hyperdrive caches read queries at the wire protocol level and **does not automatically invalidate cached reads when writes occur**. To prevent stale authorization or financial double-spend bugs, StackMate binds two Hyperdrive configurations pointing to the same Neon database:
+Hyperdrive caches read queries at the wire protocol level and **does not automatically invalidate cached reads when writes occur**. To prevent stale authorization or financial double-spend bugs, StackMate's authoritative binding is `HYPERDRIVE_NO_CACHE` pointing at the Supabase database. A second, cached binding (`HYPERDRIVE_CACHED`) is optional and is NOT bound on staging (removed 2026-12-08 — it pointed at the dropped Neon database); if ever re-added it must point at the same Supabase database:
 
 | Binding Name | Caching Mode | Allowed Queries |
 | :--- | :--- | :--- |
@@ -41,12 +41,12 @@ Hyperdrive caches read queries at the wire protocol level and **does not automat
 ```bash
 # 1. Create the uncached primary Hyperdrive binding (used for all writes & sensitive reads)
 npx wrangler hyperdrive create stackmate-db-no-cache \
-  --connection-string="postgres://user:password@ep-example.ap-southeast-1.aws.neon.tech/stackmate?sslmode=require" \
+  --connection-string="postgres://user:password@db.example.supabase.co:5432/postgres?sslmode=require" \
   --caching-disabled
 
 # 2. Create the cached Hyperdrive binding (used strictly for public catalog reads)
 npx wrangler hyperdrive create stackmate-db-cached \
-  --connection-string="postgres://user:password@ep-example.ap-southeast-1.aws.neon.tech/stackmate?sslmode=require" \
+  --connection-string="postgres://user:password@db.example.supabase.co:5432/postgres?sslmode=require" \
   --caching-enabled \
   --max-age=60 \
   --swr=15

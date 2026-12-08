@@ -5,22 +5,22 @@ name: Deploy Staging
 # A staging deployment is complete only when this workflow and the
 # post-deployment live smoke checks succeed.
 #
-# Order (ADR-0002): verify -> migrations (direct STAGING Neon URL,
-# NEVER Hyperdrive, NEVER the production branch) -> deploy API Worker
+# Order (ADR-0002): verify -> migrations (direct STAGING Supabase URL,
+# NEVER Hyperdrive, NEVER Neon — dropped 2026-12-08) -> deploy API Worker
 # (env staging, with the admin SPA served as static assets from the
 # same Worker so relative /api calls and Better Auth cookies stay
 # same-origin) -> live smoke checks.
 #
-# Staging resources (verified 2026-11-15, commerciansbd account):
-# - Neon StackMate project frosty-surf-68878874, branch "staging"
-#   br-plain-voice-b3vx916o (child of production), own neondb on the
-#   pooled host ep-round-queen-b3nfs18o-pooler.c-4.ap-southeast-1.aws.neon.tech.
-#   Migrations use the DIRECT (non-pooled) staging connection string.
-# - Hyperdrive stackmate-no-cache 30a29917780c4aff91b9a198b63eb387
-#   (caching disabled) and stackmate-cached
-#   3ae1e99fbd6d4fcea9a0cb35de71ae4c (max_age 60s, swr 15s), both
-#   pointing at the staging neondb; bound in apps/api/wrangler.jsonc
-#   under env.staging.
+# Staging resources (verified live 2026-12-08, commerciansbd account):
+# - Supabase staging database, origin host
+#   db.wputqrlpwwxoiunnwves.supabase.co. Migrations use the DIRECT
+#   (session-mode, non-transaction-pooled) staging connection string.
+#   Neon was dropped by the owner (limits too small) — no staging
+#   resource may point at Neon again.
+# - Hyperdrive stackmate-supabase 9bf5dd1e18da462c86fb42a94a9b6e5f
+#   (caching disabled) pointing at the staging Supabase database;
+#   bound in apps/api/wrangler.jsonc under env.staging as
+#   HYPERDRIVE_NO_CACHE. There is NO HYPERDRIVE_CACHED binding.
 # - R2 bucket stackmate-private-assets.
 # Worker secrets (BETTER_AUTH_SECRET, ENCRYPTION_KEY_V1,
 # LICENSE_VERIFIER_SECRET, CHECKOUT_TOKEN_SECRET, BETTER_AUTH_URL,
@@ -88,7 +88,7 @@ jobs:
           pnpm run build
 
   migrate-staging:
-    name: Apply Forward-Only PostgreSQL Migrations (Direct Staging Neon URL)
+    name: Apply Forward-Only PostgreSQL Migrations (Direct Staging Supabase URL)
     needs: verify
     runs-on: ubuntu-latest
     environment: staging
@@ -110,34 +110,45 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Guard STAGING_DIRECT_DATABASE_URL (must be set, direct Neon, never Hyperdrive, never production)
-        # Migrations use the DIRECT staging Neon connection, NEVER
+      - name: Guard STAGING_DIRECT_DATABASE_URL (must be set, direct Supabase, never Hyperdrive, never Neon)
+        # Migrations use the DIRECT staging Supabase connection, NEVER
         # Hyperdrive (Hyperdrive transaction pooling breaks DDL
-        # advisory locks) and NEVER the production branch. The
+        # advisory locks), NEVER the Supabase transaction pooler
+        # (port 6543), and NEVER Neon (dropped 2026-12-08). The
         # migrate runner itself also fails closed when the URL is
-        # unset; this guard additionally rejects a Hyperdrive URL or
-        # a production-branch URL pasted into the secret by mistake.
-        # The secret value is never printed.
+        # unset or points at Neon; this guard additionally rejects a
+        # Hyperdrive/Neon/transaction-pooler URL pasted into the
+        # secret by mistake. The secret value is never printed.
         env:
           STAGING_DIRECT_DATABASE_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
         run: |
           if [ -z "$STAGING_DIRECT_DATABASE_URL" ]; then
-            echo "ERROR: secrets.STAGING_DIRECT_DATABASE_URL is not set. Add the direct (non-pooled) staging Neon connection string to the staging environment secrets."
+            echo "ERROR: secrets.STAGING_DIRECT_DATABASE_URL is not set. Add the direct (session-mode) staging Supabase connection string to the staging environment secrets."
             exit 1
           fi
           case "$STAGING_DIRECT_DATABASE_URL" in
             *[Hh]yperdrive*)
-              echo "ERROR: STAGING_DIRECT_DATABASE_URL looks like a Hyperdrive URL. Migrations must use the direct Neon connection string, never Hyperdrive."
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL looks like a Hyperdrive URL. Migrations must use the direct Supabase connection string, never Hyperdrive."
               exit 1
               ;;
           esac
           case "$STAGING_DIRECT_DATABASE_URL" in
-            *br-soft-brook-b3v47kp6*)
-              echo "ERROR: STAGING_DIRECT_DATABASE_URL points at the PRODUCTION Neon branch (br-soft-brook-b3v47kp6). Refusing to migrate production from the staging workflow."
+            *neon.tech*)
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL points at Neon, which was dropped 2026-12-08. Update the secret to the direct staging Supabase connection string."
+              exit 1
+              ;;
+            *:6543/*|*:6543\?*)
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL uses the Supabase transaction pooler (port 6543). Migrations need the direct/session-mode connection for advisory locks."
+              exit 1
+              ;;
+            *supabase.co*|*pooler.supabase.com*)
+              ;;
+            *)
+              echo "ERROR: STAGING_DIRECT_DATABASE_URL does not look like a Supabase connection string. Refusing to migrate an unknown database from the staging workflow."
               exit 1
               ;;
           esac
-          echo "STAGING_DIRECT_DATABASE_URL is set, is not a Hyperdrive URL, and does not point at the production branch."
+          echo "STAGING_DIRECT_DATABASE_URL is set, is a Supabase URL, and is not a Hyperdrive/Neon/transaction-pooler URL."
 
       - name: Verify migration journal and SQL checksums
         run: pnpm run db:check

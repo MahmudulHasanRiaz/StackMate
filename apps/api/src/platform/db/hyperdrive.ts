@@ -42,8 +42,8 @@ export const defaultNodePostgresClientFactory: SqlClientFactory = async (
 ) => {
   const pgMod = await import("pg");
   const { Client } = pgMod.default ?? pgMod;
-  // connectionTimeoutMillis (Neon scale-to-zero wake-up, live
-  // 2026-12-08): bound the connect wait at 10s so a waking Neon is
+  // connectionTimeoutMillis (database wake-up, live
+  // 2026-12-08): bound the connect wait at 10s so a waking database is
   // not failed fast and a hung connect cannot hang the Worker.
   return new Client({
     connectionString,

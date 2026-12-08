@@ -39,6 +39,19 @@ if (!connectionString) {
   process.exit(1);
 }
 
+// Neon was dropped by the owner on 2026-12-08 (limits too small);
+// the database is Supabase (later possibly another/self-hosted
+// Postgres). Refuse to run migrations against Neon so a stale
+// build/environment secret can never silently migrate the old
+// database again. The connection string itself is never printed.
+if (/neon\.tech/i.test(connectionString)) {
+  console.error(
+    "ERROR: migration connection string points at Neon, which was dropped 2026-12-08. " +
+      "Update DATABASE_MIGRATION_URL/DATABASE_URL to the direct Supabase connection string."
+  );
+  process.exit(1);
+}
+
 // NOTE: bare `import("pg")` does NOT resolve from the repo root under pnpm
 // (pnpm isolates dependencies per workspace package). Resolve pg through
 // the API package, which declares it as a dependency.

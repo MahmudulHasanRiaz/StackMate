@@ -1,5 +1,12 @@
 # StackMate — Engineering Implementation Plan & Conflict Resolution Record
 
+
+> **Amendment 2026-12-08 (owner decision):** the database provider is
+> **Supabase** PostgreSQL. Neon was only the initial provider, was dropped
+> for its small limits, and must not be used again (later possibly another
+> or self-hosted Postgres). Neon mentions below are historical record;
+> current truth: ADR-0005 amendment 2026-12-08 + `apps/api/wrangler.jsonc`.
+
 ## 1. Repository & PR #1 Reconciliation Summary
 
 - **Base Repository**: `https://github.com/MahmudulHasanRiaz/StackMate` (`main` at commit `d056892`).

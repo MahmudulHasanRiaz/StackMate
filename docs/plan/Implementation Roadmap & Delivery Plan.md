@@ -1,5 +1,12 @@
 # Implementation Roadmap & Delivery Plan
 
+
+> **Amendment 2026-12-08 (owner decision):** the database provider is
+> **Supabase** PostgreSQL. Neon was only the initial provider, was dropped
+> for its small limits, and must not be used again (later possibly another
+> or self-hosted Postgres). Neon mentions below are historical record;
+> current truth: ADR-0005 amendment 2026-12-08 + `apps/api/wrangler.jsonc`.
+
 **Version:** 1.1 | **Status:** Initial execution baseline | **Project:** StackMate
 
 ## 1. Delivery strategy

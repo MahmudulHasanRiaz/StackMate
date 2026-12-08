@@ -59,7 +59,7 @@ The current repository is not yet deployable: runnable apps, migrations, lockfil
 
 Before enabling production deployment:
 - Prove Drizzle migration generation, review, and apply against a disposable PostgreSQL database.
-- Prove the selected Neon connection method and transaction behavior in the Worker runtime.
+- Prove the selected Supabase connection method and transaction behavior in the Worker runtime. (Amended 2026-12-08: provider is Supabase; Neon dropped — see ADR-0005 amendment.)
 - Add migration drift checks and a migration failure test.
 - Configure Cloudflare API token with minimum required permissions and account ID as GitHub environment secrets.
 - Configure production environment protection and smoke-test URLs.

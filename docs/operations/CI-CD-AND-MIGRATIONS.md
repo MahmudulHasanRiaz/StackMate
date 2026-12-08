@@ -18,7 +18,10 @@ branch = `staging`, auto-deploy on push; build command `pnpm
 install --frozen-lockfile && pnpm run db:migrate:deploy && pnpm run
 build`, deploy command `npx wrangler deploy --env staging --config
 apps/api/wrangler.jsonc`, Node 24.22.1, `DATABASE_MIGRATION_URL`
-build secret = direct staging Neon URL). `deploy-staging.yml` is
+build secret = direct staging Supabase URL — NOTE 2026-12-08: this
+secret was documented as the direct staging Neon URL and MUST be
+updated to Supabase in the Cloudflare dashboard; `scripts/migrate.mjs`
+now refuses a `neon.tech` URL, so builds fail loudly until it is). `deploy-staging.yml` is
 kept as the manual Actions alternative; it is not on `main`, so the
 Actions UI shows "Workflow does not exist" — that is expected, not
 an error. GitHub `staging` environment secrets were verified present
@@ -41,8 +44,8 @@ the placeholder Hyperdrive IDs still in `wrangler.jsonc`).
 1. **Forward-Only Expand-Contract Migrations**: Every schema change must be committed as a deterministic SQL migration in `db/migrations/*.sql` tracked in `db/migrations/meta/_journal.json`.
 2. **Never run a schema-push/sync command in staging or production** (`ADR-0002`).
 3. **Runtime vs. Migration Connection Split (`ADR-0005`)**:
-   - **Runtime Worker Traffic**: Always connects through Cloudflare Hyperdrive (`env.HYPERDRIVE_NO_CACHE` and `env.HYPERDRIVE_CACHED`).
-   - **Schema Migrations**: Always run in CI/CD prior to Worker deployment using the direct, non-pooled Neon PostgreSQL administrative URL (`DIRECT_DATABASE_URL`) so DDL advisory locks and transactional schema updates are not affected by Hyperdrive transaction pooling.
+   - **Runtime Worker Traffic**: Always connects through Cloudflare Hyperdrive (`env.HYPERDRIVE_NO_CACHE`; `env.HYPERDRIVE_CACHED` optional, unbound on staging).
+   - **Schema Migrations**: Always run in CI/CD prior to Worker deployment using the direct/session-mode Supabase PostgreSQL administrative URL (`DIRECT_DATABASE_URL`; never the transaction pooler on port 6543, never Neon — dropped 2026-12-08) so DDL advisory locks and transactional schema updates are not affected by Hyperdrive transaction pooling.
 4. **Migration before deploy, always**: A failed migration blocks all application deployment. Never deploy application code after a failed migration step.
 
 ## 2. CI — `.github/workflows/ci.yml`
@@ -90,7 +93,7 @@ Postgres integration) and build`), `runs-on: ubuntu-latest`.
       workflow (§3).
 
 Known skew: CI uses `postgres:16` (matches local verification);
-production Neon is Postgres 18. Acceptable for integration tests;
+the database is Supabase PostgreSQL (Neon dropped 2026-12-08). Acceptable for integration tests;
 flag it if version-specific SQL ever appears.
 
 ## 3. Production deployment — `.github/workflows/deploy-production.yml`
@@ -102,7 +105,7 @@ strict order; each production-touching job references
 | Job | Needs | Environment | What it does |
 | --- | --- | --- | --- |
 | `verify` — Pre-Deployment Verification Gate | — | *(none)* | Fails fast unless the `confirm` input is exactly `production`; then `validate:repo`, `db:check`, `lint`, `typecheck`, `pnpm test` (unit tests only — no `DATABASE_URL`, integration suite runs in CI), `build`. |
-| `migrate-db` — Apply Forward-Only PostgreSQL Migrations (Direct Neon URL) | `verify` | `production` | Guards `DIRECT_DATABASE_URL` (fails if unset or if it looks like a Hyperdrive URL); `db:check`; then `pnpm run db:migrate:deploy` (`node scripts/migrate.mjs --deploy`: advisory-locked, checksum-verified, transactional per migration; reads `DATABASE_MIGRATION_URL`, then `DATABASE_URL`). No destructive down-migrations exist. |
+| `migrate-db` — Apply Forward-Only PostgreSQL Migrations (Direct Supabase URL) | `verify` | `production` | Guards `DIRECT_DATABASE_URL` (fails if unset or if it looks like a Hyperdrive URL); `db:check`; then `pnpm run db:migrate:deploy` (`node scripts/migrate.mjs --deploy`: advisory-locked, checksum-verified, transactional per migration; reads `DATABASE_MIGRATION_URL`, then `DATABASE_URL`). No destructive down-migrations exist. |
 | `deploy-api` — Deploy Cloudflare Worker API (Hyperdrive + R2) | `migrate-db` | `production` | Fails if `apps/api/wrangler.jsonc` still contains `REPLACE_WITH_*` placeholder Hyperdrive IDs; `pnpm run build`; `pnpm --filter @stackmate/api run deploy` (`wrangler deploy --minify`, Worker name `stackmate-api`); live smoke check `curl -fsS ${STACKMATE_API_URL}/api/v1/health`. |
 | `deploy-admin` — Deploy Admin SPA | `deploy-api` | `production` | `pnpm --filter @stackmate/admin run build`; `pnpm --filter @stackmate/api exec wrangler pages deploy ../../apps/admin/dist --project-name stackmate-admin` (see note below); live smoke check `curl -fsS ${STACKMATE_ADMIN_URL}`. |
 
@@ -118,7 +121,7 @@ not an invented name.
 **Staging deploy path — `.github/workflows/deploy-staging.yml`**
 (see §3.5).** The production workflow still has no staging path, by
 design: staging is a separate workflow with its own `staging`
-environment, its own Neon branch, and its own Hyperdrive bindings.
+environment, its own Supabase database, and its own Hyperdrive binding.
 
 **Admin ↔ API routing — DECIDED for staging, still open for
 production:** the admin SPA calls relative `/api/v1/...` paths
@@ -141,7 +144,8 @@ from feat head `16b5b59`; `main` untouched), production branch =
 `staging`, auto-deploy on push. Build command: `pnpm install
 --frozen-lockfile && pnpm run db:migrate:deploy && pnpm run build`
 (migrations run before the app builds, against the direct staging
-Neon URL from the `DATABASE_MIGRATION_URL` build secret).
+Supabase URL from the `DATABASE_MIGRATION_URL` build secret —
+verify this secret was updated off Neon, see §0 note).
 Deploy command: `npx wrangler deploy --env staging --config
 apps/api/wrangler.jsonc`. Worker URL:
 `https://stackmate-api-staging.ad-dawah.workers.dev`.
@@ -157,30 +161,25 @@ strict order; the staging-touching jobs reference
 | Job | Needs | Environment | What it does |
 | --- | --- | --- | --- |
 | `verify` — Pre-Deployment Verification Gate | — | *(none)* | Fails fast unless the `confirm` input is exactly `staging`; then `validate:repo`, `db:check`, `lint`, `typecheck`, `pnpm test` (unit tests only), `build`. |
-| `migrate-staging` — Apply Forward-Only PostgreSQL Migrations (Direct Staging Neon URL) | `verify` | `staging` | Guards `STAGING_DIRECT_DATABASE_URL` (fails if unset, if it looks like a Hyperdrive URL, or if it points at the **production** branch `br-soft-brook-b3v47kp6`); `db:check`; then `pnpm run db:migrate:deploy` against the staging branch. |
+| `migrate-staging` — Apply Forward-Only PostgreSQL Migrations (Direct Staging Supabase URL) | `verify` | `staging` | Guards `STAGING_DIRECT_DATABASE_URL` (fails if unset, if it looks like a Hyperdrive URL, or if it points at Neon / the Supabase transaction pooler); `db:check`; then `pnpm run db:migrate:deploy` against the staging branch. |
 | `deploy-api-staging` — Deploy Cloudflare Worker API (staging env) + Admin SPA assets | `migrate-staging` | `staging` | `pnpm run build`; `wrangler deploy --env staging` (Worker `stackmate-api-staging`, staging Hyperdrive + R2, admin SPA as static assets); live smoke checks `curl -fsS ${STACKMATE_STAGING_API_URL}/api/v1/health` and `curl -fsS ${STACKMATE_STAGING_API_URL}`. |
 
-Staging resources (verified 2026-11-15, commerciansbd account):
-Neon StackMate project `frosty-surf-68878874`, branch `staging`
-`br-plain-voice-b3vx916o` (child of production, auto-delete Never),
-own `neondb` on pooled host
-`ep-round-queen-b3nfs18o-pooler.c-4.ap-southeast-1.aws.neon.tech`
-(port 5432, user `neondb_owner`); Hyperdrive `stackmate-no-cache`
-`30a29917780c4aff91b9a198b63eb387` (caching disabled) and
-`stackmate-cached` `3ae1e99fbd6d4fcea9a0cb35de71ae4c` (max_age 60s, swr
-15s), both pointing at the staging `neondb`; R2 bucket
-`stackmate-private-assets` (Standard, Asia Pacific, Public Access
-Disabled). The production branch (`br-soft-brook-b3v47kp6`) is
-untouched and must never be used for staging.
+Staging resources (verified live 2026-12-08, commerciansbd account):
+Supabase staging database (origin `db.wputqrlpwwxoiunnwves.supabase.co`);
+Hyperdrive `stackmate-supabase` `9bf5dd1e18da462c86fb42a94a9b6e5f`
+(caching disabled) bound as `HYPERDRIVE_NO_CACHE`; NO
+`HYPERDRIVE_CACHED` binding (the old cached config pointed at the
+dropped Neon database and was removed 2026-12-08); R2 bucket
+`stackmate-private-assets`. Neon must not be used again.
 
 ## 4. Rollback & Recovery Procedure
 
 - **Application Rollback**: If a newly deployed Worker or Admin SPA exhibits errors, roll back the Cloudflare Worker deployment immediately. Because all migrations follow the **expand-contract** pattern, the previous Worker version remains compatible with the expanded schema.
-- **Database Recovery**: Never run destructive down-migrations on production financial, order, subscription, or license tables. Write a forward corrective migration or restore from the pre-deployment Neon branch snapshot.
+- **Database Recovery**: Never run destructive down-migrations on production financial, order, subscription, or license tables. Write a forward corrective migration or restore from the pre-deployment Supabase backup/snapshot.
 
 ## 5. Owner setup — required before the first deploy
 
-All of this is owner action (Cloudflare/Neon accounts are the owner's;
+All of this is owner action (Cloudflare/Supabase accounts are the owner's;
 use the **commerciansbd** account, not a personal account). Nothing
 below is a secret to commit — secrets/vars live in GitHub Settings
 only.
@@ -193,8 +192,9 @@ R2 bucket `stackmate-private-assets` exists only because it was
 created for **staging** (§3.5) — production Hyperdrive configs still
 do not exist and must be created.
 
-1. Create two Hyperdrive configs pointing at the production Neon
-   database (direct Neon host; see §5.2):
+1. Create the Hyperdrive config(s) pointing at the production Supabase
+   database (direct Supabase host; see §5.2). `HYPERDRIVE_CACHED` is
+   optional:
    - `HYPERDRIVE_NO_CACHE` — caching disabled (auth, sessions, RBAC,
      orders, manual payment verification, subscriptions, licenses,
      outbox writes/reads).
@@ -212,14 +212,12 @@ do not exist and must be created.
    `wrangler pages deploy` runs; verify they exist after the first
    deploy.
 
-### 5.2 Neon (Commercians org)
+### 5.2 Supabase (Neon dropped 2026-12-08)
 
-Verified 2026-11-15: a StackMate project exists
-(`frosty-surf-68878874`, AWS `ap-southeast-1` Singapore, Free,
-Postgres 18, created 2026-11-15) with **only** a `production` default
-branch (`br-soft-brook-b3v47kp6`) and the `neondb` database — no
-staging/test branch or database yet. Staging must use a **separate**
-Neon branch/database, never the production branch.
+The database provider is Supabase (owner decision 2026-12-08; Neon
+was the initial provider, dropped for its small limits — do not
+reintroduce it). Staging uses its own Supabase database; production
+must use a separate Supabase project/database, never staging.
 
 - `DIRECT_DATABASE_URL` = the **direct (non-pooled)** connection
   string for the production branch/database. Never the pooled
@@ -233,7 +231,7 @@ Neon branch/database, never the production branch.
    requests approval against this environment.
 3. Add these **environment secrets** (Settings → Environments →
    `production` → Secrets):
-   - `DIRECT_DATABASE_URL` — direct non-pooled Neon production
+   - `DIRECT_DATABASE_URL` — direct/session-mode Supabase production
      connection string (§5.2). Migrations only; never used by the
      Worker at runtime.
    - `CLOUDFLARE_API_TOKEN` — API token with minimum required
@@ -285,10 +283,10 @@ owner-side (dashboard / GitHub Settings) setup:
 3. **GitHub — repo Settings → Environments → `staging`**: create
    the environment, add the owner as a required reviewer.
 4. **Staging environment secrets** (same page → Secrets):
-   - `STAGING_DIRECT_DATABASE_URL` — **direct (non-pooled)**
-     connection string for the **staging** Neon branch
-     (`br-plain-voice-b3vx916o`). Never the pooled (`-pooler`)
-     host, never a Hyperdrive URL, never the production branch.
+   - `STAGING_DIRECT_DATABASE_URL` — **direct/session-mode**
+     connection string for the **staging Supabase** database.
+     Never the transaction pooler (port 6543), never a Hyperdrive
+     URL, never Neon.
    - `CLOUDFLARE_API_TOKEN` — API token with minimum required
      permissions (Workers deploy for this account).
    - `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account ID
