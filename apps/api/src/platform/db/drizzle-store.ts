@@ -968,18 +968,33 @@ export class DrizzleStore extends StackMateDataStore {
    * leaks a half-open socket. The final failure propagates as the raw
    * pg error (code preserved) so the caller's isConnectionError check
    * in apps/api/src/index.ts can still match it.
+   *
+   * Neon scale-to-zero wake-up (live 2026-12-08): staging Neon
+   * suspends after ~5 min idle and the first connect lands inside
+   * the wake window (57P03 / refused). A back-to-back retry fails
+   * identically, so the retry waits ~500ms first — the wake takes a
+   * few hundred ms to a few seconds. connectionTimeoutMillis bounds
+   * the wait at 10s so a waking Neon is not failed fast and a hung
+   * connect cannot hang the Worker indefinitely.
    */
   private static async connectWithRetry(
     connectionString: string
   ): Promise<Client> {
-    const first = new Client({ connectionString });
+    const first = new Client({
+      connectionString,
+      connectionTimeoutMillis: 10_000,
+    });
     try {
       await first.connect();
       return first;
     } catch {
       await first.end().catch(() => {});
     }
-    const retry = new Client({ connectionString });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const retry = new Client({
+      connectionString,
+      connectionTimeoutMillis: 10_000,
+    });
     try {
       await retry.connect();
       return retry;

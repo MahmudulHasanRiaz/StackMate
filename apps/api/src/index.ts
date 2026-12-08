@@ -111,6 +111,11 @@ export async function createRequestStore(
     // DrizzleStore.create; this retry covers connection-like failures
     // from the load/signing-key phase after a successful connect.
     if (!isConnectionError(error)) throw error;
+    // Neon scale-to-zero wake-up (live 2026-12-08): the inner
+    // connect retry already waited ~500ms; give the compute another
+    // ~1s before the fresh create — a back-to-back retry lands
+    // inside the wake window and fails the same way.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
     return DrizzleStore.create(opts);
   }
 }

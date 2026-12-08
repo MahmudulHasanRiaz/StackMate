@@ -173,13 +173,32 @@ export function AuthScreen({
     setResendError(null);
     setSigningIn(true);
     try {
-      const res = await apiRequest<{
-        principal: StaffPrincipalDto;
-        two_factor_redirect?: boolean;
-      }>("/api/auth/sign-in", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
+      const signInOnce = () =>
+        apiRequest<{
+          principal: StaffPrincipalDto;
+          two_factor_redirect?: boolean;
+        }>("/api/auth/sign-in", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        });
+      let res: Awaited<ReturnType<typeof signInOnce>>;
+      try {
+        res = await signInOnce();
+      } catch (err) {
+        // Neon scale-to-zero wake-up (live 2026-12-08): the first
+        // sign-in after idle can 500 while Neon wakes, even though
+        // the server retries with backoff — a cold wake can outlast
+        // it. Retry ONCE here, after ~1s, on 500 only. Never retry
+        // 401 (wrong password), 403, or 429 (lockout): those are
+        // definitive, and a 500 from store creation never reaches
+        // the sign-in handler so it never burns lockout budget.
+        if (err instanceof ApiClientError && err.statusCode === 500) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          res = await signInOnce();
+        } else {
+          throw err;
+        }
+      }
       if (res.two_factor_redirect) {
         setTwoFactorPending(true);
         setTotpCode("");
