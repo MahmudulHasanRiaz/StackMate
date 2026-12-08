@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Centralized product, licensing, subscription and commerce platform",
-  "packageManager": "pnpm@10.34.9",
+  "packageManager": "pnpm@11.29.0",
   "engines": {
     "node": ">=18.20.0",
     "pnpm": ">=9.0.0"
