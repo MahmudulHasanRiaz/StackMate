@@ -20,5 +20,8 @@ export function securityHeaders(): MiddlewareHandler<AppEnv> {
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "strict-origin-when-cross-origin");
     c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    // Never indexed by search engines, no part of the app
+    // (Boss 2026-12-09).
+    c.header("X-Robots-Tag", "noindex, nofollow, noarchive");
   };
 }

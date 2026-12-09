@@ -14,15 +14,16 @@
     "ACTIVE_ENCRYPTION_KEY_VERSION": "v3",
     "LICENSE_SIGNING_KEY_ID": "sm-ed25519-2026-11",
     "META_GRAPH_API_VERSION": "v21.0",
-    // Production origin (Boss decision 2026-12-09): primary
-    // stackmate.commercians.com; sm.commercians.com 308-redirects
-    // to it in the Worker (src/host-redirect.ts). All four vars
-    // name the PRIMARY origin only — the short host is never a
-    // trusted origin and never receives cookies.
-    "BETTER_AUTH_URL": "https://stackmate.commercians.com",
-    "API_URL": "https://stackmate.commercians.com",
-    "APP_URL": "https://stackmate.commercians.com",
-    "TRUSTED_ORIGINS": "https://stackmate.commercians.com",
+    // Domain is DEPLOYMENT CONFIG, never hardcoded (Boss
+    // 2026-12-09): set CANONICAL_HOST to whatever domain this
+    // deployment serves (e.g. app.example.com) and, optionally,
+    // REDIRECT_HOSTS to comma-separated extra hosts that
+    // 308-redirect to it (empty = no redirect). APP_URL/API_URL/
+    // BETTER_AUTH_URL/TRUSTED_ORIGINS all derive from
+    // https://CANONICAL_HOST in env.ts — do not add them here.
+    // Redirect hosts are never trusted origins, never get cookies.
+    "CANONICAL_HOST": "REPLACE_WITH_CANONICAL_HOST",
+    "REDIRECT_HOSTS": "",
     // H4 retention: 0 = disabled (safe default). Boss opts in by
     // setting days per table; see PRODUCTION-CHECKLIST.md.
     "RETENTION_TRACKING_DAYS": "0",
@@ -75,18 +76,20 @@
   "assets": {
     "directory": "../../apps/admin/dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    // Worker runs first so X-Robots-Tag: noindex lands on SPA
+    // assets too (never indexed, Boss 2026-12-09); the
+    // entrypoint serves non-API paths via the ASSETS binding.
+    "run_worker_first": true
   },
-  // Production Custom Domains (Boss 2026-12-09). Custom Domains
-  // create their own DNS + certificates in the commercians.com
-  // zone on deploy; no manual A/CNAME records for these hosts.
-  // CRITICAL: `routes` is INHERITABLE — env.staging below sets
-  // "routes": [] so a staging deploy can never steal these
-  // domains from the production Worker. Do not remove that.
-  "routes": [
-    { "pattern": "stackmate.commercians.com", "custom_domain": true },
-    { "pattern": "sm.commercians.com", "custom_domain": true }
-  ],
+  // NO Custom Domain routes in repo config (Boss 2026-12-09:
+  // any domain, config only, zero code change). Attach the
+  // canonical + redirect hosts as Custom Domains in the
+  // Cloudflare dashboard (Workers → this Worker → Settings →
+  // Domains & Routes) — see PRODUCTION-CHECKLIST.md. If an
+  // operator ever adds `routes` here, remember routes is
+  // INHERITABLE: env.staging below sets "routes": [] so a
+  // staging deploy can never steal production domains.
   // Staging environment (commerciansbd account): Worker
   // `stackmate-api-staging` bound to the staging Supabase database
   // via Hyperdrive `stackmate-supabase` (caching disabled; verified
@@ -101,15 +104,14 @@
   // never in this file. SETUP_TOKEN is the operator-set secret gating
   // POST /api/auth/bootstrap-super-admin: when unset the endpoint is
   // disabled (404); see apps/api/src/app.ts.
-  // The four staging URL vars below (BETTER_AUTH_URL, API_URL,
-  // APP_URL, TRUSTED_ORIGINS) live HERE, in env.staging.vars — NOT
-  // only in the dashboard. Dashboard-set plain vars are WIPED by
-  // every Git-build deploy (observed 2026-11-16: build 1544e07f
-  // reverted the Worker from 15 vars back to 11, dropping all four;
-  // they had to be re-added by hand). They are plain URLs, not
-  // secrets, so committing them is safe. Production URL vars above
-  // are REPLACE_WITH_* placeholders — its URL is unknown; never
-  // invent one, the deploy guard blocks until Boss provisions it.
+  // The staging CANONICAL_HOST below lives HERE, in
+  // env.staging.vars — NOT only in the dashboard. Dashboard-set
+  // plain vars are WIPED by every Git-build deploy (observed
+  // 2026-11-16). It is a plain hostname, not a secret, so
+  // committing it is safe. Production CANONICAL_HOST above is a
+  // REPLACE_WITH_* placeholder until the operator configures
+  // the deployment's domain; the deploy guard blocks until then.
+  // No domain value belongs in code (Boss 2026-12-09).
   // Hyperdrive ID (verified live 2026-12-08):
   //   NO_CACHE: 9bf5dd1e18da462c86fb42a94a9b6e5f (`stackmate-supabase`,
   //   caching disabled, origin db.wputqrlpwwxoiunnwves.supabase.co)
@@ -128,15 +130,12 @@
         "ACTIVE_ENCRYPTION_KEY_VERSION": "v3",
         "LICENSE_SIGNING_KEY_ID": "sm-ed25519-2026-11",
         "META_GRAPH_API_VERSION": "v21.0",
-        // Staging URL vars (ADR-0008 decision 10): plain Worker URL,
-        // durable here because dashboard-set plain vars are wiped by
-        // every Git-build deploy. All four name the same origin;
-        // any one suffices for Better Auth's origin check, all four
-        // is belt-and-braces against a stale single var.
-        "BETTER_AUTH_URL": "https://stackmate-api-staging.ad-dawah.workers.dev",
-        "API_URL": "https://stackmate-api-staging.ad-dawah.workers.dev",
-        "APP_URL": "https://stackmate-api-staging.ad-dawah.workers.dev",
-        "TRUSTED_ORIGINS": "https://stackmate-api-staging.ad-dawah.workers.dev"
+        // Staging canonical host (deployment config, durable here
+        // because dashboard-set plain vars are wiped by every
+        // Git-build deploy). APP_URL/API_URL/BETTER_AUTH_URL/
+        // TRUSTED_ORIGINS derive from it in env.ts.
+        "CANONICAL_HOST": "stackmate-api-staging.ad-dawah.workers.dev",
+        "REDIRECT_HOSTS": ""
       },
       "hyperdrive": [
         {
@@ -154,7 +153,8 @@
       "assets": {
         "directory": "../../apps/admin/dist",
         "binding": "ASSETS",
-        "not_found_handling": "single-page-application"
+        "not_found_handling": "single-page-application",
+        "run_worker_first": true
       }
     }
   },

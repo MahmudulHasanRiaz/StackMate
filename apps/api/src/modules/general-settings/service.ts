@@ -34,6 +34,7 @@ export const DEFAULT_GENERAL_SETTINGS = {
   app_title: "StackMate Admin",
   app_description: "",
   support_email: "",
+  public_base_url: "",
   favicon_url: null as string | null,
 } as const;
 
@@ -42,6 +43,8 @@ export interface GeneralSettingsView {
   app_title: string;
   app_description: string;
   support_email: string;
+  /** Admin-set public base URL for email links; "" = env APP_URL. */
+  public_base_url: string;
   /** Public URL for the favicon, or null when no favicon is uploaded. */
   favicon_url: string | null;
   favicon_content_type: string | null;
@@ -65,6 +68,7 @@ function viewOf(row: typeof generalSettings.$inferSelect): GeneralSettingsView {
     app_title: row.appTitle,
     app_description: row.appDescription,
     support_email: row.supportEmail,
+    public_base_url: row.publicBaseUrl,
     favicon_url: row.faviconObjectKey ? "/api/v1/favicon" : null,
     favicon_content_type: row.faviconContentType,
     favicon_byte_size: row.faviconByteSize,
@@ -79,7 +83,10 @@ export function publicViewOf(row: typeof generalSettings.$inferSelect | null): {
   support_email: string;
   favicon_url: string | null;
 } {
-  if (!row) return { ...DEFAULT_GENERAL_SETTINGS };
+  if (!row) {
+    const { public_base_url: _adminOnly, ...rest } = DEFAULT_GENERAL_SETTINGS;
+    return rest;
+  }
   const v = viewOf(row);
   return {
     app_name: v.app_name,
@@ -139,6 +146,7 @@ export interface SaveGeneralSettingsInput {
   app_title?: string;
   app_description?: string;
   support_email?: string;
+  public_base_url?: string;
   /** When true, the stored favicon is removed (object key cleared). */
   clear_favicon?: boolean;
 }
@@ -171,6 +179,29 @@ function validateGeneralSettingsInput(input: SaveGeneralSettingsInput): void {
         "App description must be at most 500 characters.",
         422
       );
+    }
+  }
+  if (input.public_base_url !== undefined) {
+    const value = input.public_base_url.trim();
+    if (value !== "") {
+      let parsed: URL | null = null;
+      try { parsed = new URL(value); } catch { /* below */ }
+      const isLocalhost =
+        parsed !== null &&
+        ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname);
+      if (
+        !parsed ||
+        (parsed.protocol !== "https:" &&
+          !(parsed.protocol === "http:" && isLocalhost)) ||
+        parsed.origin !== value.replace(/\/+$/, "") ||
+        value.length > 253
+      ) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          "Public base URL must be an https origin like https://app.example.com (or empty to use the env APP_URL).",
+          422
+        );
+      }
     }
   }
   if (input.support_email !== undefined) {
@@ -213,6 +244,10 @@ export async function saveGeneralSettings(
       input.support_email !== undefined
         ? input.support_email.trim()
         : existing?.supportEmail ?? "",
+    publicBaseUrl:
+      input.public_base_url !== undefined
+        ? input.public_base_url.trim().replace(/\/+$/, "")
+        : existing?.publicBaseUrl ?? "",
     faviconObjectKey:
       input.clear_favicon === true
         ? null
@@ -402,4 +437,29 @@ export async function storeFavicon(
     content_type: stored.contentType,
     byte_size: stored.byteSize,
   };
+}
+
+/**
+ * Public base URL for links in outgoing email: the admin-panel
+ * setting (Settings → General) when set, else the env APP_URL
+ * (which itself derives from CANONICAL_HOST). Never throws —
+ * email sending must not fail because a settings read did.
+ * `store` is the request store; only Drizzle-backed stores carry
+ * `drizzleDb`, in-memory/test stores fall back to env.
+ */
+export async function resolvePublicBaseUrl(
+  store: unknown,
+  envAppUrl: string
+): Promise<string> {
+  try {
+    const db = (store as { drizzleDb?: unknown } | null)?.drizzleDb;
+    if (db) {
+      const row = await loadGeneralSettings(db as GeneralSettingsDb);
+      const configured = row?.publicBaseUrl?.trim();
+      if (configured) return configured.replace(/\/+$/, "");
+    }
+  } catch {
+    // fall through to env
+  }
+  return envAppUrl.replace(/\/+$/, "");
 }

@@ -75,14 +75,19 @@ function deleteProcessDatabaseUrl(): () => void {
 }
 
 describe("fail-closed without any database configured (production)", () => {
-  it("index default export fetch rejects with a no-database error, never serves", async () => {
+  it("index default export fetch fails closed with 500 + noindex, never serves", async () => {
+    // Boss 2026-12-09 (never indexed): the entrypoint answers a
+    // generic 500 carrying X-Robots-Tag instead of throwing a
+    // bare platform error page. Still fail-closed: no data, no
+    // in-memory fallback, no internals leaked.
     const restore = deleteProcessDatabaseUrl();
     try {
       const req = new Request("http://localhost:8787/api/v1/health");
-      await assert.rejects(
-        () => worker.fetch(req, productionEnvWithoutDatabase(), { waitUntil: () => {} }),
-        /No database connection configured/
-      );
+      const res = await worker.fetch(req, productionEnvWithoutDatabase(), { waitUntil: () => {} });
+      assert.equal(res.status, 500);
+      assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow, noarchive");
+      const body = await res.text();
+      assert.doesNotMatch(body, /No database connection configured/);
     } finally {
       restore();
     }
@@ -142,22 +147,20 @@ describe("fail-closed without any database configured (production)", () => {
     const restore = deleteProcessDatabaseUrl();
     try {
       const req = new Request("http://localhost:8787/api/v1/health");
-      await assert.rejects(
-        () =>
-          worker.fetch(
-            req,
-            {
-              APP_ENV: "staging",
-              APP_URL: "https://api.example.com",
-              API_URL: "https://api.example.com",
-              BETTER_AUTH_URL: "https://api.example.com",
-              TRUSTED_ORIGINS: "https://api.example.com",
-              ...PRODUCTION_SECRETS,
-            },
-            { waitUntil: () => {} }
-          ),
-        /No database connection configured/
+      const res = await worker.fetch(
+        req,
+        {
+          APP_ENV: "staging",
+          APP_URL: "https://api.example.com",
+          API_URL: "https://api.example.com",
+          BETTER_AUTH_URL: "https://api.example.com",
+          TRUSTED_ORIGINS: "https://api.example.com",
+          ...PRODUCTION_SECRETS,
+        },
+        { waitUntil: () => {} }
       );
+      assert.equal(res.status, 500);
+      assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow, noarchive");
     } finally {
       restore();
     }

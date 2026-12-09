@@ -1,15 +1,34 @@
 # StackMate production checklist (Boss actions)
 
 Status: **production is NOT provisioned.** Code is production-prep only.
-Domain decided by Boss 2026-12-09: primary
-**https://stackmate.commercians.com**; **sm.commercians.com**
-308-redirects to it (Worker code, `apps/api/src/host-redirect.ts`,
-path+query preserved). Production URL vars in wrangler already name
-the primary origin; the config guard enforces them exactly.
-`scripts/check-production-config.mjs` runs in the production workflow
-before backup/migrations and **blocks** while any `REPLACE_WITH_*`
-placeholder, staging URL/bucket, cached Hyperdrive binding, or missing
-workflow variable remains. Do not invent a domain, ID, bucket, or secret.
+**No domain is hardcoded** (Boss 2026-12-09): the project deploys on
+ANY domain with configuration only, zero code change. Current
+deployment values to configure (example/current choice, not code):
+canonical **stackmate.commercians.com**, redirect
+**sm.commercians.com**. `scripts/check-production-config.mjs` runs in
+the production workflow before backup/migrations and **blocks** while
+any `REPLACE_WITH_*` placeholder, inconsistent domain config, staging
+bucket, cached Hyperdrive binding, or missing workflow variable
+remains — it validates shape/consistency, never a specific domain.
+Do not invent an ID, bucket, or secret.
+
+Where each domain-related setting lives:
+
+| Setting | Where | Why |
+|---|---|---|
+| Canonical host (`CANONICAL_HOST`) | env / wrangler vars | Needed at boot; derives APP_URL/API_URL/BETTER_AUTH_URL/TRUSTED_ORIGINS |
+| Redirect hosts (`REDIRECT_HOSTS`) | env / wrangler vars | Entrypoint redirect before DB/env resolution |
+| Custom Domain attachment (DNS+cert) | Cloudflare dashboard | Platform routing, not code |
+| Public base URL for email links | Admin panel Settings → General (`public_base_url`), env `APP_URL` fallback | Safe to change live; links only |
+| Email from address/name, support email, app name/title | Admin panel (Settings → Email/General) | Already admin-configured |
+| Auth base URL / trusted origins | env only (derived from `CANONICAL_HOST`) | Boot-time security boundary; must not be DB-writable (chicken-and-egg + lockout/escalation risk) |
+| OAuth provider credentials | Admin panel Settings → Auth; callback URL shown there derives from the deployment origin — register `https://<canonical-host>/api/auth/callback/<provider>` with the provider | Provider-side registration is per-domain by nature |
+
+Search engines must never index any part of the app (Boss
+2026-12-09): Worker sends `X-Robots-Tag: noindex, nofollow,
+noarchive` on every response (API, SPA assets, errors, redirects),
+the SPA shell carries a robots meta tag, and `/robots.txt` serves
+`Disallow: /` on every host/environment.
 
 ## 1. Supabase production database
 
@@ -40,26 +59,38 @@ workflow variable remains. Do not invent a domain, ID, bucket, or secret.
 - [ ] GitHub production environment **variable** `BACKUP_R2_BUCKET` =
       the production backup bucket name (distinct from staging).
 
-## 4. Production domain / DNS (decided 2026-12-09)
+## 4. Production domain / DNS (configure any domain)
 
-- Primary: `stackmate.commercians.com` (canonical/API/licence URLs).
-- Redirect: `sm.commercians.com` → primary, 308, in Worker code.
-- [ ] Confirm the `commercians.com` zone is in the same Cloudflare
-      account as the production Worker (commerciansbd). Both hosts
-      are declared as Worker **Custom Domains** in wrangler
-      `routes`, so Cloudflare creates the DNS records and
-      certificates itself on first production deploy — **no manual
-      A/AAAA/CNAME records** for `stackmate` or `sm`. If either
-      hostname already has a DNS record in the zone, remove it
-      first or Custom Domain attachment will conflict.
+- [ ] Choose the canonical hostname for this deployment and set
+      wrangler production var `CANONICAL_HOST` to it (current
+      choice: `stackmate.commercians.com`). Set `REDIRECT_HOSTS`
+      to comma-separated extra hosts that 308-redirect to it
+      (current choice: `sm.commercians.com`), or leave empty for
+      no redirect. Do NOT set APP_URL/API_URL/BETTER_AUTH_URL/
+      TRUSTED_ORIGINS — they derive from `CANONICAL_HOST`.
+- [ ] Attach the canonical host (and each redirect host) as a
+      **Custom Domain in the Cloudflare dashboard**: Workers →
+      production Worker → Settings → Domains & Routes → Add
+      Custom Domain. Cloudflare creates DNS + certificates in
+      that host's zone (zone must be in the same account). If a
+      hostname already has a DNS record, remove it first or
+      attachment conflicts. No routes are declared in repo
+      config; after every deploy, confirm the dashboard Custom
+      Domains are still attached.
 - [ ] Never remove `"routes": []` from `env.staging` in wrangler:
-      `routes` is inheritable and a staging deploy would otherwise
-      steal both production domains.
-- [ ] GitHub production environment **variable** `STACKMATE_API_URL`
-      = `https://stackmate.commercians.com` (exact, no trailing path;
-      guard enforces).
+      `routes` is inheritable if ever added, and a staging
+      deploy must never steal production domains.
+- [ ] GitHub production environment **variables**:
+      `STACKMATE_API_URL` = `https://<canonical-host>` (exact, no
+      trailing path; guard checks it equals the canonical
+      origin) and `REDIRECT_HOSTS` = same value as wrangler
+      (drives the redirect smoke; empty skips it).
 - [ ] Remove/retire any `STACKMATE_ADMIN_URL` Pages variable — admin
       serves same-origin from the Worker (no Pages job).
+- [ ] Changing domain later = change `CANONICAL_HOST` /
+      `REDIRECT_HOSTS` + dashboard Custom Domains + GitHub vars,
+      redeploy. Zero code change. Update OAuth provider callback
+      registrations and Settings → General public base URL if set.
 
 ## 5. Worker secrets (Cloudflare dashboard, production Worker)
 
@@ -74,10 +105,11 @@ Set fresh production values, never copied from staging, never committed:
       `LICENSE_SIGNING_PUBLIC_JWK` (signing keys can also be managed
       in-app; do not set half a pair)
 
-Plain vars already in wrangler: `APP_ENV=production`,
-`DEFAULT_TIMEZONE=Asia/Dhaka`, `DEFAULT_CURRENCY=BDT`,
-`ACTIVE_ENCRYPTION_KEY_VERSION`, `LICENSE_SIGNING_KEY_ID`,
-`META_GRAPH_API_VERSION`, retention vars (default `0` = off).
+Plain vars in wrangler: `APP_ENV=production`, `CANONICAL_HOST`
+(configure, §4), `REDIRECT_HOSTS`, `DEFAULT_TIMEZONE=Asia/Dhaka`,
+`DEFAULT_CURRENCY=BDT`, `ACTIVE_ENCRYPTION_KEY_VERSION`,
+`LICENSE_SIGNING_KEY_ID`, `META_GRAPH_API_VERSION`, retention vars
+(default `0` = off).
 
 ## 6. GitHub production environment
 
@@ -94,7 +126,8 @@ Secrets:
 
 Variables:
 
-- [ ] `STACKMATE_API_URL`
+- [ ] `STACKMATE_API_URL` (= `https://<canonical-host>`)
+- [ ] `REDIRECT_HOSTS` (same as wrangler; empty allowed)
 - [ ] `BACKUP_R2_BUCKET`
 
 ## 7. Before first production deploy
@@ -145,8 +178,12 @@ connection role, do not disable RLS.
       only to your own address), OAuth providers, 2FA policy.
 - [ ] Signing keys, payment methods, tracking/Meta, webhooks.
 - [ ] Verify readiness, same-origin admin, sign-in, dashboard.
-- [ ] Verify `https://sm.commercians.com/orders?x=1` 308-redirects
-      to `https://stackmate.commercians.com/orders?x=1`.
+- [ ] Verify each redirect host 308-redirects to the canonical
+      host preserving path+query (current values:
+      `https://sm.commercians.com/orders?x=1` →
+      `https://stackmate.commercians.com/orders?x=1`), and that
+      `/robots.txt` disallows all + responses carry
+      `X-Robots-Tag: noindex`.
 - [ ] Remove `SETUP_TOKEN` Worker secret after bootstrap.
 - [ ] Enable backup encryption (Settings → Backups, set password;
       store it outside the Worker) before real data accumulates.
@@ -168,12 +205,15 @@ connection role, do not disable RLS.
 2. GitHub `production` environment: reviewer Boss, branches main
    only; secrets `DIRECT_DATABASE_URL`, `CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID`, optional `BACKUP_ENCRYPTION_PASSWORD`;
-   variables `STACKMATE_API_URL`, `BACKUP_R2_BUCKET` (§6).
+   variables `STACKMATE_API_URL`, `REDIRECT_HOSTS`,
+   `BACKUP_R2_BUCKET` (§6).
 3. Cloudflare: production Hyperdrive (caching disabled, origin =
    production Supabase) + production R2 + preview buckets (§2–3);
    replace the two wrangler placeholders via a staging-merged commit.
-4. Zone check: `commercians.com` in commerciansbd account; no
-   pre-existing `stackmate`/`sm` DNS records (§4).
+4. Domain config: set `CANONICAL_HOST`/`REDIRECT_HOSTS` (§4);
+   attach Custom Domains in the dashboard after first deploy
+   creates the Worker; zone in the same account, no conflicting
+   pre-existing DNS records for those hostnames.
 5. Worker secrets fresh production values (§5), incl. `SETUP_TOKEN`;
    back up `ENCRYPTION_KEY_V1` before first boot.
 6. Merge `staging` → `main`, protect main (§7).

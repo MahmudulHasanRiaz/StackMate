@@ -220,13 +220,26 @@ jobs:
       - name: Live smoke checks (DB-backed readiness + same-origin admin)
         # P0-6: /api/v1/ready proves DB + migrations at expected tag;
         # / proves the admin SPA serves same-origin from this Worker.
+        # Domain is config only (Boss 2026-12-09): expected redirect
+        # derives from vars.REDIRECT_HOSTS (first entry) +
+        # vars.STACKMATE_API_URL; skipped when REDIRECT_HOSTS empty.
+        # Noindex smoke: robots.txt + X-Robots-Tag on / and /health.
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          REDIRECT_HOSTS: ${{ vars.REDIRECT_HOSTS }}
         run: |
-          curl -fsS "${{ vars.STACKMATE_API_URL }}/api/v1/health"
-          curl -fsS "${{ vars.STACKMATE_API_URL }}/api/v1/ready"
-          curl -fsS "${{ vars.STACKMATE_API_URL }}/" | grep -qi "<!doctype html\|<html"
-          # Boss 2026-12-09: sm.commercians.com 308 -> primary,
-          # path+query preserved (Worker host-redirect).
-          redirect="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' 'https://sm.commercians.com/orders?smoke=1')"
-          echo "sm redirect: $redirect"
-          [ "$redirect" = "308 https://stackmate.commercians.com/orders?smoke=1" ]
+          curl -fsS "$STACKMATE_API_URL/api/v1/health"
+          curl -fsS "$STACKMATE_API_URL/api/v1/ready"
+          curl -fsS "$STACKMATE_API_URL/" | grep -qi "<!doctype html\|<html"
+          curl -fsS "$STACKMATE_API_URL/robots.txt" | grep -q "Disallow: /"
+          curl -fsSI "$STACKMATE_API_URL/" | grep -qi "x-robots-tag: noindex"
+          curl -fsSI "$STACKMATE_API_URL/api/v1/health" | grep -qi "x-robots-tag: noindex"
+          first_redirect_host="$(echo "$REDIRECT_HOSTS" | cut -d, -f1 | tr -d ' ')"
+          if [ -n "$first_redirect_host" ]; then
+            redirect="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$first_redirect_host/orders?smoke=1")"
+            echo "redirect: $redirect"
+            [ "$redirect" = "308 $STACKMATE_API_URL/orders?smoke=1" ]
+          else
+            echo "REDIRECT_HOSTS empty — redirect smoke skipped."
+          fi
 

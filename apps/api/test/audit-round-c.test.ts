@@ -177,32 +177,38 @@ describe("Round C production config guard", () => {
       return { ok: false, out: `${e.stdout ?? ""}${e.stderr ?? ""}` };
     }
   }
+  // Any domain passes: guard checks shape/consistency only
+  // (Boss 2026-12-09, no hardcoded domain). URL vars derive from
+  // CANONICAL_HOST, so the fixture does not set them at all.
   const valid = {
     vars: {
-      BETTER_AUTH_URL: "https://stackmate.commercians.com",
-      API_URL: "https://stackmate.commercians.com",
-      APP_URL: "https://stackmate.commercians.com",
-      TRUSTED_ORIGINS: "https://stackmate.commercians.com",
+      CANONICAL_HOST: "app.example.com",
+      REDIRECT_HOSTS: "short.example.com",
     },
-    routes: [
-      { pattern: "stackmate.commercians.com", custom_domain: true },
-      { pattern: "sm.commercians.com", custom_domain: true },
-    ],
+    routes: [] as unknown[],
     env: { staging: { routes: [] as unknown[] } },
     hyperdrive: [{ binding: "HYPERDRIVE_NO_CACHE", id: "abc123" }],
     r2_buckets: [{ binding: "R2_BUCKET", bucket_name: "prod-bucket", preview_bucket_name: "prod-preview" }],
     assets: { directory: "../../apps/admin/dist", binding: "ASSETS", not_found_handling: "single-page-application" },
   };
   it("passes a fully provisioned fixture", () => {
-    const r = runGuard(valid, { STACKMATE_API_URL: "https://stackmate.commercians.com", BACKUP_R2_BUCKET: "prod-bucket" });
+    const r = runGuard(valid, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
     assert.equal(r.ok, true, r.out);
   });
   it("blocks placeholders, cached binding, staging bucket", () => {
-    const bad = structuredClone(valid) as typeof valid & { hyperdrive: unknown[] };
-    bad.vars.APP_URL = "https://REPLACE_WITH_PRODUCTION_APP_URL";
+    const bad = structuredClone(valid) as typeof valid & { hyperdrive: unknown[]; vars: Record<string, string> };
+    bad.vars.CANONICAL_HOST = "REPLACE_WITH_CANONICAL_HOST";
     bad.hyperdrive.push({ binding: "HYPERDRIVE_CACHED", id: "x" });
-    const r = runGuard(bad, { STACKMATE_API_URL: "https://stackmate.commercians.com", BACKUP_R2_BUCKET: "stackmate-private-assets" });
+    const r = runGuard(bad, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "stackmate-private-assets" });
     assert.equal(r.ok, false);
     assert.match(r.out, /REPLACE_WITH|HYPERDRIVE_CACHED|staging/i);
+  });
+  it("blocks inconsistent domain config (any domain, shape only)", () => {
+    const bad = structuredClone(valid) as typeof valid & { vars: Record<string, string> };
+    bad.vars.REDIRECT_HOSTS = "app.example.com";
+    bad.vars.TRUSTED_ORIGINS = "https://short.example.com";
+    const r = runGuard(bad, { STACKMATE_API_URL: "https://other.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
+    assert.equal(r.ok, false);
+    assert.match(r.out, /REDIRECT_HOSTS|TRUSTED_ORIGINS|STACKMATE_API_URL/);
   });
 });
