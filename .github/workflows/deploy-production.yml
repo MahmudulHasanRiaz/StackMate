@@ -224,4 +224,9 @@ jobs:
           curl -fsS "${{ vars.STACKMATE_API_URL }}/api/v1/health"
           curl -fsS "${{ vars.STACKMATE_API_URL }}/api/v1/ready"
           curl -fsS "${{ vars.STACKMATE_API_URL }}/" | grep -qi "<!doctype html\|<html"
+          # Boss 2026-12-09: sm.commercians.com 308 -> primary,
+          # path+query preserved (Worker host-redirect).
+          redirect="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' 'https://sm.commercians.com/orders?smoke=1')"
+          echo "sm redirect: $redirect"
+          [ "$redirect" = "308 https://stackmate.commercians.com/orders?smoke=1" ]
 

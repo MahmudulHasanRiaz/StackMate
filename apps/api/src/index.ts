@@ -1,4 +1,5 @@
 import { createStackMateApp } from "./app.ts";
+import { canonicalHostRedirect } from "./host-redirect.ts";
 import {
   resolveRuntimeConfig,
   type StackMateBindings,
@@ -186,6 +187,11 @@ export default {
     env: Partial<StackMateBindings>,
     ctx: WorkerExecutionContext
   ): Promise<Response> {
+    // Canonical-host redirect first (sm.commercians.com -> primary,
+    // Boss 2026-12-09): before env resolution so it never depends
+    // on DB/secrets and never sets cookies on the short host.
+    const redirect = canonicalHostRedirect(request);
+    if (redirect) return redirect;
     const resolvedEnv = resolveRuntimeConfig(env);
     const app = createRequestApp();
     return app.fetch(request, resolvedEnv, ctx);
