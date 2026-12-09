@@ -8,7 +8,7 @@
   "servers": [
     {
       "url": "/",
-      "description": "Staging"
+      "description": "This deployment (same origin; domain is deployment config)"
     }
   ],
   "tags": [
