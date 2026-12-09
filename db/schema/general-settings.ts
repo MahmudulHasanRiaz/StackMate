@@ -24,6 +24,11 @@ export const generalSettings = pgTable("general_settings", {
   appTitle: text("app_title").notNull().default("StackMate Admin"),
   appDescription: text("app_description").notNull().default(""),
   supportEmail: text("support_email").notNull().default(""),
+  // Public base URL for links in outgoing email (invitation,
+  // password reset, 2FA recovery). Admin-panel setting with env
+  // APP_URL fallback; empty = use env. Auth base URL / trusted
+  // origins deliberately stay env-only (boot-time, security).
+  publicBaseUrl: text("public_base_url").notNull().default(""),
   faviconObjectKey: text("favicon_object_key"),
   faviconContentType: text("favicon_content_type"),
   faviconByteSize: integer("favicon_byte_size"),

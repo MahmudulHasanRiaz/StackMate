@@ -1,5 +1,6 @@
 import { createStackMateApp } from "./app.ts";
 import { canonicalHostRedirect } from "./host-redirect.ts";
+import { isRobotsTxtRequest, robotsTxtResponse, withNoIndex, X_ROBOTS_TAG } from "./noindex.ts";
 import {
   resolveRuntimeConfig,
   type StackMateBindings,
@@ -187,14 +188,57 @@ export default {
     env: Partial<StackMateBindings>,
     ctx: WorkerExecutionContext
   ): Promise<Response> {
-    // Canonical-host redirect first (sm.commercians.com -> primary,
-    // Boss 2026-12-09): before env resolution so it never depends
-    // on DB/secrets and never sets cookies on the short host.
-    const redirect = canonicalHostRedirect(request);
+    // Search engines must never index any part of this app
+    // (Boss 2026-12-09): /robots.txt disallows all crawlers on
+    // every host/environment, answered before anything else.
+    if (isRobotsTxtRequest(request)) return robotsTxtResponse();
+    // Canonical-host redirect next — env-driven only
+    // (CANONICAL_HOST + REDIRECT_HOSTS; no domain in code, Boss
+    // 2026-12-09), before env resolution so it never depends on
+    // DB/secrets and never sets cookies on a redirect host.
+    const redirect = canonicalHostRedirect(request, {
+      canonicalHost: env.CANONICAL_HOST ?? process.env.CANONICAL_HOST,
+      redirectHosts: env.REDIRECT_HOSTS ?? process.env.REDIRECT_HOSTS,
+      appUrl: env.APP_URL ?? process.env.APP_URL,
+    });
     if (redirect) return redirect;
-    const resolvedEnv = resolveRuntimeConfig(env);
-    const app = createRequestApp();
-    return app.fetch(request, resolvedEnv, ctx);
+    try {
+      const resolvedEnv = resolveRuntimeConfig(env);
+      // SPA static assets (run_worker_first in wrangler) are
+      // served through the Worker so the noindex header lands on
+      // them too; API paths always go to the app.
+      const pathname = new URL(request.url).pathname;
+      const assets = env.ASSETS;
+      if (
+        assets &&
+        (request.method === "GET" || request.method === "HEAD") &&
+        !pathname.startsWith("/api/")
+      ) {
+        return withNoIndex(await assets.fetch(request));
+      }
+      const app = createRequestApp();
+      return withNoIndex(await app.fetch(request, resolvedEnv, ctx));
+    } catch (error) {
+      // Fail closed, but still answer with the noindex header —
+      // an uncaught throw would surface as a bare platform error
+      // page with no header at all. No internals leaked.
+      console.error(
+        "Worker fetch failed:",
+        error instanceof Error ? error.message : String(error)
+      );
+      return new Response(
+        JSON.stringify({
+          error: { code: "INTERNAL_ERROR", message: "Internal server error." },
+        }),
+        {
+          status: 500,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Robots-Tag": X_ROBOTS_TAG,
+          },
+        }
+      );
+    }
   },
   async scheduled(
     event: { cron?: string; scheduledTime?: number },

@@ -31,7 +31,7 @@ const config = JSON.parse(stripped.replace(/,\s*([}\]])/g, "$1"));
 const errors = [];
 
 if (/REPLACE_WITH_|replace-with-production/.test(raw)) {
-  errors.push("wrangler.jsonc still contains REPLACE_WITH_* placeholders (Hyperdrive ID, R2 bucket, production URL vars). Provision production resources first — see docs/operations/PRODUCTION-CHECKLIST.md.");
+  errors.push("wrangler.jsonc still contains REPLACE_WITH_* placeholders (Hyperdrive ID, R2 bucket, CANONICAL_HOST). Provision production resources first — see docs/operations/PRODUCTION-CHECKLIST.md.");
 }
 const hyperdrive = config.hyperdrive ?? [];
 if (hyperdrive.some((h) => h.binding === "HYPERDRIVE_CACHED")) {
@@ -47,22 +47,78 @@ const bucket = config.r2_buckets?.[0]?.bucket_name ?? "";
 if (!bucket || bucket === "stackmate-private-assets" || bucket.startsWith("replace-with-")) {
   errors.push("Production R2 bucket must be distinct from staging's stackmate-private-assets (P0-5).");
 }
-// Boss decision 2026-12-09: production primary origin is exactly
-// https://stackmate.commercians.com; sm.commercians.com only
-// 308-redirects to it and must never be a trusted origin.
-const PRODUCTION_ORIGIN = "https://stackmate.commercians.com";
-for (const name of ["BETTER_AUTH_URL", "API_URL", "APP_URL", "TRUSTED_ORIGINS"]) {
-  const value = config.vars?.[name] ?? "";
-  if (value !== PRODUCTION_ORIGIN) {
-    errors.push(`${name} must be exactly ${PRODUCTION_ORIGIN} (Boss-decided primary origin; sm.commercians.com is redirect-only).`);
+// Domain is deployment config, never hardcoded (Boss
+// 2026-12-09): validate SHAPE and CONSISTENCY only — any domain
+// passes. CANONICAL_HOST is the single source; APP_URL/API_URL/
+// BETTER_AUTH_URL/TRUSTED_ORIGINS derive from it in env.ts, so
+// if any of them is set explicitly it must agree with the
+// canonical origin. REDIRECT_HOSTS entries must be valid
+// hostnames, never the canonical host. Custom Domains are
+// attached in the Cloudflare dashboard, not repo config; if
+// routes ARE declared here they must name only configured hosts.
+const hostnameRe =
+  /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+const canonicalHost = String(config.vars?.CANONICAL_HOST ?? "")
+  .trim()
+  .toLowerCase();
+if (!canonicalHost || canonicalHost.startsWith("replace_with") || canonicalHost.startsWith("replace-with")) {
+  errors.push(
+    "vars.CANONICAL_HOST is not configured (set it to the deployment's canonical hostname, e.g. app.example.com)."
+  );
+} else if (!hostnameRe.test(canonicalHost)) {
+  errors.push(`vars.CANONICAL_HOST ('${canonicalHost}') is not a valid hostname.`);
+} else if (canonicalHost === "localhost") {
+  errors.push("vars.CANONICAL_HOST must not be localhost in production.");
+}
+const canonicalOrigin = canonicalHost ? `https://${canonicalHost}` : "";
+const redirectHosts = String(config.vars?.REDIRECT_HOSTS ?? "")
+  .split(",")
+  .map((h) => h.trim().toLowerCase())
+  .filter(Boolean);
+for (const host of redirectHosts) {
+  if (!hostnameRe.test(host)) {
+    errors.push(`vars.REDIRECT_HOSTS entry ('${host}') is not a valid hostname.`);
+  }
+  if (host === canonicalHost) {
+    errors.push("vars.REDIRECT_HOSTS must not contain CANONICAL_HOST (redirect loop / trusted short host).");
+  }
+}
+if (new Set(redirectHosts).size !== redirectHosts.length) {
+  errors.push("vars.REDIRECT_HOSTS contains duplicates.");
+}
+for (const name of ["BETTER_AUTH_URL", "API_URL", "APP_URL"]) {
+  const value = config.vars?.[name];
+  if (value !== undefined && value !== canonicalOrigin) {
+    errors.push(
+      `${name} ('${value}') disagrees with the canonical origin (${canonicalOrigin}); remove it (it derives from CANONICAL_HOST) or make them agree.`
+    );
+  }
+}
+const trusted = config.vars?.TRUSTED_ORIGINS;
+if (trusted !== undefined) {
+  const origins = String(trusted).split(",").map((o) => o.trim()).filter(Boolean);
+  for (const origin of origins) {
+    let parsed = null;
+    try { parsed = new URL(origin); } catch { /* below */ }
+    if (!parsed || parsed.protocol !== "https:" || parsed.origin !== origin) {
+      errors.push(`TRUSTED_ORIGINS entry ('${origin}') is not an https origin.`);
+    }
+    if (redirectHosts.includes(parsed?.hostname ?? "")) {
+      errors.push(`TRUSTED_ORIGINS must never contain a redirect host ('${origin}').`);
+    }
+  }
+  if (canonicalOrigin && !origins.includes(canonicalOrigin)) {
+    errors.push("TRUSTED_ORIGINS must include the canonical origin (or be removed to derive it).");
   }
 }
 const routePatterns = (config.routes ?? [])
   .filter((r) => r && r.custom_domain === true)
-  .map((r) => r.pattern);
-for (const host of ["stackmate.commercians.com", "sm.commercians.com"]) {
-  if (!routePatterns.includes(host)) {
-    errors.push(`Production routes must include Custom Domain ${host}.`);
+  .map((r) => String(r.pattern).toLowerCase());
+for (const pattern of routePatterns) {
+  if (pattern !== canonicalHost && !redirectHosts.includes(pattern)) {
+    errors.push(
+      `Production routes declare Custom Domain '${pattern}' which is neither CANONICAL_HOST nor a REDIRECT_HOSTS entry — attach domains in the dashboard or align the config.`
+    );
   }
 }
 // routes is inheritable: env.staging must override with [] or a
@@ -73,12 +129,10 @@ if (!Array.isArray(config.env?.staging?.routes) || config.env.staging.routes.len
 const apiUrl = process.env.STACKMATE_API_URL ?? "";
 if (!apiUrl) {
   errors.push("vars.STACKMATE_API_URL is not set (production environment variable).");
-} else {
-  let parsed = null;
-  try { parsed = new URL(apiUrl); } catch { /* below */ }
-  if (!parsed || apiUrl !== "https://stackmate.commercians.com") {
-    errors.push("vars.STACKMATE_API_URL must be exactly https://stackmate.commercians.com.");
-  }
+} else if (canonicalOrigin && apiUrl !== canonicalOrigin) {
+  errors.push(
+    `vars.STACKMATE_API_URL ('${apiUrl}') must equal the canonical origin (${canonicalOrigin}).`
+  );
 }
 const backupBucket = process.env.BACKUP_R2_BUCKET ?? "";
 if (!backupBucket) {
@@ -92,4 +146,4 @@ if (errors.length > 0) {
   for (const e of errors) console.error(`  - ${e}`);
   process.exit(1);
 }
-console.log("Production config guard passed: no placeholders, no cached Hyperdrive, same-origin assets, distinct R2/backup buckets, primary origin + Custom Domains exact, staging routes isolated.");
+console.log("Production config guard passed: no placeholders, no cached Hyperdrive, same-origin assets, distinct R2/backup buckets, canonical/redirect host config consistent (any domain), staging routes isolated.");

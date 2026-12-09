@@ -344,9 +344,9 @@ function originOf(url: string): string | null {
  * `getTrustedOrigins` (dist/context/helpers.mjs) pushes
  * `options.trustedOrigins` RAW. A dashboard value copied with a
  * trailing slash or a path
- * (`https://stackmate-api-staging.ad-dawah.workers.dev/`) therefore
+ * (`https://app.example.com/`) therefore
  * NEVER matches the browser's Origin header
- * (`https://stackmate-api-staging.ad-dawah.workers.dev`, no slash):
+ * (`https://app.example.com`, no slash):
  * that is exactly the live 2FA failure (fix batch #2, 2026-11-16 —
  * batch #1 only normalized API_URL/APP_URL and left TRUSTED_ORIGINS
  * raw). `new URL().origin` also lower-cases the host and drops

@@ -47,6 +47,7 @@ import { MediaPicker } from "../components/media-picker";
 import { fetchMediaFile, type MediaAssetView } from "../lib/media";
 
 interface GeneralSettingsView extends GeneralConfig {
+  public_base_url: string;
   favicon_content_type: string | null;
   favicon_byte_size: number | null;
 }
@@ -87,6 +88,7 @@ function GeneralSettingsForm({ initial }: { initial: GeneralSettingsView }) {
   const [appTitle, setAppTitle] = useState(initial.app_title);
   const [appDescription, setAppDescription] = useState(initial.app_description);
   const [supportEmail, setSupportEmail] = useState(initial.support_email);
+  const [publicBaseUrl, setPublicBaseUrl] = useState(initial.public_base_url ?? "");
   const [faviconUrl, setFaviconUrl] = useState<string | null>(initial.favicon_url);
   const [faviconInfo, setFaviconInfo] = useState(
     initial.favicon_content_type
@@ -109,6 +111,7 @@ function GeneralSettingsForm({ initial }: { initial: GeneralSettingsView }) {
           app_title: appTitle,
           app_description: appDescription,
           support_email: supportEmail,
+          public_base_url: publicBaseUrl,
         }),
       }),
     invalidateKeys: [GENERAL_CONFIG_QUERY_KEY],
@@ -251,6 +254,18 @@ function GeneralSettingsForm({ initial }: { initial: GeneralSettingsView }) {
             // address instead of treating this as a generic text field.
             autoComplete="email"
             placeholder="support@example.com"
+          />
+        </Field>
+        <Field label="Public base URL" htmlFor="general-public-base-url" hint="Base URL for links in outgoing email (invitation, password reset, 2FA recovery). Leave empty to use the deployment's configured domain (env APP_URL / CANONICAL_HOST). Auth and trusted origins stay in deployment config for security.">
+          <Input
+            id="general-public-base-url"
+            name="public_base_url"
+            type="url"
+            value={publicBaseUrl}
+            onChange={(e) => setPublicBaseUrl(e.target.value)}
+            maxLength={253}
+            autoComplete="url"
+            placeholder="https://app.example.com"
           />
         </Field>
         <GroupField label="Favicon" hint="PNG, ICO, or SVG, up to 256 KB. Stored in the selected storage driver (Settings → Storage) and served at /api/v1/favicon.">

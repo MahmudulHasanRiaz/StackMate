@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Never indexed by search engines, no part of the app
+         (Boss 2026-12-09). Worker also sends X-Robots-Tag on
+         every response and serves /robots.txt Disallow: /. -->
+    <meta name="robots" content="noindex, nofollow, noarchive" />
     <title>StackMate Admin</title>
     <!-- Static default favicon (audit M-20): the old /api/v1/favicon
          link 404d on every load when no favicon was configured. The

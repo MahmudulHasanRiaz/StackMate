@@ -88,14 +88,15 @@ export function registerAdminGeneralSettingsRoutes(app: Hono<AppEnv>): void {
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
     const body = assertBodyFields(await readJsonBodyLenient(c), {
       app_name: "string", app_title: "string", app_description: "string",
-      support_email: "string", clear_favicon: "boolean",
-    }) as { app_name?: string; app_title?: string; app_description?: string; support_email?: string; clear_favicon?: boolean };
+      support_email: "string", public_base_url: "string", clear_favicon: "boolean",
+    }) as { app_name?: string; app_title?: string; app_description?: string; support_email?: string; public_base_url?: string; clear_favicon?: boolean };
     const saved = await saveGeneralSettings(requireGeneralSettingsDb(store), body);
     const changes: Record<string, unknown> = {};
     if (body.app_name !== undefined) changes.app_name = body.app_name.trim();
     if (body.app_title !== undefined) changes.app_title = body.app_title.trim();
     if (body.app_description !== undefined) changes.app_description = body.app_description;
     if (body.support_email !== undefined) changes.support_email = body.support_email.trim();
+    if (body.public_base_url !== undefined) changes.public_base_url = body.public_base_url.trim();
     if (body.clear_favicon === true) changes.favicon_cleared = true;
     await auditGeneralSettingsChange(store, principal, requestId, changes);
     return jsonResponse(c, saved);

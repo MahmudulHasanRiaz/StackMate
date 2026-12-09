@@ -79,6 +79,22 @@ export interface WorkerExecutionContext {
 
 export interface StackMateBindings {
   APP_ENV: "local" | "test" | "staging" | "production";
+  /**
+   * Canonical public host for THIS deployment (Boss 2026-12-09:
+   * domain is deployment config, never hardcoded — the project
+   * deploys on any domain with zero code change). Set via env /
+   * wrangler vars, e.g. CANONICAL_HOST=app.example.com. When set,
+   * APP_URL / API_URL / BETTER_AUTH_URL / TRUSTED_ORIGINS all
+   * derive from https://CANONICAL_HOST unless explicitly
+   * overridden. Empty when unset (local split-origin dev).
+   */
+  CANONICAL_HOST: string;
+  /**
+   * Comma-separated extra hosts that 308-redirect to the
+   * canonical host (path+query preserved). Empty = no redirect.
+   * Redirect hosts are never trusted origins, never get cookies.
+   */
+  REDIRECT_HOSTS: string;
   APP_URL: string;
   API_URL: string;
   DEFAULT_TIMEZONE: string;
@@ -110,6 +126,8 @@ export interface StackMateBindings {
   HYPERDRIVE_NO_CACHE: HyperdriveBinding;
   HYPERDRIVE_CACHED?: HyperdriveBinding;
   R2_BUCKET?: R2BucketBinding | undefined;
+  /** Workers Static Assets binding (admin SPA), when deployed. */
+  ASSETS?: { fetch(request: Request): Promise<Response> } | undefined;
   /**
    * Round C H4 retention (days, 0/unset = disabled — the safe
    * default). Only terminal rows older than the window are pruned,
@@ -183,15 +201,46 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
   const setupToken =
     rawEnv.SETUP_TOKEN ?? process.env.SETUP_TOKEN ?? "";
 
+  // Domain config (Boss 2026-12-09): NO domain is hardcoded. The
+  // deployment sets CANONICAL_HOST (env / wrangler vars) and every
+  // URL var derives from it; explicit APP_URL/API_URL/
+  // BETTER_AUTH_URL/TRUSTED_ORIGINS still win when set (split-origin
+  // local dev, staging workers.dev). REDIRECT_HOSTS lists extra
+  // hosts that 308 to the canonical host; empty = no redirect.
+  const canonicalHost = (
+    rawEnv.CANONICAL_HOST ??
+    process.env.CANONICAL_HOST ??
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  const redirectHosts = (
+    rawEnv.REDIRECT_HOSTS ??
+    process.env.REDIRECT_HOSTS ??
+    ""
+  )
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean)
+    .join(",");
+  const canonicalOrigin = canonicalHost ? `https://${canonicalHost}` : "";
+  const explicitAppUrl = rawEnv.APP_URL ?? process.env.APP_URL;
   // Resolved URL vars (shared by the isProd validation below and the
   // returned config, so the validated values are the served values).
-  const appUrl = rawEnv.APP_URL ?? process.env.APP_URL ?? "http://localhost:5173";
-  const apiUrl = rawEnv.API_URL ?? process.env.API_URL ?? "http://localhost:8787";
+  const appUrl = explicitAppUrl || canonicalOrigin || "http://localhost:5173";
+  const derivedOrigin =
+    canonicalOrigin || (isProd && explicitAppUrl ? explicitAppUrl : undefined);
+  const apiUrl =
+    rawEnv.API_URL ?? process.env.API_URL ?? derivedOrigin ?? "http://localhost:8787";
   const betterAuthUrl =
-    rawEnv.BETTER_AUTH_URL ?? process.env.BETTER_AUTH_URL ?? "http://localhost:8787";
+    rawEnv.BETTER_AUTH_URL ??
+    process.env.BETTER_AUTH_URL ??
+    derivedOrigin ??
+    "http://localhost:8787";
   const trustedOrigins =
     rawEnv.TRUSTED_ORIGINS ??
     process.env.TRUSTED_ORIGINS ??
+    derivedOrigin ??
     "http://localhost:5173,http://localhost:8787";
 
   if (isProd) {
@@ -239,6 +288,33 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
     for (const origin of trustedOrigins.split(",")) {
       checkUrlVar("TRUSTED_ORIGINS", origin.trim() || undefined);
     }
+    // Domain shape validation: hostnames only, redirect host can
+    // never be the canonical host (that would loop / trust the
+    // short host). Any domain is allowed — shape, not identity.
+    const hostnameRe =
+      /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+    if (canonicalHost && !hostnameRe.test(canonicalHost)) {
+      throw new Error(
+        `Server misconfiguration: CANONICAL_HOST ('${canonicalHost}') is not a valid hostname in ${appEnv}.`
+      );
+    }
+    for (const host of redirectHosts.split(",").filter(Boolean)) {
+      if (!hostnameRe.test(host)) {
+        throw new Error(
+          `Server misconfiguration: REDIRECT_HOSTS entry ('${host}') is not a valid hostname in ${appEnv}.`
+        );
+      }
+      if (host === canonicalHost) {
+        throw new Error(
+          "Server misconfiguration: REDIRECT_HOSTS must not contain CANONICAL_HOST."
+        );
+      }
+    }
+    if (redirectHosts && !canonicalHost && !explicitAppUrl) {
+      throw new Error(
+        "Server misconfiguration: REDIRECT_HOSTS is set but neither CANONICAL_HOST nor APP_URL names the canonical origin."
+      );
+    }
     // A short SETUP_TOKEN is barely better than none: reject it at boot
     // instead of serving a weakly-gated bootstrap endpoint. Unset is
     // fine — the endpoint is disabled then (see app.ts).
@@ -273,6 +349,8 @@ export function resolveRuntimeConfig(rawEnv: Partial<StackMateBindings> = {}): S
 
   return {
     APP_ENV: appEnv,
+    CANONICAL_HOST: canonicalHost,
+    REDIRECT_HOSTS: redirectHosts,
     APP_URL: appUrl,
     API_URL: apiUrl,
     DEFAULT_TIMEZONE: rawEnv.DEFAULT_TIMEZONE ?? process.env.DEFAULT_TIMEZONE ?? "Asia/Dhaka",

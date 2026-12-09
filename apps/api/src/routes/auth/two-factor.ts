@@ -20,6 +20,7 @@ import { sha256Hex } from "../../platform/crypto/index.ts";
 import { and, eq } from "drizzle-orm";
 import { passwordResetTokens as baPasswordResetTokens } from "../../../../../db/schema/auth-config.ts";
 import { buildTwoFactorRecoveryEmail, isSmtpConfigured } from "../../modules/email/service.ts";
+import { resolvePublicBaseUrl } from "../../modules/general-settings/service.ts";
 import { loadAuthConfig } from "../../modules/auth-config/service.ts";
 import { AppError } from "../../shared/errors.ts";
 import { createPasswordResetToken, recoverTwoFactorByToken, storePasswordResetToken } from "../../modules/identity/service.ts";
@@ -82,7 +83,7 @@ export function registerAuthTwoFactorRoutes(app: Hono<AppEnv>): void {
               );
               await sendEmailViaSmtp(store, env, {
                 to: user.email,
-                ...buildTwoFactorRecoveryEmail(env.APP_URL, token.rawToken),
+                ...buildTwoFactorRecoveryEmail(await resolvePublicBaseUrl(store, env.APP_URL), token.rawToken),
               }).catch(() => {});
             }
           }

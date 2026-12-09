@@ -187,7 +187,7 @@ export function createStackMateApp(
     // P0-6: /ready is DB-BACKED readiness (SELECT 1 + migrations
     // table at the expected latest tag); /health stays cheap liveness.
     if (earlyMethod === "GET" && earlyPathname === "/api/v1/ready") {
-      const expectedMigration = "0034_audit_round_c_rls_grants";
+      const expectedMigration = "0035_general_settings_public_base_url";
       try {
         const { Client } = await import("pg");
         const probe = new Client({

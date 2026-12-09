@@ -64,6 +64,7 @@ export function buildStandardHeaders(
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
     ...extraHeaders,
   };
   if (origin && trustedOrigins.includes(origin)) {

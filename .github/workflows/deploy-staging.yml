@@ -23,12 +23,11 @@ name: Deploy Staging
 #   HYPERDRIVE_NO_CACHE. There is NO HYPERDRIVE_CACHED binding.
 # - R2 bucket stackmate-private-assets.
 # Worker secrets (BETTER_AUTH_SECRET, ENCRYPTION_KEY_V1,
-# LICENSE_VERIFIER_SECRET, CHECKOUT_TOKEN_SECRET, BETTER_AUTH_URL,
-# TRUSTED_ORIGINS, APP_URL, API_URL) live on the Worker in the
-# Cloudflare dashboard, never in this file. BETTER_AUTH_URL /
-# TRUSTED_ORIGINS / APP_URL / API_URL must equal the deployed staging
-# Worker URL; the first deploy creates the Worker, after which those
-# secrets are set in the dashboard and the workflow is re-run.
+# LICENSE_VERIFIER_SECRET, CHECKOUT_TOKEN_SECRET) live on the
+# Worker in the Cloudflare dashboard, never in this file. Domain
+# config: env.staging CANONICAL_HOST in wrangler.jsonc derives
+# APP_URL/API_URL/BETTER_AUTH_URL/TRUSTED_ORIGINS (Boss
+# 2026-12-09: no hardcoded domain anywhere).
 on:
   workflow_dispatch:
     inputs:

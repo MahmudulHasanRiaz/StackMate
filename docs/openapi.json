@@ -7,7 +7,7 @@
   },
   "servers": [
     {
-      "url": "https://stackmate-api-staging.ad-dawah.workers.dev",
+      "url": "/",
       "description": "Staging"
     }
   ],

@@ -246,6 +246,13 @@
       "when": 1795621814000,
       "tag": "0034_audit_round_c_rls_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "8",
+      "when": 1795621815000,
+      "tag": "0035_general_settings_public_base_url",
+      "breakpoints": true
     }
   ]
 }

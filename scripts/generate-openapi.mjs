@@ -373,7 +373,7 @@ export function buildOpenApi(routesOrSource, options = {}) {
         "request/response contracts live in packages/contracts/.",
     },
     servers: [
-      { url: "https://stackmate-api-staging.ad-dawah.workers.dev", description: "Staging" },
+      { url: "/", description: "This deployment (same origin; domain is deployment config)" },
     ],
     tags: [
       { name: "Auth", description: "Better Auth + StackMate auth flows." },
