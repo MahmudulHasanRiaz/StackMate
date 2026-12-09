@@ -47,15 +47,28 @@ const bucket = config.r2_buckets?.[0]?.bucket_name ?? "";
 if (!bucket || bucket === "stackmate-private-assets" || bucket.startsWith("replace-with-")) {
   errors.push("Production R2 bucket must be distinct from staging's stackmate-private-assets (P0-5).");
 }
+// Boss decision 2026-12-09: production primary origin is exactly
+// https://stackmate.commercians.com; sm.commercians.com only
+// 308-redirects to it and must never be a trusted origin.
+const PRODUCTION_ORIGIN = "https://stackmate.commercians.com";
 for (const name of ["BETTER_AUTH_URL", "API_URL", "APP_URL", "TRUSTED_ORIGINS"]) {
   const value = config.vars?.[name] ?? "";
-  let parsed = null;
-  try { parsed = new URL(value.split(",")[0].trim()); } catch { /* handled below */ }
-  if (!parsed || parsed.protocol !== "https:" ||
-      ["localhost", "127.0.0.1"].includes(parsed.hostname) ||
-      value.includes("staging") || /REPLACE_WITH_|replace-with-production/.test(value)) {
-    errors.push(`${name} must be a real https production origin (not localhost/staging/placeholder).`);
+  if (value !== PRODUCTION_ORIGIN) {
+    errors.push(`${name} must be exactly ${PRODUCTION_ORIGIN} (Boss-decided primary origin; sm.commercians.com is redirect-only).`);
   }
+}
+const routePatterns = (config.routes ?? [])
+  .filter((r) => r && r.custom_domain === true)
+  .map((r) => r.pattern);
+for (const host of ["stackmate.commercians.com", "sm.commercians.com"]) {
+  if (!routePatterns.includes(host)) {
+    errors.push(`Production routes must include Custom Domain ${host}.`);
+  }
+}
+// routes is inheritable: env.staging must override with [] or a
+// staging deploy steals the production Custom Domains.
+if (!Array.isArray(config.env?.staging?.routes) || config.env.staging.routes.length !== 0) {
+  errors.push('env.staging.routes must be [] so staging deploys never inherit production Custom Domains.');
 }
 const apiUrl = process.env.STACKMATE_API_URL ?? "";
 if (!apiUrl) {
@@ -63,8 +76,8 @@ if (!apiUrl) {
 } else {
   let parsed = null;
   try { parsed = new URL(apiUrl); } catch { /* below */ }
-  if (!parsed || parsed.protocol !== "https:" || apiUrl.includes("staging") || apiUrl.includes("localhost")) {
-    errors.push("vars.STACKMATE_API_URL must be the real https production origin.");
+  if (!parsed || apiUrl !== "https://stackmate.commercians.com") {
+    errors.push("vars.STACKMATE_API_URL must be exactly https://stackmate.commercians.com.");
   }
 }
 const backupBucket = process.env.BACKUP_R2_BUCKET ?? "";
@@ -79,4 +92,4 @@ if (errors.length > 0) {
   for (const e of errors) console.error(`  - ${e}`);
   process.exit(1);
 }
-console.log("Production config guard passed: no placeholders, no cached Hyperdrive, same-origin assets, distinct R2/backup buckets, https production URLs.");
+console.log("Production config guard passed: no placeholders, no cached Hyperdrive, same-origin assets, distinct R2/backup buckets, primary origin + Custom Domains exact, staging routes isolated.");

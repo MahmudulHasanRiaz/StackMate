@@ -179,24 +179,29 @@ describe("Round C production config guard", () => {
   }
   const valid = {
     vars: {
-      BETTER_AUTH_URL: "https://app.example.com",
-      API_URL: "https://app.example.com",
-      APP_URL: "https://app.example.com",
-      TRUSTED_ORIGINS: "https://app.example.com",
+      BETTER_AUTH_URL: "https://stackmate.commercians.com",
+      API_URL: "https://stackmate.commercians.com",
+      APP_URL: "https://stackmate.commercians.com",
+      TRUSTED_ORIGINS: "https://stackmate.commercians.com",
     },
+    routes: [
+      { pattern: "stackmate.commercians.com", custom_domain: true },
+      { pattern: "sm.commercians.com", custom_domain: true },
+    ],
+    env: { staging: { routes: [] as unknown[] } },
     hyperdrive: [{ binding: "HYPERDRIVE_NO_CACHE", id: "abc123" }],
     r2_buckets: [{ binding: "R2_BUCKET", bucket_name: "prod-bucket", preview_bucket_name: "prod-preview" }],
     assets: { directory: "../../apps/admin/dist", binding: "ASSETS", not_found_handling: "single-page-application" },
   };
   it("passes a fully provisioned fixture", () => {
-    const r = runGuard(valid, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
+    const r = runGuard(valid, { STACKMATE_API_URL: "https://stackmate.commercians.com", BACKUP_R2_BUCKET: "prod-bucket" });
     assert.equal(r.ok, true, r.out);
   });
   it("blocks placeholders, cached binding, staging bucket", () => {
     const bad = structuredClone(valid) as typeof valid & { hyperdrive: unknown[] };
     bad.vars.APP_URL = "https://REPLACE_WITH_PRODUCTION_APP_URL";
     bad.hyperdrive.push({ binding: "HYPERDRIVE_CACHED", id: "x" });
-    const r = runGuard(bad, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "stackmate-private-assets" });
+    const r = runGuard(bad, { STACKMATE_API_URL: "https://stackmate.commercians.com", BACKUP_R2_BUCKET: "stackmate-private-assets" });
     assert.equal(r.ok, false);
     assert.match(r.out, /REPLACE_WITH|HYPERDRIVE_CACHED|staging/i);
   });

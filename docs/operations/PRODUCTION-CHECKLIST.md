@@ -1,6 +1,11 @@
 # StackMate production checklist (Boss actions)
 
 Status: **production is NOT provisioned.** Code is production-prep only.
+Domain decided by Boss 2026-12-09: primary
+**https://stackmate.commercians.com**; **sm.commercians.com**
+308-redirects to it (Worker code, `apps/api/src/host-redirect.ts`,
+path+query preserved). Production URL vars in wrangler already name
+the primary origin; the config guard enforces them exactly.
 `scripts/check-production-config.mjs` runs in the production workflow
 before backup/migrations and **blocks** while any `REPLACE_WITH_*`
 placeholder, staging URL/bucket, cached Hyperdrive binding, or missing
@@ -35,14 +40,24 @@ workflow variable remains. Do not invent a domain, ID, bucket, or secret.
 - [ ] GitHub production environment **variable** `BACKUP_R2_BUCKET` =
       the production backup bucket name (distinct from staging).
 
-## 4. Production origin / URL vars
+## 4. Production domain / DNS (decided 2026-12-09)
 
-- [ ] Decide the production Worker URL / custom domain.
-- [ ] Replace all four placeholders in wrangler production vars with
-      that exact origin: `BETTER_AUTH_URL`, `API_URL`, `APP_URL`,
-      `TRUSTED_ORIGINS` (currently `https://replace-with-production-app-url.invalid`).
-- [ ] GitHub production environment **variable** `STACKMATE_API_URL` =
-      same origin (no trailing path).
+- Primary: `stackmate.commercians.com` (canonical/API/licence URLs).
+- Redirect: `sm.commercians.com` → primary, 308, in Worker code.
+- [ ] Confirm the `commercians.com` zone is in the same Cloudflare
+      account as the production Worker (commerciansbd). Both hosts
+      are declared as Worker **Custom Domains** in wrangler
+      `routes`, so Cloudflare creates the DNS records and
+      certificates itself on first production deploy — **no manual
+      A/AAAA/CNAME records** for `stackmate` or `sm`. If either
+      hostname already has a DNS record in the zone, remove it
+      first or Custom Domain attachment will conflict.
+- [ ] Never remove `"routes": []` from `env.staging` in wrangler:
+      `routes` is inheritable and a staging deploy would otherwise
+      steal both production domains.
+- [ ] GitHub production environment **variable** `STACKMATE_API_URL`
+      = `https://stackmate.commercians.com` (exact, no trailing path;
+      guard enforces).
 - [ ] Remove/retire any `STACKMATE_ADMIN_URL` Pages variable — admin
       serves same-origin from the Worker (no Pages job).
 
@@ -66,6 +81,10 @@ Plain vars already in wrangler: `APP_ENV=production`,
 
 ## 6. GitHub production environment
 
+Settings: required reviewer = Boss; deployment branches =
+**main only** (production workflow registers from main after the
+staging→main merge; workflow_dispatch only, no push trigger).
+
 Secrets:
 
 - [ ] `DIRECT_DATABASE_URL` (session pooler, above)
@@ -81,7 +100,12 @@ Variables:
 ## 7. Before first production deploy
 
 - [ ] Merge `staging` → `main` for production (branching rule), only
-      when Boss orders production.
+      when Boss orders production. Readiness checked 2026-12-09:
+      staging 191 ahead / main 4 ahead of merge-base; main's only
+      divergent file is `.github/workflows/deploy-staging.yml`,
+      byte-identical to staging's — merge expected clean. After
+      merging, protect `main` (no direct pushes) and delete any
+      leftover feature branches.
 - [ ] Confirm migrations 0032–0034 data-safety on production data:
       case-insensitive duplicates (users email, site domains, product
       slug, expense category per parent) abort 0033 with a clear error
@@ -121,6 +145,11 @@ connection role, do not disable RLS.
       only to your own address), OAuth providers, 2FA policy.
 - [ ] Signing keys, payment methods, tracking/Meta, webhooks.
 - [ ] Verify readiness, same-origin admin, sign-in, dashboard.
+- [ ] Verify `https://sm.commercians.com/orders?x=1` 308-redirects
+      to `https://stackmate.commercians.com/orders?x=1`.
+- [ ] Remove `SETUP_TOKEN` Worker secret after bootstrap.
+- [ ] Enable backup encryption (Settings → Backups, set password;
+      store it outside the Worker) before real data accumulates.
 - [ ] Take a backup; test restore on a non-production database.
       Restore notes: redacted passwords require reset; 2FA is
       **disabled on restore** (audited) and users must re-enrol.
@@ -132,3 +161,26 @@ connection role, do not disable RLS.
 - Pre-deploy backup runs before migrations and blocks on failure.
 - Worker rollback: redeploy the previous Worker version in Cloudflare;
   database rollback is restore-from-backup only.
+
+## Provisioning sequence (exact order)
+
+1. Supabase production project → session-pooler string (§1).
+2. GitHub `production` environment: reviewer Boss, branches main
+   only; secrets `DIRECT_DATABASE_URL`, `CLOUDFLARE_API_TOKEN`,
+   `CLOUDFLARE_ACCOUNT_ID`, optional `BACKUP_ENCRYPTION_PASSWORD`;
+   variables `STACKMATE_API_URL`, `BACKUP_R2_BUCKET` (§6).
+3. Cloudflare: production Hyperdrive (caching disabled, origin =
+   production Supabase) + production R2 + preview buckets (§2–3);
+   replace the two wrangler placeholders via a staging-merged commit.
+4. Zone check: `commercians.com` in commerciansbd account; no
+   pre-existing `stackmate`/`sm` DNS records (§4).
+5. Worker secrets fresh production values (§5), incl. `SETUP_TOKEN`;
+   back up `ENCRYPTION_KEY_V1` before first boot.
+6. Merge `staging` → `main`, protect main (§7).
+7. Run Deploy Production from main (type `production`), approve
+   environment; guard → pre-deploy backup → migrations → Worker
+   (Custom Domains attach) → smoke.
+8. RLS/grants live check (§8), bootstrap super-admin, configure
+   SMTP/OAuth/2FA/signing/payment/tracking, remove `SETUP_TOKEN`,
+   enable backup encryption, backup + restore test, redirect check,
+   confirm cron fires (§9).

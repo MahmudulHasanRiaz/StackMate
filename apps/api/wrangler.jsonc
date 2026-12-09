@@ -14,13 +14,15 @@
     "ACTIVE_ENCRYPTION_KEY_VERSION": "v3",
     "LICENSE_SIGNING_KEY_ID": "sm-ed25519-2026-11",
     "META_GRAPH_API_VERSION": "v21.0",
-    // P0-4: production URL placeholders — clearly marked, guard in
-    // deploy-production.yml blocks until Boss provisions the real
-    // production origin and replaces ALL FOUR. Never invent a domain.
-    "BETTER_AUTH_URL": "https://replace-with-production-app-url.invalid",
-    "API_URL": "https://replace-with-production-app-url.invalid",
-    "APP_URL": "https://replace-with-production-app-url.invalid",
-    "TRUSTED_ORIGINS": "https://replace-with-production-app-url.invalid",
+    // Production origin (Boss decision 2026-12-09): primary
+    // stackmate.commercians.com; sm.commercians.com 308-redirects
+    // to it in the Worker (src/host-redirect.ts). All four vars
+    // name the PRIMARY origin only — the short host is never a
+    // trusted origin and never receives cookies.
+    "BETTER_AUTH_URL": "https://stackmate.commercians.com",
+    "API_URL": "https://stackmate.commercians.com",
+    "APP_URL": "https://stackmate.commercians.com",
+    "TRUSTED_ORIGINS": "https://stackmate.commercians.com",
     // H4 retention: 0 = disabled (safe default). Boss opts in by
     // setting days per table; see PRODUCTION-CHECKLIST.md.
     "RETENTION_TRACKING_DAYS": "0",
@@ -75,6 +77,16 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
+  // Production Custom Domains (Boss 2026-12-09). Custom Domains
+  // create their own DNS + certificates in the commercians.com
+  // zone on deploy; no manual A/CNAME records for these hosts.
+  // CRITICAL: `routes` is INHERITABLE — env.staging below sets
+  // "routes": [] so a staging deploy can never steal these
+  // domains from the production Worker. Do not remove that.
+  "routes": [
+    { "pattern": "stackmate.commercians.com", "custom_domain": true },
+    { "pattern": "sm.commercians.com", "custom_domain": true }
+  ],
   // Staging environment (commerciansbd account): Worker
   // `stackmate-api-staging` bound to the staging Supabase database
   // via Hyperdrive `stackmate-supabase` (caching disabled; verified
@@ -104,6 +116,10 @@
   "env": {
     "staging": {
       "name": "stackmate-api-staging",
+      // routes is inheritable: without this empty override a
+      // staging deploy would reassign the production Custom
+      // Domains to the staging Worker. Never remove.
+      "routes": [],
       "vars": {
         "APP_ENV": "staging",
         "DEFAULT_TIMEZONE": "Asia/Dhaka",
