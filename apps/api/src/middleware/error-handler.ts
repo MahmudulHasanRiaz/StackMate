@@ -57,7 +57,7 @@ export function onErrorHandler(err: Error, c: Context<AppEnv>): Response {
       // pg/SQLSTATE code when present (e.g. 57P01, ECONNRESET) —
       // distinguishes connection-death 500s from logic 500s in logs.
       pg_code: typeof (err as { code?: unknown }).code === "string"
-        ? (err as { code: string }).code
+        ? (err as unknown as { code: string }).code
         : undefined,
     }));
   }
