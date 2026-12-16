@@ -48,8 +48,8 @@ export function registerAdminSettingsRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const settings = await loadStorageSettings(requireMediaDb(store)).catch(() => null);
-    return jsonResponse(c, settings ?? DEFAULT_STORAGE_SETTINGS);
+    const settings = await loadStorageSettings(requireMediaDb(store), env.R2_BUCKET_NAME).catch(() => null);
+    return jsonResponse(c, settings ?? { ...DEFAULT_STORAGE_SETTINGS, r2_bucket: env.R2_BUCKET_NAME });
   });
   app.put("/api/v1/admin/storage-settings", async (c) => {
     const store = c.var.store;
@@ -67,7 +67,7 @@ export function registerAdminSettingsRoutes(app: Hono<AppEnv>): void {
     const body = assertBodyFields(await readJsonBodyLenient(c), {
       driver: "string", local_path: "string|null",
     }) as { driver?: "r2" | "local"; local_path?: string | null };
-    const saved = await saveStorageSettings(requireMediaDb(store), body);
+    const saved = await saveStorageSettings(requireMediaDb(store), body, env.R2_BUCKET_NAME);
     await store
       .withTransaction((state) => {
         appendAuditLog(state, {

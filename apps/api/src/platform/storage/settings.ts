@@ -29,9 +29,10 @@ export interface StorageSettingsView {
   driver: StorageDriverName;
   local_path: string | null;
   /**
-   * Name of the bound R2 bucket (R2_BUCKET_NAME — mirrors wrangler.jsonc).
-   * Shown read-only on Settings → Storage so the admin can see where
-   * files actually live; null is never returned, the name is config.
+   * Name of the bound R2 bucket for THIS environment
+   * (env.R2_BUCKET_NAME, set in wrangler vars to equal the env's
+   * r2_buckets bucket_name). Shown read-only on Settings → Storage
+   * so the admin can see where files actually live.
    */
   r2_bucket: string;
   updated_at: string;
@@ -44,17 +45,21 @@ export const DEFAULT_STORAGE_SETTINGS: StorageSettingsView = {
   updated_at: new Date(0).toISOString(),
 };
 
-function viewOf(row: typeof storageSettings.$inferSelect): StorageSettingsView {
+function viewOf(
+  row: typeof storageSettings.$inferSelect,
+  r2BucketName: string = R2_BUCKET_NAME,
+): StorageSettingsView {
   return {
     driver: row.driver === "local" ? "local" : "r2",
     local_path: row.localPath,
-    r2_bucket: R2_BUCKET_NAME,
+    r2_bucket: r2BucketName,
     updated_at: row.updatedAt.toISOString(),
   };
 }
 
 export async function loadStorageSettings(
   db: StorageSettingsDb,
+  r2BucketName: string = R2_BUCKET_NAME,
 ): Promise<StorageSettingsView | null> {
   const rows = await db
     .select()
@@ -62,7 +67,7 @@ export async function loadStorageSettings(
     .where(eq(storageSettings.id, STORAGE_SETTINGS_ID))
     .limit(1);
   const row = rows[0];
-  return row ? viewOf(row) : null;
+  return row ? viewOf(row, r2BucketName) : null;
 }
 
 export interface SaveStorageSettingsInput {
@@ -117,9 +122,10 @@ export function validateStorageSettingsInput(input: SaveStorageSettingsInput): v
 export async function saveStorageSettings(
   db: StorageSettingsDb,
   input: SaveStorageSettingsInput,
+  r2BucketName: string = R2_BUCKET_NAME,
 ): Promise<StorageSettingsView> {
   validateStorageSettingsInput(input);
-  const existing = await loadStorageSettings(db);
+  const existing = await loadStorageSettings(db, r2BucketName);
   const next = {
     driver: input.driver ?? existing?.driver ?? "r2",
     localPath:
@@ -138,7 +144,7 @@ export async function saveStorageSettings(
   } else {
     await db.insert(storageSettings).values({ id: STORAGE_SETTINGS_ID, ...next });
   }
-  const saved = await loadStorageSettings(db);
+  const saved = await loadStorageSettings(db, r2BucketName);
   if (!saved) {
     throw new AppError("INTERNAL_ERROR", "Storage settings could not be saved.", 500);
   }

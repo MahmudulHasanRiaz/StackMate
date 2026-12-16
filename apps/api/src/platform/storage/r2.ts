@@ -15,13 +15,13 @@ import { sha256Hex } from "../crypto/index.ts";
 export const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /**
- * Name of the bound R2 bucket (Settings → Storage shows it — the live
- * re-test 2026-11-18 found it appears nowhere in the admin UI). The
- * Workers runtime cannot introspect a binding's name, so this mirrors
- * `r2_buckets[0].bucket_name` in apps/api/wrangler.jsonc — keep the two
- * in sync if the bucket is ever renamed. Preview uses
- * `stackmate-private-assets-preview`; the deployed staging worker uses
- * this name, and the display is informational only (never a credential).
+ * FALLBACK bucket name only (local/test default). The deployed name
+ * is per-environment config: wrangler vars.R2_BUCKET_NAME must equal
+ * that env's r2_buckets[0].bucket_name (prod:
+ * stackmate-prod-private-assets, staging: stackmate-private-assets),
+ * enforced by scripts/check-production-config.mjs. Settings →
+ * Storage and stored-object metadata read env.R2_BUCKET_NAME — never
+ * this constant directly (prod showed the staging name, 2026-12-16).
  */
 export const R2_BUCKET_NAME = "stackmate-private-assets";
 
