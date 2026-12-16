@@ -124,6 +124,15 @@ describe.skipIf(!DATABASE_URL)("B-01 connection reuse", () => {
       } finally {
         await second.close();
       }
+      // Regression (prod 2026-12-16): the second store's close()
+      // parks its fresh client — that park must NOT end the first
+      // store's leased client. The first store must still answer
+      // queries after the concurrent store has closed.
+      assert.equal(
+        await first.findLicenseForValidation("0".repeat(64)),
+        null,
+        "leased store must survive a concurrent store's close/park"
+      );
     } finally {
       await first.close();
     }

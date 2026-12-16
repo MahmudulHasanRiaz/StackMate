@@ -164,7 +164,19 @@ export function tryAcquireCachedClient(connectionString: string): Client | null 
 export function parkCachedClient(connectionString: string, client: Client): boolean {
   const existing = entriesByConnectionString.get(connectionString);
   if (existing) {
-    if (!existing.leased && !existing.dead && isClientSocketAlive(existing.client)) {
+    // ROOT-CAUSE FIX (prod 2026-12-16, intermittent first-attempt 500s
+    // across media delete/upload/content and other actions, retry
+    // succeeding): a LEASED entry belongs to a request still in
+    // flight. The old code fell through to delete+end it whenever a
+    // concurrent fresh-client request finished first and tried to
+    // park — ending the leased client mid-handler, so that request's
+    // next query failed ("Client was closed and is not queryable" /
+    // connection terminated) as a 500. Dashboard pages fire parallel
+    // requests, so the leased request was routinely the victim.
+    // Never disturb a leased entry: refuse the park and let the
+    // caller end its own fresh client.
+    if (existing.leased) return false;
+    if (!existing.dead && isClientSocketAlive(existing.client)) {
       return false;
     }
     entriesByConnectionString.delete(connectionString);
@@ -276,7 +288,7 @@ export function isConnectionError(error: unknown): boolean {
   // client and retry once on a fresh one. The entrypoint's copy of
   // this matcher (index.ts) does not need the clause — a fresh
   // client is never ended before use.
-  return /connection (terminated|closed|reset|refused|timed out)|client has encountered a connection error|client was closed and is not queryable|connection error|remaining connection slots|too many (clients|connections)|cannot connect now|server closed the connection|terminating connection/i.test(
+  return /connection (terminated|closed|reset|refused|timed out)|client has encountered a connection error|client was closed and is not queryable|connection error|remaining connection slots|too many (clients|connections)|cannot connect now|server closed the connection|terminating connection|query read timeout|query timeout/i.test(
     message
   );
 }
