@@ -22,7 +22,7 @@
     // BETTER_AUTH_URL/TRUSTED_ORIGINS all derive from
     // https://CANONICAL_HOST in env.ts — do not add them here.
     // Redirect hosts are never trusted origins, never get cookies.
-    "CANONICAL_HOST": "REPLACE_WITH_CANONICAL_HOST",
+    "CANONICAL_HOST": "sm.commercians.com",
     "REDIRECT_HOSTS": "",
     // H4 retention: 0 = disabled (safe default). Boss opts in by
     // setting days per table; see PRODUCTION-CHECKLIST.md.
@@ -57,18 +57,19 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE_NO_CACHE",
-      "id": "REPLACE_WITH_PRODUCTION_HYPERDRIVE_NO_CACHE_ID",
+      "id": "3d133932e75245d3a3803faf377db6ee",
       "localConnectionString": "postgresql://postgres:postgres@localhost:5432/stackmate"
     }
   ],
-  // P0-5: production R2 bucket must be DISTINCT from staging's
-  // stackmate-private-assets. Placeholder blocks deploy until Boss
-  // creates the bucket and replaces both names.
+  // P0-5: production R2 buckets are DISTINCT from staging's
+  // stackmate-private-assets; both created private 2026-12-16.
+  // Hyperdrive stackmate-supabase-production (caching disabled)
+  // created 2026-12-16, origin = stackmate-production Supabase.
   "r2_buckets": [
     {
       "binding": "R2_BUCKET",
-      "bucket_name": "replace-with-production-r2-bucket-name",
-      "preview_bucket_name": "replace-with-production-r2-preview-bucket"
+      "bucket_name": "stackmate-prod-private-assets",
+      "preview_bucket_name": "stackmate-prod-private-assets-preview"
     }
   ],
   // P0-3: admin SPA same-origin from this Worker (mirrors staging);
@@ -108,9 +109,9 @@
   // env.staging.vars — NOT only in the dashboard. Dashboard-set
   // plain vars are WIPED by every Git-build deploy (observed
   // 2026-11-16). It is a plain hostname, not a secret, so
-  // committing it is safe. Production CANONICAL_HOST above is a
-  // REPLACE_WITH_* placeholder until the operator configures
-  // the deployment's domain; the deploy guard blocks until then.
+  // committing it is safe. Production CANONICAL_HOST above is
+  // sm.commercians.com (Boss 2026-12-16: custom domain is for the
+  // PROD worker only; staging stays on workers.dev).
   // No domain value belongs in code (Boss 2026-12-09).
   // Hyperdrive ID (verified live 2026-12-08):
   //   NO_CACHE: 9bf5dd1e18da462c86fb42a94a9b6e5f (`stackmate-supabase`,
