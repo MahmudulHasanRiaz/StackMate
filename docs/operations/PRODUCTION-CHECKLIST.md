@@ -1,11 +1,15 @@
 # StackMate production checklist (Boss actions)
 
-Status: **production is NOT provisioned.** Code is production-prep only.
+Status: **production provisioning in progress (2026-12-16).**
+Production Supabase DB created; Hyperdrive, R2 buckets, Worker
+secrets, GitHub production environment and the staging→main merge
+remain (exact order at the bottom).
 **No domain is hardcoded** (Boss 2026-12-09): the project deploys on
 ANY domain with configuration only, zero code change. Current
-deployment values to configure (example/current choice, not code):
-canonical **stackmate.commercians.com**, redirect
-**sm.commercians.com**. `scripts/check-production-config.mjs` runs in
+deployment values configured (config, not code): canonical
+**sm.commercians.com** (Boss 2026-12-16, supersedes the earlier
+stackmate-primary choice; custom domain is for the PROD worker
+only, staging stays on its workers.dev domain), no redirect host. `scripts/check-production-config.mjs` runs in
 the production workflow before backup/migrations and **blocks** while
 any `REPLACE_WITH_*` placeholder, inconsistent domain config, staging
 bucket, cached Hyperdrive binding, or missing workflow variable
@@ -32,8 +36,12 @@ the SPA shell carries a robots meta tag, and `/robots.txt` serves
 
 ## 1. Supabase production database
 
-- [ ] Create a **separate** Supabase production project/database.
-      Do not reuse staging. Do not use Neon (dropped 2026-12-08).
+- [x] Create a **separate** Supabase production project/database.
+      Done 2026-12-16: project `stackmate-production`, ref
+      `ggutfxufkgdoohawlaxj`, Southeast Asia (Singapore),
+      designreserve org, Healthy. Database password saved by Boss
+      (never in chat/repo). Do not reuse staging. Do not use Neon
+      (dropped 2026-12-08).
 - [ ] Copy the **session pooler** connection string (IPv4, port 5432).
       Not Direct (IPv6-only, unreachable from GitHub runners), not the
       transaction pooler (port 6543 — breaks DDL/advisory locks).
@@ -51,22 +59,18 @@ the SPA shell carries a robots meta tag, and `/robots.txt` serves
 
 ## 3. R2 buckets (distinct from staging)
 
-- [ ] Create a production R2 bucket and a preview bucket, distinct
-      from staging's `stackmate-private-assets` /
-      `stackmate-private-assets-preview`.
-- [ ] Replace `replace-with-production-r2-bucket-name` and
-      `replace-with-production-r2-preview-bucket` in wrangler.
+- [ ] Create production R2 buckets `stackmate-prod-private-assets`
+      and `stackmate-prod-private-assets-preview` in Cloudflare
+      (names already set in wrangler; distinct from staging's
+      `stackmate-private-assets`).
 - [ ] GitHub production environment **variable** `BACKUP_R2_BUCKET` =
-      the production backup bucket name (distinct from staging).
+      `stackmate-prod-private-assets`.
 
 ## 4. Production domain / DNS (configure any domain)
 
-- [ ] Choose the canonical hostname for this deployment and set
-      wrangler production var `CANONICAL_HOST` to it (current
-      choice: `stackmate.commercians.com`). Set `REDIRECT_HOSTS`
-      to comma-separated extra hosts that 308-redirect to it
-      (current choice: `sm.commercians.com`), or leave empty for
-      no redirect. Do NOT set APP_URL/API_URL/BETTER_AUTH_URL/
+- [x] Canonical hostname set in wrangler production vars:
+      `CANONICAL_HOST=sm.commercians.com`, `REDIRECT_HOSTS` empty
+      (no redirect). Do NOT set APP_URL/API_URL/BETTER_AUTH_URL/
       TRUSTED_ORIGINS — they derive from `CANONICAL_HOST`.
 - [ ] Attach the canonical host (and each redirect host) as a
       **Custom Domain in the Cloudflare dashboard**: Workers →
@@ -81,7 +85,7 @@ the SPA shell carries a robots meta tag, and `/robots.txt` serves
       `routes` is inheritable if ever added, and a staging
       deploy must never steal production domains.
 - [ ] GitHub production environment **variables**:
-      `STACKMATE_API_URL` = `https://<canonical-host>` (exact, no
+      `STACKMATE_API_URL` = `https://sm.commercians.com` (exact, no
       trailing path; guard checks it equals the canonical
       origin) and `REDIRECT_HOSTS` = same value as wrangler
       (drives the redirect smoke; empty skips it).
@@ -178,11 +182,10 @@ connection role, do not disable RLS.
       only to your own address), OAuth providers, 2FA policy.
 - [ ] Signing keys, payment methods, tracking/Meta, webhooks.
 - [ ] Verify readiness, same-origin admin, sign-in, dashboard.
-- [ ] Verify each redirect host 308-redirects to the canonical
-      host preserving path+query (current values:
-      `https://sm.commercians.com/orders?x=1` →
-      `https://stackmate.commercians.com/orders?x=1`), and that
-      `/robots.txt` disallows all + responses carry
+- [ ] Verify `https://sm.commercians.com` serves the production
+      Worker (Custom Domain attached, staging untouched on
+      workers.dev), and that `/robots.txt` disallows all +
+      responses carry
       `X-Robots-Tag: noindex`.
 - [ ] Remove `SETUP_TOKEN` Worker secret after bootstrap.
 - [ ] Enable backup encryption (Settings → Backups, set password;
@@ -201,7 +204,10 @@ connection role, do not disable RLS.
 
 ## Provisioning sequence (exact order)
 
-1. Supabase production project → session-pooler string (§1).
+1. ✅ Supabase production project created 2026-12-16
+   (`stackmate-production`, ref `ggutfxufkgdoohawlaxj`, Singapore).
+   Boss copies its session-pooler string into the GitHub secret
+   below (§1); password never enters chat/repo.
 2. GitHub `production` environment: reviewer Boss, branches main
    only; secrets `DIRECT_DATABASE_URL`, `CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID`, optional `BACKUP_ENCRYPTION_PASSWORD`;
