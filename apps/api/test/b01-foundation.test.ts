@@ -150,7 +150,10 @@ describe("B-01 foundation: allowlist matching (no DB)", () => {
       isTargetedOnlyRoute("/api/v1/public/sites/abc123/tracking/events"),
       null,
     );
-    assert.equal(isTargetedOnlyRoute("/api/v1/admin/me"), null);
+    // /me GET + media reads are targeted (quota fix); PATCH /me is not.
+    assert.deepEqual(isTargetedOnlyRoute("/api/v1/admin/me", "GET"), { loadSigningKey: false });
+    assert.equal(isTargetedOnlyRoute("/api/v1/admin/me", "PATCH"), null);
+    assert.deepEqual(isTargetedOnlyRoute("/api/v1/admin/media/abc/content", "GET"), { loadSigningKey: false });
     assert.equal(isTargetedOnlyRoute("/api/v1/admin/products/prod-1"), null);
     assert.equal(isTargetedOnlyRoute("/api/v1/admin/search"), null);
     assert.equal(isTargetedOnlyRoute("/"), null);
