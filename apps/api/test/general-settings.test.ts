@@ -285,6 +285,41 @@ describe.skipIf(!DATABASE_URL)("General Settings (Postgres)", () => {
     });
   });
 
+  it("favicon: unreadable stored object serves default SVG, never 500", async () => {
+    // Prod 2026-12-16: DB row carried a favicon key whose object is
+    // not readable from the prod bucket; GET /api/v1/favicon threw
+    // (Worker 1101). It must fall back to the embedded default.
+    const uploaded = await api("/api/v1/admin/general-settings/favicon", {
+      method: "POST",
+      body: {
+        filename: "favicon.png",
+        content_type: "image/png",
+        content_base64: PNG_1X1_BASE64,
+      },
+      cookie: superCookie,
+    });
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+    const storeAny = store as unknown as { r2Bucket?: unknown };
+    const originalBucket = storeAny.r2Bucket;
+    storeAny.r2Bucket = {
+      get: async () => {
+        throw new Error("object not in this bucket");
+      },
+    };
+    try {
+      const fav = await api("/api/v1/favicon");
+      assert.equal(fav.status, 200);
+      assert.equal(fav.headers.get("Content-Type"), "image/svg+xml");
+    } finally {
+      storeAny.r2Bucket = originalBucket;
+      await api("/api/v1/admin/general-settings", {
+        method: "PUT",
+        body: { clear_favicon: true },
+        cookie: superCookie,
+      });
+    }
+  });
+
   it("PUT is audit-logged as general.settings.updated", async () => {
     const logs = await api(
       "/api/v1/admin/audit-logs?resource_type=general_settings",

@@ -34,6 +34,12 @@
     // Redirect hosts are never trusted origins, never get cookies.
     "CANONICAL_HOST": "sm.commercians.com",
     "REDIRECT_HOSTS": "",
+    // Must equal r2_buckets[0].bucket_name below: the Workers
+    // runtime cannot introspect a binding name, and Settings →
+    // Storage + stored-object metadata read this var. Without it
+    // env.ts defaults to the STAGING bucket name (prod image
+    // upload incident 2026-12-16). Guard enforces equality.
+    "R2_BUCKET_NAME": "stackmate-prod-private-assets",
     // H4 retention: 0 = disabled (safe default). Boss opts in by
     // setting days per table; see PRODUCTION-CHECKLIST.md.
     "RETENTION_TRACKING_DAYS": "0",
@@ -146,7 +152,9 @@
         // Git-build deploy). APP_URL/API_URL/BETTER_AUTH_URL/
         // TRUSTED_ORIGINS derive from it in env.ts.
         "CANONICAL_HOST": "stackmate-api-staging.ad-dawah.workers.dev",
-        "REDIRECT_HOSTS": ""
+        "REDIRECT_HOSTS": "",
+        // Must equal env.staging r2_buckets[0].bucket_name.
+        "R2_BUCKET_NAME": "stackmate-private-assets"
       },
       "hyperdrive": [
         {

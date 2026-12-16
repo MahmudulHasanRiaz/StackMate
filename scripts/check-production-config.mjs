@@ -47,6 +47,20 @@ const bucket = config.r2_buckets?.[0]?.bucket_name ?? "";
 if (!bucket || bucket === "stackmate-private-assets" || bucket.startsWith("replace-with-")) {
   errors.push("Production R2 bucket must be distinct from staging's stackmate-private-assets (P0-5).");
 }
+// vars.R2_BUCKET_NAME is what Settings → Storage displays and what
+// stored-object metadata records; env.ts defaults it to the STAGING
+// name when unset (prod showed stackmate-private-assets while bound
+// to stackmate-prod-private-assets, 2026-12-16). It must be set per
+// environment and equal that env's bound bucket_name.
+if (config.vars?.R2_BUCKET_NAME !== bucket) {
+  errors.push(`vars.R2_BUCKET_NAME ('${config.vars?.R2_BUCKET_NAME ?? ""}') must equal the production r2_buckets bucket_name ('${bucket}').`);
+}
+for (const [envName, envCfg] of Object.entries(config.env ?? {})) {
+  const envBucket = envCfg?.r2_buckets?.[0]?.bucket_name;
+  if (envBucket && envCfg?.vars?.R2_BUCKET_NAME !== envBucket) {
+    errors.push(`env.${envName}.vars.R2_BUCKET_NAME ('${envCfg?.vars?.R2_BUCKET_NAME ?? ""}') must equal env.${envName} r2_buckets bucket_name ('${envBucket}').`);
+  }
+}
 // Domain is deployment config, never hardcoded (Boss
 // 2026-12-09): validate SHAPE and CONSISTENCY only — any domain
 // passes. CANONICAL_HOST is the single source; APP_URL/API_URL/

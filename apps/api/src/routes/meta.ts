@@ -163,9 +163,17 @@ export function registerMetaRoutes(app: Hono<AppEnv>): void {
     const bucket = (store as unknown as { r2Bucket?: unknown }).r2Bucket as
       | { get: (key: string) => Promise<{ arrayBuffer: () => Promise<ArrayBuffer>; httpMetadata?: { contentType?: string } } | null> }
       | undefined;
-    const obj = await bucket?.get(row.faviconObjectKey);
-    if (!obj) return defaultFavicon();
-    const bytes = await obj.arrayBuffer();
+    // A configured-but-missing/unreadable object (e.g. DB row carried
+    // over from another environment whose bucket differs — prod
+    // 2026-12-16) must serve the default, never a Worker 1101.
+    let bytes: ArrayBuffer;
+    try {
+      const obj = await bucket?.get(row.faviconObjectKey);
+      if (!obj) return defaultFavicon();
+      bytes = await obj.arrayBuffer();
+    } catch {
+      return defaultFavicon();
+    }
     const faviconContentType = row.faviconContentType ?? "image/png";
     return new Response(bytes, {
       status: 200,
