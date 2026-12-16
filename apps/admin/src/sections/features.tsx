@@ -67,6 +67,11 @@ import {
   GroupField,
 } from "../components/primitives";
 import type { ProductListItem } from "./products";
+import {
+  chunkFeatureImport,
+  parseFeatureImport,
+  type FeatureImportError,
+} from "../lib/feature-json-import";
 
 /* ------------------------------------------------------------------ */
 /* DTOs                                                                */
@@ -326,7 +331,12 @@ function CreateFeatureDialog({
   productName: string;
 }) {
   const { toast } = useToast();
-  const [mode, setMode] = useState<"single" | "bulk">("single");
+  const [mode, setMode] = useState<"single" | "bulk" | "json">("single");
+  const [jsonText, setJsonText] = useState("");
+  const [jsonFileName, setJsonFileName] = useState<string | null>(null);
+  const [jsonServerErrors, setJsonServerErrors] = useState<FeatureImportError[]>([]);
+  const [jsonProgress, setJsonProgress] = useState<string | null>(null);
+  const jsonPreview = useMemo(() => parseFeatureImport(jsonText), [jsonText]);
   const [bulkRows, setBulkRows] = useState<BulkRowState[]>(() => [
     emptyBulkRow(1),
     emptyBulkRow(2),
@@ -501,12 +511,112 @@ const create = useAdminMutation({
     bulkCreate.mutate({ features });
   }
 
+  /**
+   * JSON import: valid rows go to the existing bulk endpoint in
+   * sequential 100-row chunks (endpoint cap), so a 118-feature
+   * catalogue imports as 100 + 18 automatically. Per-chunk
+   * idempotency keys derive from the dialog key, so a retry after a
+   * partial failure replays landed chunks instead of duplicating.
+   * Server per-row errors are mapped back to source row numbers.
+   */
+  const jsonImport = useMutation({
+    mutationFn: async () => {
+      const chunks = chunkFeatureImport(jsonPreview.valid);
+      let created = 0;
+      const serverErrors: FeatureImportError[] = [];
+      for (let c = 0; c < chunks.length; c += 1) {
+        setJsonProgress(
+          chunks.length > 1
+            ? `Importing chunk ${c + 1} of ${chunks.length} (${chunks[c]!.length} features)…`
+            : `Importing ${chunks[c]!.length} features…`,
+        );
+        const offset = c * 100;
+        try {
+          const result = await apiRequest<BulkCreateResponse>(
+            `/api/v1/admin/products/${productId}/features/bulk`,
+            {
+              method: "POST",
+              body: JSON.stringify({ features: chunks[c] }),
+              idempotencyKey: `${bulkKey}-json-${c}`,
+            },
+          );
+          created += result.created.length;
+          for (const e of result.errors) {
+            serverErrors.push({
+              index: jsonPreview.validIndexes[offset + e.index] ?? offset + e.index,
+              feature_key: e.feature_key,
+              message: e.error,
+            });
+          }
+        } catch (err) {
+          const details =
+            err instanceof ApiClientError
+              ? (err.details as {
+                  errors?: Array<{ index: number; feature_key: string | null; error: string }>;
+                } | null)
+              : null;
+          if (details?.errors?.length) {
+            for (const e of details.errors) {
+              serverErrors.push({
+                index: jsonPreview.validIndexes[offset + e.index] ?? offset + e.index,
+                feature_key: e.feature_key,
+                message: e.error,
+              });
+            }
+          } else {
+            throw err;
+          }
+        }
+      }
+      return { created, serverErrors };
+    },
+    onSuccess: ({ created, serverErrors }) => {
+      setJsonProgress(null);
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "features", "list", productId],
+      });
+      void queryClient.invalidateQueries({ queryKey: detailKey("products", productId) });
+      void queryClient.invalidateQueries({ queryKey: listKey("products") });
+      if (serverErrors.length === 0) {
+        toast({
+          title: `${created} feature${created === 1 ? "" : "s"} imported`,
+          variant: "success",
+        });
+        onClose();
+        return;
+      }
+      setJsonServerErrors(serverErrors);
+      setBulkSummary(
+        `${created} imported, ${serverErrors.length} failed on the server — see the errors below. Fix the JSON and import again; already-created keys will be reported as duplicates.`,
+      );
+    },
+    onError: (err) => {
+      setJsonProgress(null);
+      setSubmitError(apiErrorMessage(err));
+    },
+  });
+
+  function submitJson() {
+    setSubmitError(null);
+    setBulkSummary(null);
+    setJsonServerErrors([]);
+    if (jsonPreview.valid.length === 0) return;
+    jsonImport.mutate();
+  }
+
+  async function loadJsonFile(file: File) {
+    setJsonFileName(file.name);
+    setJsonServerErrors([]);
+    setBulkSummary(null);
+    setJsonText(await file.text());
+  }
+
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title={`Create feature — ${productName}`}
-      size={mode === "bulk" ? "md" : "sm"}
+      size={mode === "single" ? "sm" : "md"}
       footer={
         mode === "single" ? (
           <>
@@ -517,7 +627,7 @@ const create = useAdminMutation({
               Create feature
             </Button>
           </>
-        ) : (
+        ) : mode === "bulk" ? (
           <>
             <Button variant="secondary" onClick={onClose}>
               Cancel
@@ -528,6 +638,22 @@ const create = useAdminMutation({
               onClick={submitBulk}
             >
               {`Create ${bulkRows.length} feature${bulkRows.length === 1 ? "" : "s"}`}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="accent"
+              loading={jsonImport.isPending}
+              disabled={jsonPreview.valid.length === 0}
+              onClick={submitJson}
+            >
+              {jsonPreview.valid.length > 0
+                ? `Import ${jsonPreview.valid.length} feature${jsonPreview.valid.length === 1 ? "" : "s"}`
+                : "Import features"}
             </Button>
           </>
         )
@@ -542,9 +668,10 @@ const create = useAdminMutation({
         tabs={[
           { key: "single", label: "One feature" },
           { key: "bulk", label: "Several at once" },
+          { key: "json", label: "Import JSON" },
         ]}
         active={mode}
-        onChange={(key) => setMode(key as "single" | "bulk")}
+        onChange={(key) => setMode(key as "single" | "bulk" | "json")}
       />
       {bulkSummary ? (
         <Alert variant="warning" role="status">
@@ -638,7 +765,7 @@ const create = useAdminMutation({
           </Field>
         </div>
       </form>
-      ) : (
+      ) : mode === "bulk" ? (
       <form
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
@@ -801,6 +928,151 @@ const create = useAdminMutation({
         >
           Add another feature
         </Button>
+      </form>
+      ) : (
+      <form
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          submitJson();
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 8,
+            alignItems: "center",
+            marginBottom: 12,
+          }}
+        >
+          <label
+            className="sm-btn sm-btn-secondary"
+            style={{ cursor: "pointer", borderRadius: 4 }}
+          >
+            Choose JSON file
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void loadJsonFile(file);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <span style={{ fontSize: 13, opacity: 0.75, wordBreak: "break-all" }}>
+            {jsonFileName ?? "or paste JSON below"}
+          </span>
+        </div>
+        <Field
+          label="Features JSON"
+          hint={'{ "features": [...] } or a bare [...] array — description is kept as written'}
+          htmlFor="cf-json"
+        >
+          <Textarea
+            id="cf-json"
+            value={jsonText}
+            rows={9}
+            spellCheck={false}
+            placeholder={'{\n  "features": [\n    { "feature_key": "storefront", "name": "Storefront", "description": "Group A — Storefront", "value_type": "boolean", "default_value": { "value_type": "boolean", "value": false } }\n  ]\n}'}
+            style={{ fontFamily: "monospace", fontSize: 12.5, borderRadius: 4, width: "100%", boxSizing: "border-box" }}
+            onChange={(e) => {
+              setJsonText(e.target.value);
+              setJsonFileName(null);
+              setJsonServerErrors([]);
+            }}
+          />
+        </Field>
+        {jsonText.trim() ? (
+          <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
+            <Alert
+              variant={jsonPreview.errors.length > 0 ? "warning" : "success"}
+              role="status"
+            >
+              {jsonPreview.total > 0
+                ? `${jsonPreview.valid.length} of ${jsonPreview.total} feature(s) ready` +
+                  (jsonPreview.chunkCount > 1
+                    ? ` — sent automatically in ${jsonPreview.chunkCount} chunks of up to 100`
+                    : "") +
+                  (jsonPreview.errors.length > 0
+                    ? ` · ${jsonPreview.errors.length} problem(s) below (those rows are skipped)`
+                    : "")
+                : "No features found yet."}
+            </Alert>
+            {jsonPreview.valid.length > 0 ? (
+              <div
+                style={{
+                  maxHeight: 168,
+                  overflowY: "auto",
+                  border: "1px solid var(--sm-border, #ddd)",
+                  borderRadius: 4,
+                  padding: "6px 10px",
+                  fontSize: 12.5,
+                  lineHeight: 1.7,
+                }}
+              >
+                {jsonPreview.valid.slice(0, 50).map((row) => (
+                  <div
+                    key={row.feature_key}
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "2px 10px",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span style={{ fontFamily: "monospace", wordBreak: "break-all" }}>
+                      {row.feature_key}
+                    </span>
+                    <span style={{ opacity: 0.75 }}>
+                      {row.name} · {row.value_type}
+                      {row.description ? " · description ✓" : ""}
+                    </span>
+                  </div>
+                ))}
+                {jsonPreview.valid.length > 50 ? (
+                  <div style={{ opacity: 0.75 }}>
+                    …and {jsonPreview.valid.length - 50} more
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {[...jsonPreview.errors, ...jsonServerErrors].length > 0 ? (
+              <div
+                role="alert"
+                style={{
+                  maxHeight: 168,
+                  overflowY: "auto",
+                  border: "1px solid var(--sm-border, #ddd)",
+                  borderRadius: 4,
+                  padding: "6px 10px",
+                  fontSize: 12.5,
+                  lineHeight: 1.7,
+                }}
+              >
+                {[...jsonPreview.errors, ...jsonServerErrors]
+                  .slice(0, 50)
+                  .map((e, i) => (
+                    <div key={`${e.index}-${i}`} style={{ wordBreak: "break-word" }}>
+                      {e.index >= 0 ? `Row ${e.index + 1}` : "File"}
+                      {e.feature_key ? ` (${e.feature_key})` : ""}: {e.message}
+                    </div>
+                  ))}
+                {jsonPreview.errors.length + jsonServerErrors.length > 50 ? (
+                  <div style={{ opacity: 0.75 }}>
+                    …and {jsonPreview.errors.length + jsonServerErrors.length - 50} more
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {jsonProgress ? (
+              <Alert variant="warning" role="status">
+                {jsonProgress}
+              </Alert>
+            ) : null}
+          </div>
+        ) : null}
       </form>
       )}
       </div>
