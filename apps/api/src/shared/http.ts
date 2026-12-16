@@ -24,6 +24,7 @@ import { AppError } from "../shared/errors.ts";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { AppEnv } from "../types/context.ts";
+import { PG_SESSION_OPTIONS } from "../platform/db/tx-guard.ts";
 
 export function jsonResponse<T>(
   c: Context<AppEnv>,
@@ -393,6 +394,8 @@ export async function getBetterAuth(env: StackMateBindings, store: StackMateData
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const client = new Client({
     connectionString: env.HYPERDRIVE_NO_CACHE.connectionString,
+    connectionTimeoutMillis: 10_000,
+    options: PG_SESSION_OPTIONS,
   });
   const tracked = betterAuthFallbackClients.get(store) ?? [];
   tracked.push(client);
