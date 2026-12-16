@@ -210,6 +210,23 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: pnpm --filter @stackmate/api run deploy
 
+      - name: Sync Worker secrets from GitHub environment secrets
+        # Boss 2026-12-16: GitHub environment is source of truth;
+        # dashboard-typed secrets can be wiped by deploys. Values go
+        # to `wrangler secret bulk` via stdin, never printed (GitHub
+        # masks them). BETTER_AUTH_URL/TRUSTED_ORIGINS derive from
+        # CANONICAL_HOST in env.ts — not synced, no hardcoded domain.
+        env:
+          ENCRYPTION_KEY_V1: ${{ secrets.ENCRYPTION_KEY_V1 }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          LICENSE_VERIFIER_SECRET: ${{ secrets.LICENSE_VERIFIER_SECRET }}
+          CHECKOUT_TOKEN_SECRET: ${{ secrets.CHECKOUT_TOKEN_SECRET }}
+          SETUP_TOKEN: ${{ secrets.SETUP_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/sync-worker-secrets.mjs
+
+
       - name: Guard deployed API URL variable
         run: |
           if [ -z "${{ vars.STACKMATE_API_URL }}" ]; then
