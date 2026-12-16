@@ -126,6 +126,17 @@ for (const pattern of routePatterns) {
 if (!Array.isArray(config.env?.staging?.routes) || config.env.staging.routes.length !== 0) {
   errors.push('env.staging.routes must be [] so staging deploys never inherit production Custom Domains.');
 }
+// Dashboard-set Worker secrets/vars must survive deploys:
+// keep_vars is top-level only in the Wrangler schema (applies
+// to all environments); nested env.*.keep_vars is invalid.
+if (config.keep_vars !== true) {
+  errors.push("keep_vars must be true (top-level) so wrangler deploy never wipes dashboard-set Worker variables/secrets.");
+}
+for (const [envName, envCfg] of Object.entries(config.env ?? {})) {
+  if (envCfg && typeof envCfg === "object" && "keep_vars" in envCfg) {
+    errors.push(`env.${envName}.keep_vars is invalid: keep_vars is top-level only and already covers every environment.`);
+  }
+}
 const apiUrl = process.env.STACKMATE_API_URL ?? "";
 if (!apiUrl) {
   errors.push("vars.STACKMATE_API_URL is not set (production environment variable).");
@@ -146,4 +157,4 @@ if (errors.length > 0) {
   for (const e of errors) console.error(`  - ${e}`);
   process.exit(1);
 }
-console.log("Production config guard passed: no placeholders, no cached Hyperdrive, same-origin assets, distinct R2/backup buckets, canonical/redirect host config consistent (any domain), staging routes isolated.");
+console.log("Production config guard passed: no placeholders, no cached Hyperdrive, same-origin assets, distinct R2/backup buckets, canonical/redirect host config consistent (any domain), staging routes isolated, keep_vars on.");
