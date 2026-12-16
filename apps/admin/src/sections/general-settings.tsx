@@ -44,7 +44,8 @@ import {
   GroupField,
 } from "../components/primitives";
 import { MediaPicker } from "../components/media-picker";
-import { fetchMediaFile, type MediaAssetView } from "../lib/media";
+import { convertImageFileToPng,
+  fetchMediaFile, type MediaAssetView } from "../lib/media";
 
 interface GeneralSettingsView extends GeneralConfig {
   public_base_url: string;
@@ -192,6 +193,19 @@ function GeneralSettingsForm({ initial }: { initial: GeneralSettingsView }) {
     }
   }
 
+  // JPEG/WebP/GIF logo → PNG favicon in one click (canvas resize).
+  async function handleConvertPick(asset: MediaAssetView) {
+    try {
+      const file = await fetchMediaFile(asset);
+      const png = await convertImageFileToPng(file, { maxDim: 512, maxBytes: 256 * 1024 });
+      await handleFaviconFile(png);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Could not convert the selected image.",
+      );
+    }
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setFormError(null);
@@ -332,6 +346,11 @@ function GeneralSettingsForm({ initial }: { initial: GeneralSettingsView }) {
         onSelect={(asset) => void handleLibraryPick(asset)}
         kinds={["image"]}
         mimes={["image/png", "image/svg+xml"]}
+        maxBytes={256 * 1024}
+        acceptNote="PNG or SVG, up to 256 KB"
+        showIncompatible
+        onConvertSelect={(asset) => void handleConvertPick(asset)}
+        convertLabel="Convert to PNG & use"
         title="Choose favicon from media library"
       />
     </div>
