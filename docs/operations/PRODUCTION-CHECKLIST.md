@@ -38,8 +38,8 @@ the SPA shell carries a robots meta tag, and `/robots.txt` serves
 
 - [x] Create a **separate** Supabase production project/database.
       Done 2026-12-16: project `stackmate-production`, ref
-      `ggutfxufkgdoohawlaxj`, Southeast Asia (Singapore),
-      designreserve org, Healthy. Database password saved by Boss
+      `rwmcxqlcrarqzzbifxvh`, Southeast Asia (Singapore),
+      COMMERCIANS org, Healthy. Database password saved by Boss
       (never in chat/repo). Do not reuse staging. Do not use Neon
       (dropped 2026-12-08).
 - [ ] Copy the **session pooler** connection string (IPv4, port 5432).
@@ -215,7 +215,7 @@ connection role, do not disable RLS.
 ## Provisioning sequence (exact order)
 
 1. ✅ Supabase production project created 2026-12-16
-   (`stackmate-production`, ref `ggutfxufkgdoohawlaxj`, Singapore).
+   (`stackmate-production`, ref `rwmcxqlcrarqzzbifxvh`, Singapore).
    Boss copies its session-pooler string into the GitHub secret
    below (§1); password never enters chat/repo.
 2. GitHub `production` environment: reviewer Boss, branches main
