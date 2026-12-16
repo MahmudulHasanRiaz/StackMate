@@ -54,6 +54,11 @@ export function onErrorHandler(err: Error, c: Context<AppEnv>): Response {
       method: c.req.method, path: c.req.path,
       error_name: err.name, error_message: safeMessage,
       code: err instanceof AppError ? err.code : "INTERNAL_ERROR",
+      // pg/SQLSTATE code when present (e.g. 57P01, ECONNRESET) —
+      // distinguishes connection-death 500s from logic 500s in logs.
+      pg_code: typeof (err as { code?: unknown }).code === "string"
+        ? (err as { code: string }).code
+        : undefined,
     }));
   }
   if (err instanceof AppError) {

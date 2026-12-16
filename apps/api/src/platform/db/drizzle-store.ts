@@ -178,6 +178,8 @@ import {
 import {
   beginGuardedTransaction,
   PG_SESSION_OPTIONS,
+  PG_QUERY_TIMEOUT_MS,
+  PG_PROBE_TIMEOUT_MS,
 } from "./tx-guard.ts";
 import {
   StackMateDataStore,
@@ -991,6 +993,7 @@ export class DrizzleStore extends StackMateDataStore {
       connectionString,
       connectionTimeoutMillis: 10_000,
       options: PG_SESSION_OPTIONS,
+      query_timeout: PG_QUERY_TIMEOUT_MS,
     });
     try {
       await first.connect();
@@ -1003,6 +1006,7 @@ export class DrizzleStore extends StackMateDataStore {
       connectionString,
       connectionTimeoutMillis: 10_000,
       options: PG_SESSION_OPTIONS,
+      query_timeout: PG_QUERY_TIMEOUT_MS,
     });
     try {
       await retry.connect();
@@ -1052,7 +1056,7 @@ export class DrizzleStore extends StackMateDataStore {
     try {
       // Tx leak guard: clear any transaction inherited from a
       // previous lease (harmless no-op when none is open).
-      if (leasedClient) await pgClient.query("ROLLBACK");
+      if (leasedClient) await pgClient.query({ text: "ROLLBACK", query_timeout: PG_PROBE_TIMEOUT_MS });
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
         pgClient
@@ -1151,8 +1155,8 @@ export class DrizzleStore extends StackMateDataStore {
       // phase queries inside the protected creation try. One ping
       // moves that failure into the discard-and-retry-once path
       // below. Fresh clients just connected; no ping needed.
-      if (leasedClient) await pgClient.query("ROLLBACK");
-      if (leasedClient) await pgClient.query("SELECT 1");
+      if (leasedClient) await pgClient.query({ text: "ROLLBACK", query_timeout: PG_PROBE_TIMEOUT_MS });
+      if (leasedClient) await pgClient.query({ text: "SELECT 1", query_timeout: PG_PROBE_TIMEOUT_MS });
       store.targetedOnly = true;
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
@@ -3035,7 +3039,7 @@ export class DrizzleStore extends StackMateDataStore {
     // open tx is a harmless no-op. Failure = poisoned (below).
     if (!this.clientPoisoned) {
       try {
-        await this.pgClient.query("ROLLBACK");
+        await this.pgClient.query({ text: "ROLLBACK", query_timeout: PG_PROBE_TIMEOUT_MS });
         this.openTransactions = 0;
       } catch {
         this.clientPoisoned = true;
