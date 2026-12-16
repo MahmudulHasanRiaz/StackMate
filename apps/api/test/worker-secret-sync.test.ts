@@ -2,6 +2,7 @@
 // source of truth for Worker secrets (Boss 2026-12-16); deploy
 // workflows sync them via `wrangler secret bulk` stdin after deploy.
 import { describe, expect, it } from "vitest";
+// @ts-expect-error plain .mjs helper, no type declarations
 import {
   WORKER_SECRET_NAMES,
   collectWorkerSecrets,
