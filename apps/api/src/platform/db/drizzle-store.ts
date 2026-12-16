@@ -178,7 +178,22 @@ import {
 import {
   beginGuardedTransaction,
   PG_SESSION_OPTIONS,
+  PG_QUERY_TIMEOUT_MS,
+  PG_PROBE_TIMEOUT_MS,
 } from "./tx-guard.ts";
+
+/**
+ * Bounded no-op probe query (lease validation / close ROLLBACK).
+ * pg supports per-query `query_timeout` at runtime; the bundled
+ * @types/pg QueryConfig does not declare it, hence the narrow cast.
+ */
+async function probeQuery(client: Client, text: string): Promise<void> {
+  const query = client.query.bind(client) as (config: {
+    text: string;
+    query_timeout: number;
+  }) => Promise<unknown>;
+  await query({ text, query_timeout: PG_PROBE_TIMEOUT_MS });
+}
 import {
   StackMateDataStore,
   type AuditLogRecord,
@@ -991,6 +1006,7 @@ export class DrizzleStore extends StackMateDataStore {
       connectionString,
       connectionTimeoutMillis: 10_000,
       options: PG_SESSION_OPTIONS,
+      query_timeout: PG_QUERY_TIMEOUT_MS,
     });
     try {
       await first.connect();
@@ -1003,6 +1019,7 @@ export class DrizzleStore extends StackMateDataStore {
       connectionString,
       connectionTimeoutMillis: 10_000,
       options: PG_SESSION_OPTIONS,
+      query_timeout: PG_QUERY_TIMEOUT_MS,
     });
     try {
       await retry.connect();
@@ -1052,7 +1069,7 @@ export class DrizzleStore extends StackMateDataStore {
     try {
       // Tx leak guard: clear any transaction inherited from a
       // previous lease (harmless no-op when none is open).
-      if (leasedClient) await pgClient.query("ROLLBACK");
+      if (leasedClient) await probeQuery(pgClient, "ROLLBACK");
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
         pgClient
@@ -1151,8 +1168,8 @@ export class DrizzleStore extends StackMateDataStore {
       // phase queries inside the protected creation try. One ping
       // moves that failure into the discard-and-retry-once path
       // below. Fresh clients just connected; no ping needed.
-      if (leasedClient) await pgClient.query("ROLLBACK");
-      if (leasedClient) await pgClient.query("SELECT 1");
+      if (leasedClient) await probeQuery(pgClient, "ROLLBACK");
+      if (leasedClient) await probeQuery(pgClient, "SELECT 1");
       store.targetedOnly = true;
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
@@ -3035,7 +3052,7 @@ export class DrizzleStore extends StackMateDataStore {
     // open tx is a harmless no-op. Failure = poisoned (below).
     if (!this.clientPoisoned) {
       try {
-        await this.pgClient.query("ROLLBACK");
+        await probeQuery(this.pgClient, "ROLLBACK");
         this.openTransactions = 0;
       } catch {
         this.clientPoisoned = true;

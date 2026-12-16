@@ -33,6 +33,27 @@
  */
 
 export const TX_IDLE_TIMEOUT_MS = 30_000;
+
+/**
+ * Client-side pg `query_timeout` for request-path clients. The
+ * startup `statement_timeout` above may not survive Hyperdrive
+ * pooling (see header), so without this a query on a half-open
+ * socket hangs until the browser aborts (prod 2026-12-16: media
+ * content request hung and was canceled). 60s matches the server
+ * statement timeout, so no healthy query is cut earlier than the
+ * server would cut it; a timed-out client is poisoned/discarded by
+ * the close path, never re-parked.
+ */
+export const PG_QUERY_TIMEOUT_MS = 60_000;
+
+/**
+ * Per-query timeout for lease probes (ROLLBACK / SELECT 1 on a
+ * leased cached client) and the close-path ROLLBACK: these are
+ * no-op round trips, so 5s is generous, and a half-open socket
+ * fails fast into the discard-and-retry-fresh path instead of
+ * hanging the request.
+ */
+export const PG_PROBE_TIMEOUT_MS = 5_000;
 export const TX_LOCK_TIMEOUT_MS = 15_000;
 export const TX_STATEMENT_TIMEOUT_MS = 60_000;
 

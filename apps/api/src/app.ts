@@ -257,6 +257,7 @@ export function createStackMateApp(
             // Database wake-up (live 2026-12-08): bound the connect
             // wait at 10s so a waking database is not failed fast.
             connectionTimeoutMillis: 10_000,
+            query_timeout: 10_000,
           });
           try {
             await probe.connect();

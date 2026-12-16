@@ -13,30 +13,43 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-export const WORKER_SECRET_NAMES = [
+export const REQUIRED_WORKER_SECRET_NAMES = [
   "ENCRYPTION_KEY_V1",
   "BETTER_AUTH_SECRET",
   "LICENSE_VERIFIER_SECRET",
   "CHECKOUT_TOKEN_SECRET",
-  "SETUP_TOKEN",
+];
+
+// SETUP_TOKEN is bootstrap-only: once the first admin exists it is
+// removed from the GitHub environment AND the Worker (Boss
+// 2026-12-16), so deploys after bootstrap must not require it.
+// It is synced only when present (e.g. re-bootstrap); a
+// present-but-invalid value still throws like any other secret.
+export const OPTIONAL_WORKER_SECRET_NAMES = ["SETUP_TOKEN"];
+
+export const WORKER_SECRET_NAMES = [
+  ...REQUIRED_WORKER_SECRET_NAMES,
+  ...OPTIONAL_WORKER_SECRET_NAMES,
 ];
 
 /**
  * Collect + validate secrets from an env-like object.
- * required=true (production): every name must be present and valid,
- * otherwise throw listing only the missing/invalid NAMES.
- * required=false (staging): sync whatever is present; if none are
- * present, return null (skip). A present-but-invalid value always
+ * required=true (production): every REQUIRED name must be present
+ * and valid, otherwise throw listing only the missing/invalid
+ * NAMES. Optional names (SETUP_TOKEN) sync only when present.
+ * required=false (staging): if none are present, return null
+ * (skip); if any are present, all REQUIRED names must be present
+ * (optional may be absent). A present-but-invalid value always
  * throws — a half-configured sync must never silently ship.
  */
 export function collectWorkerSecrets(env, { required }) {
   const present = {};
-  const missing = [];
+  const missing = []; // required names only; optional absence is fine
   const invalid = [];
   for (const name of WORKER_SECRET_NAMES) {
     const value = env[name];
     if (value === undefined || value === "") {
-      missing.push(name);
+      if (REQUIRED_WORKER_SECRET_NAMES.includes(name)) missing.push(name);
       continue;
     }
     if (name === "ENCRYPTION_KEY_V1") {
@@ -66,7 +79,7 @@ export function collectWorkerSecrets(env, { required }) {
   if (!required && Object.keys(present).length === 0) return null;
   if (!required && missing.length > 0) {
     throw new Error(
-      `Partial Worker secret set in GitHub environment; missing: ${missing.join(", ")}. Set all ${WORKER_SECRET_NAMES.length} or none.`,
+      `Partial Worker secret set in GitHub environment; missing: ${missing.join(", ")}. Set all ${REQUIRED_WORKER_SECRET_NAMES.length} required secrets (SETUP_TOKEN optional) or none.`,
     );
   }
   return present;
@@ -90,6 +103,12 @@ async function main() {
     return;
   }
   const names = Object.keys(secrets);
+  const skippedOptional = OPTIONAL_WORKER_SECRET_NAMES.filter((n) => !(n in secrets));
+  if (skippedOptional.length > 0) {
+    console.log(
+      `Optional Worker secret(s) absent, skipping (expected after first-admin bootstrap): ${skippedOptional.join(", ")}`,
+    );
+  }
   console.log(`Syncing ${names.length} Worker secret(s) to ${environment}: ${names.join(", ")}`);
   const child = spawn("pnpm", wranglerBulkArgs(environment), {
     stdio: ["pipe", "inherit", "inherit"],

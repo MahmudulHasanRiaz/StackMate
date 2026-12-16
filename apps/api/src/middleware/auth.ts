@@ -42,7 +42,7 @@ import {
   resolveRequestEnv,
   trackBetterAuthFallbackClient,
 } from "./shared.ts";
-import { PG_SESSION_OPTIONS } from "../platform/db/tx-guard.ts";
+import { PG_QUERY_TIMEOUT_MS, PG_SESSION_OPTIONS } from "../platform/db/tx-guard.ts";
 
 /**
  * Build the Better Auth instance for one request from the request's
@@ -81,6 +81,7 @@ export async function buildBetterAuth(env: StackMateBindings, store: StackMateDa
     connectionString: env.HYPERDRIVE_NO_CACHE.connectionString,
     connectionTimeoutMillis: 10_000,
     options: PG_SESSION_OPTIONS,
+    query_timeout: PG_QUERY_TIMEOUT_MS,
   });
   // C-10: track the fallback client so the request's finally ends it
   // (see `closeBetterAuthFallbackClients` in `middleware/shared.ts`).

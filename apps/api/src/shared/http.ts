@@ -24,7 +24,7 @@ import { AppError } from "../shared/errors.ts";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { AppEnv } from "../types/context.ts";
-import { PG_SESSION_OPTIONS } from "../platform/db/tx-guard.ts";
+import { PG_QUERY_TIMEOUT_MS, PG_SESSION_OPTIONS } from "../platform/db/tx-guard.ts";
 
 export function jsonResponse<T>(
   c: Context<AppEnv>,
@@ -396,6 +396,7 @@ export async function getBetterAuth(env: StackMateBindings, store: StackMateData
     connectionString: env.HYPERDRIVE_NO_CACHE.connectionString,
     connectionTimeoutMillis: 10_000,
     options: PG_SESSION_OPTIONS,
+    query_timeout: PG_QUERY_TIMEOUT_MS,
   });
   const tracked = betterAuthFallbackClients.get(store) ?? [];
   tracked.push(client);

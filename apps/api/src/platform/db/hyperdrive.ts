@@ -20,7 +20,7 @@
  *    pinned `HYPERDRIVE_NO_CACHE` connection.
  */
 import type { StackMateBindings, WorkerExecutionContext } from "../../env.ts";
-import { beginGuardedTransaction, PG_SESSION_OPTIONS } from "./tx-guard.ts";
+import { beginGuardedTransaction, PG_QUERY_TIMEOUT_MS, PG_SESSION_OPTIONS } from "./tx-guard.ts";
 
 export type QueryConsistencyMode = "strong_no_cache" | "cached_read_only";
 
@@ -50,6 +50,7 @@ export const defaultNodePostgresClientFactory: SqlClientFactory = async (
     connectionString,
     connectionTimeoutMillis: 10_000,
     options: PG_SESSION_OPTIONS,
+    query_timeout: PG_QUERY_TIMEOUT_MS,
   }) as unknown as SqlDriverClient;
 };
 
