@@ -1,9 +1,9 @@
 # StackMate production checklist (Boss actions)
 
 Status: **production provisioning in progress (2026-12-16).**
-Production Supabase DB created; Hyperdrive, R2 buckets, Worker
-secrets, GitHub production environment and the staging→main merge
-remain (exact order at the bottom).
+Production Supabase DB, Hyperdrive and R2 buckets created;
+Worker secrets, GitHub production environment and the
+staging→main merge remain (exact order at the bottom).
 **No domain is hardcoded** (Boss 2026-12-09): the project deploys on
 ANY domain with configuration only, zero code change. Current
 deployment values configured (config, not code): canonical
@@ -50,19 +50,18 @@ the SPA shell carries a robots meta tag, and `/robots.txt` serves
 
 ## 2. Hyperdrive (no cache only)
 
-- [ ] Create a Hyperdrive config pointing at the production Supabase
-      database with **caching disabled**.
-- [ ] Replace `REPLACE_WITH_PRODUCTION_HYPERDRIVE_NO_CACHE_ID` in
-      `apps/api/wrangler.jsonc` (top-level production `hyperdrive`).
+- [x] Hyperdrive config created 2026-12-16:
+      `stackmate-supabase-production`
+      (`3d133932e75245d3a3803faf377db6ee`), caching disabled,
+      origin = production Supabase; ID set in wrangler.
 - [ ] Do **not** create or bind `HYPERDRIVE_CACHED` in production
       (mirrors staging; the guard rejects it).
 
 ## 3. R2 buckets (distinct from staging)
 
-- [ ] Create production R2 buckets `stackmate-prod-private-assets`
-      and `stackmate-prod-private-assets-preview` in Cloudflare
-      (names already set in wrangler; distinct from staging's
-      `stackmate-private-assets`).
+- [x] Production R2 buckets `stackmate-prod-private-assets` and
+      `stackmate-prod-private-assets-preview` created private
+      2026-12-16 (names set in wrangler).
 - [ ] GitHub production environment **variable** `BACKUP_R2_BUCKET` =
       `stackmate-prod-private-assets`.
 

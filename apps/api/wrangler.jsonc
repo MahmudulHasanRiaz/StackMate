@@ -57,13 +57,14 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE_NO_CACHE",
-      "id": "REPLACE_WITH_PRODUCTION_HYPERDRIVE_NO_CACHE_ID",
+      "id": "3d133932e75245d3a3803faf377db6ee",
       "localConnectionString": "postgresql://postgres:postgres@localhost:5432/stackmate"
     }
   ],
   // P0-5: production R2 buckets are DISTINCT from staging's
-  // stackmate-private-assets (Boss prod prep 2026-12-16). Create
-  // both buckets in Cloudflare before first production deploy.
+  // stackmate-private-assets; both created private 2026-12-16.
+  // Hyperdrive stackmate-supabase-production (caching disabled)
+  // created 2026-12-16, origin = stackmate-production Supabase.
   "r2_buckets": [
     {
       "binding": "R2_BUCKET",
