@@ -126,7 +126,8 @@ export function registerMetaRoutes(app: Hono<AppEnv>): void {
       return jsonResponse(c, { ...DEFAULT_GENERAL_SETTINGS });
     }
     const row = await loadGeneralSettings(
-      maybeDrizzle.drizzleDb as Parameters<typeof loadGeneralSettings>[0]
+      maybeDrizzle.drizzleDb as Parameters<typeof loadGeneralSettings>[0],
+      env.HYPERDRIVE_NO_CACHE.connectionString
     ).catch(() => null);
     return jsonResponse(c, publicViewOf(row));
   });
@@ -155,7 +156,8 @@ export function registerMetaRoutes(app: Hono<AppEnv>): void {
     const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
     if (!maybeDrizzle.drizzleDb) return defaultFavicon();
     const row = await loadGeneralSettings(
-      maybeDrizzle.drizzleDb as Parameters<typeof loadGeneralSettings>[0]
+      maybeDrizzle.drizzleDb as Parameters<typeof loadGeneralSettings>[0],
+      env.HYPERDRIVE_NO_CACHE.connectionString
     ).catch(() => null);
     if (!row?.faviconObjectKey) {
       return defaultFavicon();

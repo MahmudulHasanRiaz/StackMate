@@ -110,11 +110,11 @@ function stubAuth(email: string): BetterAuthInstance {
 // ---------------------------------------------------------------------------
 
 describe("B-01 foundation: allowlist matching (no DB)", () => {
-  it("the shipped allowlist holds exactly the targeted routes (33, incl. Round C audit/jobs/tracking + public meta)", () => {
+  it("the shipped allowlist holds exactly the targeted routes (38, incl. Round C audit/jobs/tracking + public meta)", () => {
     // Batch 1 (2026-11-26 integration): license validate (signing key),
     // 4 public catalog routes, 22 admin list routes. Checkout, tracking,
     // detail GETs, /admin/search, and mutations are deliberately absent.
-    assert.equal(TARGETED_ONLY_ROUTES.length, 33);
+    assert.equal(TARGETED_ONLY_ROUTES.length, 38);
     assert.deepEqual(
       isTargetedOnlyRoute("/api/v1/licenses/validate"),
       { loadSigningKey: true },
@@ -150,7 +150,10 @@ describe("B-01 foundation: allowlist matching (no DB)", () => {
       isTargetedOnlyRoute("/api/v1/public/sites/abc123/tracking/events"),
       null,
     );
-    assert.equal(isTargetedOnlyRoute("/api/v1/admin/me"), null);
+    // /me GET + media reads are targeted (quota fix); PATCH /me is not.
+    assert.deepEqual(isTargetedOnlyRoute("/api/v1/admin/me", "GET"), { loadSigningKey: false });
+    assert.equal(isTargetedOnlyRoute("/api/v1/admin/me", "PATCH"), null);
+    assert.deepEqual(isTargetedOnlyRoute("/api/v1/admin/media/abc/content", "GET"), { loadSigningKey: false });
     assert.equal(isTargetedOnlyRoute("/api/v1/admin/products/prod-1"), null);
     assert.equal(isTargetedOnlyRoute("/api/v1/admin/search"), null);
     assert.equal(isTargetedOnlyRoute("/"), null);

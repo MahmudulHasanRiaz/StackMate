@@ -143,6 +143,15 @@ export const TARGETED_ONLY_ROUTES: TargetedRouteEntry[] = [
   { path: "/api/v1/general-config" },
   { path: "/api/v1/favicon" },
   { path: "/api/v1/auth-config" },
+  // Media reads + /me: direct-Drizzle/principal only, zero
+  // store.state reads in handlers (verified 2026-12-17). Media
+  // content is per-thumbnail — full load there was the worst
+  // per-request waste (~10+G SQL per image).
+  { path: "/api/v1/admin/me" },
+  { path: "/api/v1/admin/media" },
+  { path: "/api/v1/admin/media/folders" },
+  { path: "/api/v1/admin/media/:id" },
+  { path: "/api/v1/admin/media/:id/content" },
 ];
 
 function normalizePath(path: string): string {
