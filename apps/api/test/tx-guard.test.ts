@@ -53,6 +53,7 @@ describe.skipIf(!DATABASE_URL)("tx-guard against Postgres", () => {
 
   it("server terminates a guarded tx idle past its bound", async () => {
     const client = new Client({ connectionString: DB_URL });
+    client.on("error", () => {}); // server termination is the assertion
     await client.connect();
     try {
       await beginGuardedTransaction(client, 300);
