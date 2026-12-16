@@ -27,12 +27,31 @@
  */
 import { pathToFileURL } from "node:url";
 
-const DIRECT_HOST = /^db\.[a-z0-9-]+\.supabase\.co$/i;
+const DIRECT_HOST = /^db\.([a-z0-9-]+)\.supabase\.co$/i;
 const SESSION_POOLER_HOST = /^[a-z0-9-]+\.pooler\.supabase\.com$/i;
 
 /**
+ * Project ref encoded in a Supabase URL, or null. Direct host:
+ * db.<ref>.supabase.co. Session pooler: username postgres.<ref>.
+ * The ref is an identifier, not a secret — safe to log/compare.
+ */
+export function supabaseRefOf(connectionString) {
+  try {
+    const url = new URL(connectionString);
+    const direct = url.hostname.match(DIRECT_HOST);
+    if (direct) return direct[1].toLowerCase();
+    if (SESSION_POOLER_HOST.test(url.hostname)) {
+      const user = decodeURIComponent(url.username);
+      const m = user.match(/^postgres\.([a-z0-9-]+)$/i);
+      if (m) return m[1].toLowerCase();
+    }
+  } catch { /* unparseable: caller reports */ }
+  return null;
+}
+
+/**
  * @param {string | undefined | null} connectionString
- * @param {{ requireSupabase?: boolean, label?: string }} [options]
+ * @param {{ requireSupabase?: boolean, label?: string, expectedRef?: string }} [options]
  * @returns {string | null} error message, or null when acceptable
  */
 export function checkMigrationUrl(connectionString, options = {}) {
@@ -88,6 +107,27 @@ export function checkMigrationUrl(connectionString, options = {}) {
       );
     }
   }
+  // Target-identity guard (2026-12-16 prod incident): a valid
+  // Supabase URL for the WRONG project (e.g. staging secret copied
+  // into production) passed every shape check, migrations reported
+  // "already applied" against the mature staging DB, and the fresh
+  // prod DB behind Hyperdrive had no tables. When the workflow
+  // declares the expected project ref, the URL must encode exactly
+  // that ref. Only refs are named — never the secret value.
+  const expectedRef = (options.expectedRef || "").trim().toLowerCase();
+  if (expectedRef) {
+    const actualRef = supabaseRefOf(connectionString);
+    if (actualRef !== expectedRef) {
+      return (
+        `ERROR: ${label} targets Supabase project ref ` +
+        `${actualRef ?? "(none encoded)"}, but this environment ` +
+        `expects ref ${expectedRef}. Refusing to back up/migrate ` +
+        "the wrong database. Fix the secret to the session-pooler " +
+        `string of project ${expectedRef} (username ` +
+        `postgres.${expectedRef}).`
+      );
+    }
+  }
   return null;
 }
 
@@ -98,14 +138,16 @@ if (isMain) {
   const error = checkMigrationUrl(process.env.GUARD_URL, {
     requireSupabase: process.argv.includes("--require-supabase"),
     label: process.env.GUARD_LABEL || "migration connection string",
+    expectedRef: process.env.GUARD_EXPECTED_REF || process.env.EXPECTED_SUPABASE_REF,
   });
   if (error) {
     console.error(error);
     process.exit(1);
   }
+  const ref = supabaseRefOf(process.env.GUARD_URL);
   console.log(
     `${process.env.GUARD_LABEL || "Migration URL"} is set, is a ` +
-      "session-mode URL, and is not a Hyperdrive/Neon/" +
-      "transaction-pooler URL."
+      "session-mode URL, is not a Hyperdrive/Neon/" +
+      `transaction-pooler URL, and targets Supabase project ref ${ref ?? "(unknown)"}.`
   );
 }

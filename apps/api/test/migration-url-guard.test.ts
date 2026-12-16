@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  * (6543) and Hyperdrive are always rejected. All URLs below are
  * fake; the guard must never print the connection string.
  */
-function runGuard(url: string | undefined, requireSupabase = true) {
+function runGuard(url: string | undefined, requireSupabase = true, expectedRef?: string) {
   try {
     const stdout = execFileSync(
       "node",
@@ -26,6 +26,7 @@ function runGuard(url: string | undefined, requireSupabase = true) {
           ...process.env,
           GUARD_URL: url ?? "",
           GUARD_LABEL: "TEST_SECRET",
+          GUARD_EXPECTED_REF: expectedRef ?? "",
         },
       }
     );
@@ -88,5 +89,40 @@ describe("migration-url-guard", () => {
       runGuard("postgresql://postgres:postgres@127.0.0.1:5432/stackmate_test", false)
         .status
     ).toBe(0);
+  });
+  it("rejects a valid URL for the WRONG project ref (staging secret in prod)", () => {
+    const r = runGuard(
+      "postgresql://postgres.stagingref:fakepass@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres",
+      true,
+      "prodref"
+    );
+    expect(r.status).toBe(1);
+    expect(r.output).toContain("stagingref");
+    expect(r.output).toContain("prodref");
+    expect(r.output).not.toContain("fakepass");
+  });
+
+  it("accepts matching ref via pooler username and direct host", () => {
+    expect(
+      runGuard(
+        "postgresql://postgres.prodref:fakepass@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres",
+        true,
+        "prodref"
+      ).status
+    ).toBe(0);
+    expect(
+      runGuard(
+        "postgresql://postgres:fakepass@db.prodref.supabase.co:5432/postgres",
+        true,
+        "prodref"
+      ).status
+    ).toBe(0);
+    expect(
+      runGuard(
+        "postgresql://postgres:fakepass@db.otherref.supabase.co:5432/postgres",
+        true,
+        "prodref"
+      ).status
+    ).toBe(1);
   });
 });
