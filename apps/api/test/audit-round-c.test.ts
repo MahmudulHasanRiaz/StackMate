@@ -185,6 +185,7 @@ describe("Round C production config guard", () => {
     vars: {
       CANONICAL_HOST: "app.example.com",
       REDIRECT_HOSTS: "short.example.com",
+      R2_BUCKET_NAME: "prod-bucket",
     },
     routes: [] as unknown[],
     env: { staging: { routes: [] as unknown[] } },
@@ -195,6 +196,13 @@ describe("Round C production config guard", () => {
   it("passes a fully provisioned fixture", () => {
     const r = runGuard(valid, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
     assert.equal(r.ok, true, r.out);
+  });
+  it("blocks R2_BUCKET_NAME disagreeing with the bound bucket", () => {
+    const bad = structuredClone(valid) as typeof valid & { vars: Record<string, string> };
+    bad.vars.R2_BUCKET_NAME = "stackmate-private-assets";
+    const r = runGuard(bad, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
+    assert.equal(r.ok, false);
+    assert.match(r.out, /R2_BUCKET_NAME/);
   });
   it("blocks placeholders, cached binding, staging bucket", () => {
     const bad = structuredClone(valid) as typeof valid & { hyperdrive: unknown[]; vars: Record<string, string> };
