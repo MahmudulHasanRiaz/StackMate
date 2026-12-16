@@ -67,6 +67,16 @@ export interface MediaPickerProps {
   /** Short human note about the restriction, e.g. "PNG or SVG, up to 256 KB". */
   acceptNote?: string;
   title?: string;
+  /**
+   * Show files that fail the mime restriction as disabled with the
+   * reason, instead of hiding them (favicon: a JPEG logo must not
+   * make the library look empty). Pair with onConvertSelect to offer
+   * one-click conversion for convertible images.
+   */
+  showIncompatible?: boolean;
+  /** Convert an incompatible-but-convertible asset and use it. */
+  onConvertSelect?: (asset: MediaAssetView) => void | Promise<void>;
+  convertLabel?: string;
   /** Start filtered to this folder; uploads go here unless changed. Default: all folders, upload to root. */
   folder?: string;
 }
@@ -108,6 +118,7 @@ export function mediaKindIcon(kind: MediaLibraryKind) {
 
 function AssetThumb({ asset, large }: { asset: MediaAssetView; large?: boolean }) {
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const Icon = mediaKindIcon(asset.kind);
   if (asset.kind === "image" && !broken) {
     return (
@@ -117,6 +128,8 @@ function AssetThumb({ asset, large }: { asset: MediaAssetView; large?: boolean }
         loading="lazy"
         decoding="async"
         onError={() => setBroken(true)}
+        onLoad={() => setLoaded(true)}
+        className={loaded ? "sm-picker-img-loaded" : "sm-picker-img-loading"}
       />
     );
   }
@@ -140,6 +153,9 @@ export function MediaPicker({
   maxBytes,
   acceptNote,
   title,
+  showIncompatible,
+  onConvertSelect,
+  convertLabel,
   folder,
 }: MediaPickerProps) {
   const [q, setQ] = useState("");
@@ -190,14 +206,15 @@ export function MediaPicker({
     queryFn: () =>
       fetchMediaList({
         q: debouncedQ || undefined,
-        kind: mimes ? undefined : kind || undefined,
-        mimes,
+        kind: mimes && !showIncompatible ? undefined : kind || undefined,
+        mimes: showIncompatible ? undefined : mimes,
         folder: currentFolder,
         sort,
         limit: visible,
         offset: 0,
       }),
     enabled: open,
+    staleTime: 60_000,
     placeholderData: (prev) => prev,
   });
 
@@ -205,9 +222,20 @@ export function MediaPicker({
     queryKey: ["admin", "media-folders"],
     queryFn: fetchMediaFolders,
     enabled: open,
+    staleTime: 60_000,
   });
 
-  const items = listQuery.data?.items ?? [];
+  const rawItems = listQuery.data?.items ?? [];
+  const isCompatible = (a: MediaAssetView) =>
+    !mimes || mimes.length === 0 || mimes.includes(a.mime_type.toLowerCase());
+  const isConvertible = (a: MediaAssetView) =>
+    !!onConvertSelect &&
+    !isCompatible(a) &&
+    ["image/jpeg", "image/webp", "image/gif"].includes(a.mime_type.toLowerCase());
+  // Compatible files first; incompatible stay visible (disabled) after.
+  const items = showIncompatible
+    ? [...rawItems].sort((a, b) => Number(isCompatible(b)) - Number(isCompatible(a)))
+    : rawItems;
   const total = listQuery.data?.total ?? 0;
   const selected = items.find((a) => a.id === selectedId) ?? null;
   const isTooLarge = (a: MediaAssetView) => maxBytes !== undefined && a.byte_size > maxBytes;
@@ -222,7 +250,7 @@ export function MediaPicker({
         limit: 1,
         offset: 0,
       }),
-    enabled: open && !!mimes && mimes.length > 0 && !listQuery.isPending && total === 0 && !debouncedQ,
+    enabled: open && !showIncompatible && !!mimes && mimes.length > 0 && !listQuery.isPending && total === 0 && !debouncedQ,
   });
 
   const uploadFolder = currentFolder ?? folder ?? "";
@@ -298,7 +326,7 @@ export function MediaPicker({
   }
 
   function pick(asset: MediaAssetView) {
-    if (isTooLarge(asset)) return;
+    if (isTooLarge(asset) || !isCompatible(asset)) return;
     onSelect(asset);
     onClose();
   }
@@ -332,10 +360,22 @@ export function MediaPicker({
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
+          {selected && isConvertible(selected) ? (
+            <Button
+              type="button"
+              variant="accent"
+              onClick={() => {
+                void onConvertSelect?.(selected);
+                onClose();
+              }}
+            >
+              {convertLabel ?? "Convert & use"}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="accent"
-            disabled={!selected || isTooLarge(selected)}
+            disabled={!selected || isTooLarge(selected) || !isCompatible(selected)}
             onClick={() => selected && pick(selected)}
           >
             Use selected
@@ -493,7 +533,9 @@ export function MediaPicker({
           </div>
         ) : restrictionNote ? (
           <p className="sm-picker-restriction">
-            Showing {restrictionNote} files only — other library files are hidden here.
+            {showIncompatible
+              ? `This spot accepts ${restrictionNote}. Other files are shown disabled${onConvertSelect ? " — convertible images can be converted in one click" : ""}.`
+              : `Showing ${restrictionNote} files only — other library files are hidden here.`}
           </p>
         ) : null}
 
@@ -549,12 +591,13 @@ export function MediaPicker({
               <div className="sm-media-grid sm-media-grid-picker">
                 {items.map((asset) => {
                   const tooLarge = isTooLarge(asset);
+                  const incompatible = !isCompatible(asset);
                   const isSelected = asset.id === selectedId;
                   return (
                     <button
                       key={asset.id}
                       type="button"
-                      className={`sm-media-card sm-picker-card${isSelected ? " sm-picker-card-selected" : ""}${tooLarge ? " sm-picker-card-disabled" : ""}`}
+                      className={`sm-media-card sm-picker-card${isSelected ? " sm-picker-card-selected" : ""}${tooLarge || incompatible ? " sm-picker-card-disabled" : ""}`}
                       aria-pressed={isSelected}
                       title={
                         tooLarge
@@ -571,7 +614,13 @@ export function MediaPicker({
                             <Check size={13} />
                           </span>
                         ) : null}
-                        {tooLarge ? <span className="sm-picker-badge">Too large</span> : null}
+                        {tooLarge ? (
+                          <span className="sm-picker-badge">Too large</span>
+                        ) : incompatible ? (
+                          <span className="sm-picker-badge sm-picker-badge-warn">
+                            {isConvertible(asset) ? "Convert to PNG" : `${mimeShortLabel(asset.mime_type)} not accepted`}
+                          </span>
+                        ) : null}
                       </span>
                       <span className="sm-media-card-name">{asset.original_filename}</span>
                       <span className="sm-media-card-meta">
@@ -586,12 +635,13 @@ export function MediaPicker({
               <div className="sm-picker-list">
                 {items.map((asset) => {
                   const tooLarge = isTooLarge(asset);
+                  const incompatible = !isCompatible(asset);
                   const isSelected = asset.id === selectedId;
                   return (
                     <button
                       key={asset.id}
                       type="button"
-                      className={`sm-picker-row${isSelected ? " sm-picker-row-selected" : ""}${tooLarge ? " sm-picker-card-disabled" : ""}`}
+                      className={`sm-picker-row${isSelected ? " sm-picker-row-selected" : ""}${tooLarge || incompatible ? " sm-picker-card-disabled" : ""}`}
                       aria-pressed={isSelected}
                       onClick={() => setSelectedId(asset.id)}
                       onDoubleClick={() => pick(asset)}
@@ -608,7 +658,13 @@ export function MediaPicker({
                       <span className="sm-picker-row-meta sm-picker-row-folder">
                         {asset.folder === "" ? "(root)" : asset.folder}
                       </span>
-                      {tooLarge ? <span className="sm-picker-badge">Too large</span> : null}
+                      {tooLarge ? (
+                        <span className="sm-picker-badge">Too large</span>
+                      ) : incompatible ? (
+                        <span className="sm-picker-badge sm-picker-badge-warn">
+                          {isConvertible(asset) ? "Convert to PNG" : "Not accepted"}
+                        </span>
+                      ) : null}
                       {isSelected ? <Check size={15} aria-hidden="true" /> : null}
                     </button>
                   );
@@ -644,6 +700,27 @@ export function MediaPicker({
                 <p className="sm-picker-preview-name" title={selected.original_filename}>
                   {selected.original_filename}
                 </p>
+                {!isCompatible(selected) ? (
+                  <div className="sm-picker-incompatible">
+                    <p>
+                      {mimeShortLabel(selected.mime_type)} is not accepted here
+                      {restrictionNote ? ` (${restrictionNote})` : ""}.
+                    </p>
+                    {isConvertible(selected) ? (
+                      <Button
+                        type="button"
+                        variant="accent"
+                        size="sm"
+                        onClick={() => {
+                          void onConvertSelect?.(selected);
+                          onClose();
+                        }}
+                      >
+                        {convertLabel ?? "Convert to PNG & use"}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
                 <dl className="sm-media-facts sm-picker-facts">
                   <div>
                     <dt>Type</dt>

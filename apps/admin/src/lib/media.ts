@@ -202,3 +202,52 @@ export async function saveStorageSettings(body: {
     body: JSON.stringify(body),
   });
 }
+
+/** Fit (w,h) inside maxDim, preserving aspect; never upscale. */
+export function fitDimensions(
+  width: number,
+  height: number,
+  maxDim: number,
+): { width: number; height: number } {
+  const scale = Math.min(1, maxDim / Math.max(width, height, 1));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+/**
+ * Convert a raster image File (JPEG/WebP/GIF) to a PNG File in the
+ * browser — the favicon spot accepts PNG/ICO/SVG only, so an existing
+ * JPEG logo becomes usable in one click. Shrinks 512→128px until the
+ * PNG fits maxBytes (favicons are tiny; 512px is plenty).
+ */
+export async function convertImageFileToPng(
+  file: File,
+  opts?: { maxDim?: number; maxBytes?: number },
+): Promise<File> {
+  const maxBytes = opts?.maxBytes ?? 256 * 1024;
+  const bitmap = await createImageBitmap(file);
+  try {
+    for (const maxDim of [opts?.maxDim ?? 512, 384, 256, 192, 128]) {
+      const { width, height } = fitDimensions(bitmap.width, bitmap.height, maxDim);
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas is not available in this browser.");
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png"),
+      );
+      if (!blob) throw new Error("Could not convert the image to PNG.");
+      if (blob.size <= maxBytes || maxDim === 128) {
+        const name = file.name.replace(/\.[^.]+$/, "") + ".png";
+        return new File([blob], name, { type: "image/png" });
+      }
+    }
+    throw new Error("Could not convert the image to PNG.");
+  } finally {
+    bitmap.close();
+  }
+}

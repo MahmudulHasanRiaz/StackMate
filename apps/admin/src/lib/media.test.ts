@@ -11,7 +11,7 @@ vi.mock("./api-client", () => ({
   ApiClientError: class ApiClientError extends Error {},
 }));
 
-import { fetchMediaList } from "./media";
+import { fetchMediaList, fitDimensions } from "./media";
 
 describe("fetchMediaList", () => {
   beforeEach(() => apiRequest.mockClear());
@@ -30,5 +30,13 @@ describe("fetchMediaList", () => {
     url = apiRequest.mock.calls[2]![0];
     expect(url).toContain("folder=logos");
     expect(url).toContain("sort=name");
+  });
+});
+
+describe("fitDimensions (favicon PNG conversion)", () => {
+  it("shrinks 1200x1200 logo to 512, never upscales", () => {
+    expect(fitDimensions(1200, 1200, 512)).toEqual({ width: 512, height: 512 });
+    expect(fitDimensions(1200, 600, 512)).toEqual({ width: 512, height: 256 });
+    expect(fitDimensions(64, 64, 512)).toEqual({ width: 64, height: 64 });
   });
 });
