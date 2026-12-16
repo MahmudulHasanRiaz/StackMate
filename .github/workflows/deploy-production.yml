@@ -219,6 +219,9 @@ jobs:
         # to `wrangler secret bulk` via stdin, never printed (GitHub
         # masks them). BETTER_AUTH_URL/TRUSTED_ORIGINS derive from
         # CANONICAL_HOST in env.ts — not synced, no hardcoded domain.
+        # SETUP_TOKEN is optional: removed after first-admin
+        # bootstrap, synced only if present again (re-bootstrap);
+        # the other four secrets are required.
         env:
           ENCRYPTION_KEY_V1: ${{ secrets.ENCRYPTION_KEY_V1 }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
