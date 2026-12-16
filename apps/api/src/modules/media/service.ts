@@ -98,6 +98,8 @@ function escapeLikePattern(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
 }
 
+export type MediaSort = "newest" | "oldest" | "name" | "size";
+
 export interface MediaListParams {
   // `| undefined`: exactOptionalPropertyTypes — app.ts passes
   // `parsed.q` etc. through, which are `T | undefined`.
@@ -106,6 +108,7 @@ export interface MediaListParams {
   folder?: string | undefined;
   /** Exact MIME types to include (allowlisted only — anything else is a 422). */
   mimes?: string[] | undefined;
+  sort?: MediaSort | undefined;
   limit?: number | undefined;
   offset?: number | undefined;
 }
@@ -115,6 +118,7 @@ export function clampMediaListParams(params: MediaListParams): {
   kind: MediaKind | undefined;
   folder: string | undefined;
   mimes: string[] | undefined;
+  sort: MediaSort;
   limit: number;
   offset: number;
 } {
@@ -141,12 +145,20 @@ export function clampMediaListParams(params: MediaListParams): {
   }
   const folder =
     params.folder === undefined ? undefined : normalizeFolder(params.folder);
+  const sort = params.sort ?? "newest";
+  if (!["newest", "oldest", "name", "size"].includes(sort)) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "sort must be one of: newest, oldest, name, size.",
+      422,
+    );
+  }
   const limit = Math.min(
     MEDIA_LIST_MAX_LIMIT,
     Math.max(1, Math.floor(params.limit ?? MEDIA_LIST_DEFAULT_LIMIT) || MEDIA_LIST_DEFAULT_LIMIT),
   );
   const offset = Math.max(0, Math.floor(params.offset ?? 0) || 0);
-  return { q, kind, folder, mimes, limit, offset };
+  return { q, kind, folder, mimes, sort, limit, offset };
 }
 
 /**
@@ -173,7 +185,7 @@ export async function listMediaAssets(
   db: MediaDb,
   params: MediaListParams,
 ): Promise<MediaListResponse> {
-  const { q, kind, folder, mimes, limit, offset } = clampMediaListParams(params);
+  const { q, kind, folder, mimes, sort, limit, offset } = clampMediaListParams(params);
   const conditions: SQL[] = [];
   if (q !== "") {
     const like = `%${escapeLikePattern(q)}%`;
@@ -202,7 +214,15 @@ export async function listMediaAssets(
     .select()
     .from(mediaAssets)
     .where(where)
-    .orderBy(desc(mediaAssets.createdAt), desc(mediaAssets.id))
+    .orderBy(
+      ...(sort === "oldest"
+        ? [asc(mediaAssets.createdAt), asc(mediaAssets.id)]
+        : sort === "name"
+          ? [asc(mediaAssets.originalFilename), asc(mediaAssets.id)]
+          : sort === "size"
+            ? [desc(mediaAssets.byteSize), desc(mediaAssets.id)]
+            : [desc(mediaAssets.createdAt), desc(mediaAssets.id)]),
+    )
     .limit(limit)
     .offset(offset);
   return { items: rows.map(mediaViewOf), total, limit, offset };
