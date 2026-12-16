@@ -113,7 +113,15 @@ async function queryRows<T>(db: BackupDb, query: ReturnType<typeof sql>): Promis
  * whose migrations have not run yet (hosting-migration restore target).
  * The migration (0029) remains the canonical schema source.
  */
+// ensureBackupTables DDL cache (Hyperdrive quota fix): migration
+// 0029 creates these tables; re-running 3 DDL statements on every
+// settings load (incl. every cron tick) was pure waste. Cache by
+// underlying pg client identity — the leased client is reused
+// across requests on an isolate, fresh clients re-ensure once.
+const backupTablesEnsuredFor = new WeakSet<object>();
 export async function ensureBackupTables(db: BackupDb): Promise<void> {
+  const clientKey = (db as unknown as { $client?: object }).$client;
+  if (clientKey && backupTablesEnsuredFor.has(clientKey)) return;
   await db.execute(
     sql.raw(`CREATE TABLE IF NOT EXISTS "backups" (
       "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -146,6 +154,7 @@ export async function ensureBackupTables(db: BackupDb): Promise<void> {
   await db.execute(
     sql`INSERT INTO "backup_settings" ("id") VALUES ('default') ON CONFLICT ("id") DO NOTHING`
   );
+  if (clientKey) backupTablesEnsuredFor.add(clientKey);
 }
 
 /* ------------------------------------------------------------------ */

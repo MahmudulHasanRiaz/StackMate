@@ -188,7 +188,7 @@ describe("Round C production config guard", () => {
       R2_BUCKET_NAME: "prod-bucket",
     },
     routes: [] as unknown[],
-    env: { staging: { routes: [] as unknown[] } },
+    env: { staging: { routes: [] as unknown[], triggers: { crons: ["*/15 * * * *"] } } },
     hyperdrive: [{ binding: "HYPERDRIVE_NO_CACHE", id: "abc123" }],
     r2_buckets: [{ binding: "R2_BUCKET", bucket_name: "prod-bucket", preview_bucket_name: "prod-preview" }],
     assets: { directory: "../../apps/admin/dist", binding: "ASSETS", not_found_handling: "single-page-application" },
@@ -223,6 +223,13 @@ describe("Round C production config guard", () => {
     const r2 = runGuard(nested, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
     assert.equal(r2.ok, false);
     assert.match(r2.out, /top-level only/);
+  });
+  it("blocks staging inheriting the every-minute cron (shared Hyperdrive quota)", () => {
+    const bad = structuredClone(valid) as typeof valid & { env: { staging: Record<string, unknown> } };
+    bad.env.staging.triggers = { crons: ["* * * * *"] };
+    const r = runGuard(bad, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
+    assert.equal(r.ok, false);
+    assert.match(r.out, /triggers\.crons/);
   });
   it("blocks inconsistent domain config (any domain, shape only)", () => {
     const bad = structuredClone(valid) as typeof valid & { vars: Record<string, string> };

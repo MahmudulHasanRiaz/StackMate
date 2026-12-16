@@ -140,6 +140,13 @@ for (const pattern of routePatterns) {
 if (!Array.isArray(config.env?.staging?.routes) || config.env.staging.routes.length !== 0) {
   errors.push('env.staging.routes must be [] so staging deploys never inherit production Custom Domains.');
 }
+// triggers is inheritable too: staging must override the prod
+// every-minute cron or both environments burn the shared account
+// Hyperdrive daily query quota (91% of 100k, 2026-12-17).
+const stagingCrons = config.env?.staging?.triggers?.crons;
+if (!Array.isArray(stagingCrons) || stagingCrons.includes("* * * * *")) {
+  errors.push('env.staging.triggers.crons must override the production every-minute cron (e.g. ["*/15 * * * *"]) — shared Hyperdrive quota.');
+}
 // Dashboard-set Worker secrets/vars must survive deploys:
 // keep_vars is top-level only in the Wrangler schema (applies
 // to all environments); nested env.*.keep_vars is invalid.

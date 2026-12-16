@@ -143,3 +143,79 @@ export async function releaseCronLease(
     throw error;
   }
 }
+
+/**
+ * Batch lease acquire/release (Hyperdrive quota fix 2026-12-17):
+ * the every-minute cron previously paid 3 statements per job
+ * (stale-flip + insert + release) x 4 jobs = 12 queries/tick/env
+ * even when every job was idle. These claim/release all due jobs
+ * in ONE statement each, preserving per-job independence: a job
+ * whose lease is held is simply absent from the returned map.
+ */
+export async function acquireCronLeases(
+  db: CronLeaseDb,
+  jobKeys: string[]
+): Promise<Map<string, string>> {
+  const leases = new Map<string, string>();
+  if (jobKeys.length === 0) return leases;
+  for (const k of jobKeys) {
+    if (!/^[a-z_]+$/.test(k)) throw new Error(`invalid cron job key: ${k}`);
+  }
+  const keyList = sql.join(jobKeys.map((k) => sql`${k}`), sql`, `);
+  const values = sql.join(jobKeys.map((k) => sql`(${k})`), sql`, `);
+  try {
+    const res = await db.execute(sql`
+      WITH stale AS (
+        UPDATE scheduled_job_runs
+           SET status = 'failed', finished_at = NOW(),
+               error = 'stale lease reclaimed'
+         WHERE job_key IN (${keyList}) AND status = 'running'
+           AND started_at <= NOW() - (${CRON_LEASE_STALE_MS} * INTERVAL '1 millisecond')
+        RETURNING id
+      ), inserted AS (
+        INSERT INTO scheduled_job_runs (job_key, status)
+        SELECT v.job_key, 'running' FROM (VALUES ${values}) AS v(job_key)
+        ON CONFLICT (job_key) WHERE status = 'running' DO NOTHING
+        RETURNING id, job_key
+      )
+      SELECT id, job_key FROM inserted`);
+    for (const row of (res.rows ?? []) as Array<{ id?: string; job_key?: string }>) {
+      if (row.id && row.job_key) leases.set(row.job_key, row.id);
+    }
+    return leases;
+  } catch (error) {
+    if (isMissingTable(error)) {
+      console.error(
+        `[stackmate-cron] CRON LEASE UNAVAILABLE: scheduled_job_runs table is missing ` +
+          `— jobs ${jobKeys.join(",")} SKIPPED (fail-closed). Apply the scheduled_job_runs migration.`
+      );
+      return leases;
+    }
+    throw error;
+  }
+}
+
+export async function releaseCronLeases(
+  db: CronLeaseDb,
+  leases: Map<string, string>,
+  summaries: Map<string, unknown>
+): Promise<void> {
+  if (leases.size === 0) return;
+  const rows = [...leases.entries()].map(([jobKey, id]) =>
+    sql`(${id}::uuid, ${jobKey}, ${JSON.stringify(summaries.get(jobKey) ?? null)}::jsonb)`);
+  try {
+    await db.execute(sql`
+      UPDATE scheduled_job_runs r
+         SET finished_at = NOW(), status = 'completed', summary = v.summary
+        FROM (VALUES ${sql.join(rows, sql`, `)}) AS v(id, job_key, summary)
+       WHERE r.id = v.id AND r.job_key = v.job_key AND r.status = 'running'`);
+  } catch (error) {
+    if (isMissingTable(error)) {
+      console.error(
+        `[stackmate-cron] CRON LEASE RELEASE SKIPPED: scheduled_job_runs table is missing.`
+      );
+      return;
+    }
+    throw error;
+  }
+}
