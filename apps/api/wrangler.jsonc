@@ -1,0 +1,165 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "stackmate-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "vars": {
+    "APP_ENV": "production",
+    "DEFAULT_TIMEZONE": "Asia/Dhaka",
+    "DEFAULT_CURRENCY": "BDT",
+    // F-07: v3 is the active envelope (env.ts default is v3 too) —
+    // new encryptions mint v3; v2 rows still decrypt (dual-path).
+    "ACTIVE_ENCRYPTION_KEY_VERSION": "v3",
+    "LICENSE_SIGNING_KEY_ID": "sm-ed25519-2026-11",
+    "META_GRAPH_API_VERSION": "v21.0",
+    // Domain is DEPLOYMENT CONFIG, never hardcoded (Boss
+    // 2026-12-09): set CANONICAL_HOST to whatever domain this
+    // deployment serves (e.g. app.example.com) and, optionally,
+    // REDIRECT_HOSTS to comma-separated extra hosts that
+    // 308-redirect to it (empty = no redirect). APP_URL/API_URL/
+    // BETTER_AUTH_URL/TRUSTED_ORIGINS all derive from
+    // https://CANONICAL_HOST in env.ts — do not add them here.
+    // Redirect hosts are never trusted origins, never get cookies.
+    "CANONICAL_HOST": "sm.commercians.com",
+    "REDIRECT_HOSTS": "",
+    // H4 retention: 0 = disabled (safe default). Boss opts in by
+    // setting days per table; see PRODUCTION-CHECKLIST.md.
+    "RETENTION_TRACKING_DAYS": "0",
+    "RETENTION_WEBHOOK_DAYS": "0",
+    "RETENTION_OUTBOX_DAYS": "0",
+    "RETENTION_LICENSE_EVENTS_DAYS": "0"
+  },
+  // Observability: Workers Logs persisted, query strings redacted
+  // (tokens can ride in URLs). Traces off until Boss opts in.
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "persist": true, "invocation_logs": true },
+    "traces": { "enabled": false }
+  },
+  // Cloudflare Hyperdrive bindings (ADR-0005, amended 2026-12-08):
+  // Database provider is Supabase (Neon was dropped by the owner —
+  // limits too small; do NOT point any binding at Neon again).
+  // 1. HYPERDRIVE_NO_CACHE: created with `--caching-disabled` for auth, sessions, RBAC,
+  //    orders, manual payment verification, subscriptions, licenses, and outbox writes/reads.
+  // P0-2 (Round C): NO HYPERDRIVE_CACHED binding in production —
+  // mirrors staging. The public catalog degrades to the uncached
+  // connection when unbound (OD-04); a cached binding is only ever
+  // added deliberately, targeting the SAME database.
+  // OD-11 (2026-11-28): Hyperdrive is OPTIONAL — a plain Postgres
+  // DATABASE_URL (Worker secret/var, never committed here) is the
+  // supported Cloudflare-free fallback when no Hyperdrive binding is
+  // configured. When a binding IS present it always wins over
+  // DATABASE_URL; in staging/production at least one of the two must
+  // be present or boot fails closed.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE_NO_CACHE",
+      "id": "3d133932e75245d3a3803faf377db6ee",
+      "localConnectionString": "postgresql://postgres:postgres@localhost:5432/stackmate"
+    }
+  ],
+  // P0-5: production R2 buckets are DISTINCT from staging's
+  // stackmate-private-assets; both created private 2026-12-16.
+  // Hyperdrive stackmate-supabase-production (caching disabled)
+  // created 2026-12-16, origin = stackmate-production Supabase.
+  "r2_buckets": [
+    {
+      "binding": "R2_BUCKET",
+      "bucket_name": "stackmate-prod-private-assets",
+      "preview_bucket_name": "stackmate-prod-private-assets-preview"
+    }
+  ],
+  // P0-3: admin SPA same-origin from this Worker (mirrors staging);
+  // no separate Pages deployment in production.
+  "assets": {
+    "directory": "../../apps/admin/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Worker runs first so X-Robots-Tag: noindex lands on SPA
+    // assets too (never indexed, Boss 2026-12-09); the
+    // entrypoint serves non-API paths via the ASSETS binding.
+    "run_worker_first": true
+  },
+  // NO Custom Domain routes in repo config (Boss 2026-12-09:
+  // any domain, config only, zero code change). Attach the
+  // canonical + redirect hosts as Custom Domains in the
+  // Cloudflare dashboard (Workers → this Worker → Settings →
+  // Domains & Routes) — see PRODUCTION-CHECKLIST.md. If an
+  // operator ever adds `routes` here, remember routes is
+  // INHERITABLE: env.staging below sets "routes": [] so a
+  // staging deploy can never steal production domains.
+  // Staging environment (commerciansbd account): Worker
+  // `stackmate-api-staging` bound to the staging Supabase database
+  // via Hyperdrive `stackmate-supabase` (caching disabled; verified
+  // live 2026-12-08). There is deliberately NO HYPERDRIVE_CACHED
+  // binding on staging: the old cached config pointed at the dropped
+  // Neon database and was removed 2026-12-08. The admin
+  // SPA is served from this same Worker (static assets) so its relative
+  // `/api/v1/...` calls and Better Auth cookies stay same-origin; there
+  // is no separate staging Pages project. Secrets (BETTER_AUTH_SECRET,
+  // ENCRYPTION_KEY_V1, LICENSE_VERIFIER_SECRET, CHECKOUT_TOKEN_SECRET,
+  // SETUP_TOKEN) are set on the Worker in the Cloudflare dashboard,
+  // never in this file. SETUP_TOKEN is the operator-set secret gating
+  // POST /api/auth/bootstrap-super-admin: when unset the endpoint is
+  // disabled (404); see apps/api/src/app.ts.
+  // The staging CANONICAL_HOST below lives HERE, in
+  // env.staging.vars — NOT only in the dashboard. Dashboard-set
+  // plain vars are WIPED by every Git-build deploy (observed
+  // 2026-11-16). It is a plain hostname, not a secret, so
+  // committing it is safe. Production CANONICAL_HOST above is
+  // sm.commercians.com (Boss 2026-12-16: custom domain is for the
+  // PROD worker only; staging stays on workers.dev).
+  // No domain value belongs in code (Boss 2026-12-09).
+  // Hyperdrive ID (verified live 2026-12-08):
+  //   NO_CACHE: 9bf5dd1e18da462c86fb42a94a9b6e5f (`stackmate-supabase`,
+  //   caching disabled, origin db.wputqrlpwwxoiunnwves.supabase.co)
+  "env": {
+    "staging": {
+      "name": "stackmate-api-staging",
+      // routes is inheritable: without this empty override a
+      // staging deploy would reassign the production Custom
+      // Domains to the staging Worker. Never remove.
+      "routes": [],
+      "vars": {
+        "APP_ENV": "staging",
+        "DEFAULT_TIMEZONE": "Asia/Dhaka",
+        "DEFAULT_CURRENCY": "BDT",
+        // F-07: v3 is the active envelope (env.ts default is v3 too).
+        "ACTIVE_ENCRYPTION_KEY_VERSION": "v3",
+        "LICENSE_SIGNING_KEY_ID": "sm-ed25519-2026-11",
+        "META_GRAPH_API_VERSION": "v21.0",
+        // Staging canonical host (deployment config, durable here
+        // because dashboard-set plain vars are wiped by every
+        // Git-build deploy). APP_URL/API_URL/BETTER_AUTH_URL/
+        // TRUSTED_ORIGINS derive from it in env.ts.
+        "CANONICAL_HOST": "stackmate-api-staging.ad-dawah.workers.dev",
+        "REDIRECT_HOSTS": ""
+      },
+      "hyperdrive": [
+        {
+          "binding": "HYPERDRIVE_NO_CACHE",
+          "id": "9bf5dd1e18da462c86fb42a94a9b6e5f"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "R2_BUCKET",
+          "bucket_name": "stackmate-private-assets",
+          "preview_bucket_name": "stackmate-private-assets-preview"
+        }
+      ],
+      "assets": {
+        "directory": "../../apps/admin/dist",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": true
+      }
+    }
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  }
+}

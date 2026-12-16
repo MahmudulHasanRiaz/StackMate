@@ -1,0 +1,245 @@
+name: Deploy Production
+
+# Manual only. There is NO push trigger: the owner triggers this from
+# the Actions tab and approves it via the GitHub `production`
+# environment. A live deployment is complete only when this workflow
+# and the post-deployment live smoke checks succeed.
+#
+# Order (ADR-0002): verify -> production-config guard -> migrations
+# (session-mode Supabase URL, NEVER Hyperdrive) -> deploy ONE Worker
+# (API + admin SPA same-origin assets, Round C P0-3; no Pages job)
+# -> DB-backed readiness smoke. A failed migration blocks deployment.
+# The guard runs BEFORE backup/migrations so a placeholder config can
+# never migrate a database and then fail to deploy.
+#
+# There is NO staging deploy path in this file: staging is a
+# separate workflow (deploy-staging.yml) with its own environment,
+# secrets, and Supabase database. Production database provider is
+# Supabase (Neon was dropped 2026-12-08 — never point production
+# at Neon); production resources do not exist yet. Do not invent
+# resource names or IDs; document setup in
+# docs/operations/CI-CD-AND-MIGRATIONS.md first.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "production" to confirm this deploys to PRODUCTION'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Pre-Deployment Verification Gate
+    runs-on: ubuntu-latest
+    # Ephemeral Postgres, mirrored exactly from ci.yml: the M-16
+    # signing-key cache suite (api-core-m16.test.ts) defaults to
+    # postgresql://postgres:postgres@127.0.0.1:5432/stackmate_test
+    # and does NOT skip without a server, so this gate needs the
+    # same service container CI provides or it fails ECONNREFUSED.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          # The database name MUST contain "test": the integration suite
+          # refuses to apply migrations to any other database name.
+          POSTGRES_DB: stackmate_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Confirm production deployment was explicitly typed
+        run: |
+          if [ "${{ inputs.confirm }}" != "production" ]; then
+            echo 'Aborting: the confirm input must be exactly "production".'
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # Exact version from the packageManager field in package.json.
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Node version from .nvmrc (26.14.0).
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Run repository, migration, lint, typecheck, test, and build gates
+        # pnpm test here runs as in CI: no DATABASE_URL is set, so
+        # the DATABASE_URL-gated suites skip cleanly, while the M-16
+        # signing-key cache suite runs for real against the ephemeral
+        # postgres:16 service above (its default localhost URL). The
+        # DrizzleStore integration suite runs, unskipped, in CI on
+        # the same commit.
+        run: |
+          pnpm run validate:repo
+          pnpm run db:check
+          pnpm run lint
+          pnpm run typecheck
+          pnpm test
+          pnpm run build
+
+  migrate-db:
+    name: Apply Forward-Only PostgreSQL Migrations (Session-Mode Supabase URL)
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Guard DIRECT_DATABASE_URL (session-mode Supabase, never Hyperdrive/Neon/transaction pooler)
+        # Migrations + pre-deploy backup use a SESSION-MODE Supabase
+        # connection: direct db.<ref>.supabase.co:5432 OR session
+        # pooler *.pooler.supabase.com:5432 (Supavisor session mode).
+        # The session pooler is the IPv4 option and is REQUIRED from
+        # GitHub Actions (no IPv6; direct host is IPv6-only — Deploy
+        # Staging run 48060749047 failed ENETUNREACH 2026-12-08).
+        # NEVER Hyperdrive / transaction pooler 6543 (breaks DDL
+        # advisory locks), NEVER Neon (dropped 2026-12-08). Guard
+        # logic + tests: scripts/migration-url-guard.mjs. The secret
+        # value is never printed.
+        env:
+          GUARD_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          GUARD_LABEL: DIRECT_DATABASE_URL
+        run: node scripts/migration-url-guard.mjs --require-supabase
+
+      - name: Guard production config (placeholders block BEFORE backup/migrations)
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/check-production-config.mjs
+
+      - name: Verify migration journal and SQL checksums
+        run: pnpm run db:check
+
+      - name: Pre-deploy automatic backup (blocks deploy on failure)
+        # Boss decision 2026-12-08: a full backup (trigger pre_deploy,
+        # listed + deletable in Settings → Backups, own retention
+        # group) is taken BEFORE migrations. Failure blocks the deploy.
+        # Needs CLOUDFLARE_API_TOKEN with R2 edit permission on the
+        # backup bucket; BACKUP_ENCRYPTION_PASSWORD is optional.
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/pre-deploy-backup.mjs
+
+      - name: Execute forward-only SQL migrations against DIRECT_DATABASE_URL
+        # scripts/migrate.mjs: advisory-locked, checksum-verified,
+        # transactional per migration; fails closed on checksum
+        # mismatch or SQL error. Reads DATABASE_MIGRATION_URL first,
+        # then DATABASE_URL. No destructive down-migrations exist.
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+        run: pnpm run db:migrate:deploy
+
+  deploy-api:
+    name: Deploy Cloudflare Worker API (Hyperdrive + R2)
+    needs: migrate-db
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Guard production config (placeholders / cached Hyperdrive / buckets / URLs)
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/check-production-config.mjs
+
+      - name: Build API bundle and Admin SPA
+        run: pnpm run build
+
+      - name: Deploy Worker API to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm --filter @stackmate/api run deploy
+
+      - name: Guard deployed API URL variable
+        run: |
+          if [ -z "${{ vars.STACKMATE_API_URL }}" ]; then
+            echo "ERROR: vars.STACKMATE_API_URL is not set. Set the deployed API base URL (e.g. https://stackmate-api.<subdomain>.workers.dev) as a production environment variable."
+            exit 1
+          fi
+
+      - name: Live smoke checks (DB-backed readiness + same-origin admin)
+        # P0-6: /api/v1/ready proves DB + migrations at expected tag;
+        # / proves the admin SPA serves same-origin from this Worker.
+        # Domain is config only (Boss 2026-12-09): expected redirect
+        # derives from vars.REDIRECT_HOSTS (first entry) +
+        # vars.STACKMATE_API_URL; skipped when REDIRECT_HOSTS empty.
+        # Noindex smoke: robots.txt + X-Robots-Tag on / and /health.
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          REDIRECT_HOSTS: ${{ vars.REDIRECT_HOSTS }}
+        run: |
+          curl -fsS "$STACKMATE_API_URL/api/v1/health"
+          curl -fsS "$STACKMATE_API_URL/api/v1/ready"
+          curl -fsS "$STACKMATE_API_URL/" | grep -qi "<!doctype html\|<html"
+          curl -fsS "$STACKMATE_API_URL/robots.txt" | grep -q "Disallow: /"
+          curl -fsSI "$STACKMATE_API_URL/" | grep -qi "x-robots-tag: noindex"
+          curl -fsSI "$STACKMATE_API_URL/api/v1/health" | grep -qi "x-robots-tag: noindex"
+          first_redirect_host="$(echo "$REDIRECT_HOSTS" | cut -d, -f1 | tr -d ' ')"
+          if [ -n "$first_redirect_host" ]; then
+            redirect="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$first_redirect_host/orders?smoke=1")"
+            echo "redirect: $redirect"
+            [ "$redirect" = "308 $STACKMATE_API_URL/orders?smoke=1" ]
+          else
+            echo "REDIRECT_HOSTS empty — redirect smoke skipped."
+          fi
+
