@@ -3,11 +3,16 @@
 // workflows sync them via `wrangler secret bulk` stdin after deploy.
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs helper, no type declarations
-import {
-  WORKER_SECRET_NAMES,
-  collectWorkerSecrets,
-  wranglerBulkArgs,
-} from "../../../scripts/sync-worker-secrets.mjs";
+import * as syncModule from "../../../scripts/sync-worker-secrets.mjs";
+
+const { WORKER_SECRET_NAMES, collectWorkerSecrets, wranglerBulkArgs } = syncModule as {
+  WORKER_SECRET_NAMES: string[];
+  collectWorkerSecrets: (
+    env: Record<string, string | undefined>,
+    options: { required: boolean },
+  ) => Record<string, string> | null;
+  wranglerBulkArgs: (environment: string) => string[];
+};
 
 const validEnv = () => ({
   ENCRYPTION_KEY_V1: Buffer.alloc(32, 7).toString("base64"),
