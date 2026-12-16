@@ -1,0 +1,15 @@
+{
+  "code": "ECOMATE",
+  "slug": "ecomate-single-tenant",
+  "name": "EcoMate Single Tenant",
+  "description": "EcoMate single-tenant dedicated deployment licence catalogue (118 features, groups A\u2013Q).",
+  "product_type": "dedicated_deployment",
+  "fulfillment_type": "software_license",
+  "distribution_channels": [
+    "dedicated_deployment",
+    "api",
+    "direct_download"
+  ],
+  "default_activation_limit": 1,
+  "offline_grace_hours": 168
+}

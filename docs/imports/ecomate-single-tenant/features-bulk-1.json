@@ -1,0 +1,1004 @@
+{
+  "features": [
+    {
+      "feature_key": "storefront",
+      "name": "A \u00b7 Storefront",
+      "description": "Group A \u2014 Storefront; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "storefront_order_tracking",
+      "name": "B \u00b7 Storefront Order Tracking",
+      "description": "Group B \u2014 Public Add-ons; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "storefront_flying_cart",
+      "name": "B \u00b7 Storefront Flying Cart",
+      "description": "Group B \u2014 Public Add-ons; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "storefront_reviews",
+      "name": "B \u00b7 Storefront Reviews",
+      "description": "Group B \u2014 Public Add-ons; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "storefront_wishlist",
+      "name": "B \u00b7 Storefront Wishlist",
+      "description": "Group B \u2014 Public Add-ons; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "storefront_referral",
+      "name": "B \u00b7 Storefront Referral",
+      "description": "Group B \u2014 Public Add-ons; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "offline_conversion",
+      "name": "C \u00b7 Offline Conversion",
+      "description": "Group C \u2014 Storefront Enhancements; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "pwa_setup",
+      "name": "C \u00b7 PWA Setup",
+      "description": "Group C \u2014 Storefront Enhancements; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "seo_suite",
+      "name": "C \u00b7 SEO Suite",
+      "description": "Group C \u2014 Storefront Enhancements; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "integration_ga4",
+      "name": "D \u00b7 Integration GA4",
+      "description": "Group D \u2014 Tracking & Analytics Integrations; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "integration_tiktok",
+      "name": "D \u00b7 Integration TikTok",
+      "description": "Group D \u2014 Tracking & Analytics Integrations; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "integration_meta",
+      "name": "D \u00b7 Integration Meta",
+      "description": "Group D \u2014 Tracking & Analytics Integrations; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "integration_google_ads",
+      "name": "D \u00b7 Integration Google Ads",
+      "description": "Group D \u2014 Tracking & Analytics Integrations; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "integration_clarity",
+      "name": "D \u00b7 Integration Clarity",
+      "description": "Group D \u2014 Tracking & Analytics Integrations; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_products",
+      "name": "E \u00b7 Admin Products",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_orders",
+      "name": "E \u00b7 Admin Orders",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_customers",
+      "name": "E \u00b7 Admin Customers",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_brands",
+      "name": "E \u00b7 Admin Brands",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_settings",
+      "name": "E \u00b7 Admin Settings",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_media",
+      "name": "E \u00b7 Admin Media",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_media_folders",
+      "name": "E \u00b7 Admin Media Folders",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; micro feature; requires admin_media; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_users",
+      "name": "E \u00b7 Admin Users",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_access_presets",
+      "name": "E \u00b7 Admin Access Presets",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_coupons",
+      "name": "E \u00b7 Admin Coupons",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; requires admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_discount_campaigns",
+      "name": "E \u00b7 Admin Discount Campaigns",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; micro feature; requires admin_coupons; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_checkout_leads",
+      "name": "E \u00b7 Admin Checkout Leads",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; micro feature; requires admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_staff_users",
+      "name": "E \u00b7 Admin Staff Users",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_print",
+      "name": "E \u00b7 Admin Print",
+      "description": "Group E \u2014 Core Admin \u2014 Operation; main feature; requires admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_size_charts",
+      "name": "F \u00b7 Admin Size Charts",
+      "description": "Group F \u2014 Product Enhancement; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_combos",
+      "name": "F \u00b7 Admin Combos",
+      "description": "Group F \u2014 Product Enhancement; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_import_products",
+      "name": "F \u00b7 Admin Import Products",
+      "description": "Group F \u2014 Product Enhancement; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_price_tags",
+      "name": "F \u00b7 Admin Price Tags",
+      "description": "Group F \u2014 Product Enhancement; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_reviews",
+      "name": "F \u00b7 Admin Reviews",
+      "description": "Group F \u2014 Product Enhancement; main feature; requires storefront_reviews; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_suppliers",
+      "name": "G \u00b7 Admin Suppliers",
+      "description": "Group G \u2014 Supply Chain; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_purchases",
+      "name": "G \u00b7 Admin Purchases",
+      "description": "Group G \u2014 Supply Chain; main feature; requires admin_suppliers, admin_inventory; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_order_import",
+      "name": "G \u00b7 Admin Order Import",
+      "description": "Group G \u2014 Supply Chain; main feature; requires admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_import",
+      "name": "G \u00b7 Admin Import",
+      "description": "Group G \u2014 Supply Chain; main feature; requires admin_products; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_expenses",
+      "name": "H \u00b7 Admin Expenses",
+      "description": "Group H \u2014 Financial; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_payments",
+      "name": "H \u00b7 Admin Payments",
+      "description": "Group H \u2014 Financial; main feature; requires admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_refunds",
+      "name": "H \u00b7 Admin Refunds",
+      "description": "Group H \u2014 Financial; main feature; requires admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_accounting",
+      "name": "H \u00b7 Admin Accounting",
+      "description": "Group H \u2014 Financial; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_financial_periods",
+      "name": "H \u00b7 Admin Financial Periods",
+      "description": "Group H \u2014 Financial; main feature; requires admin_accounting; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_payroll",
+      "name": "I \u00b7 Admin Payroll",
+      "description": "Group I \u2014 HR & Operations; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_employees",
+      "name": "I \u00b7 Admin Employees",
+      "description": "Group I \u2014 HR & Operations; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_tasks",
+      "name": "I \u00b7 Admin Tasks",
+      "description": "Group I \u2014 HR & Operations; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_hr",
+      "name": "I \u00b7 Admin HR",
+      "description": "Group I \u2014 HR & Operations; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_hr_careers",
+      "name": "I \u00b7 Admin HR Careers",
+      "description": "Group I \u2014 HR & Operations; micro feature; requires admin_hr; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_email_campaigns",
+      "name": "J \u00b7 Admin Email Campaigns",
+      "description": "Group J \u2014 Marketing & Content; main feature; requires admin_customers; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_landing_pages",
+      "name": "J \u00b7 Admin Landing Pages",
+      "description": "Group J \u2014 Marketing & Content; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_landing_custom_code",
+      "name": "J \u00b7 Admin Landing Custom Code",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_landing_pages; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_cms",
+      "name": "J \u00b7 Admin CMS",
+      "description": "Group J \u2014 Marketing & Content; main feature; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_product_feeds",
+      "name": "J \u00b7 Admin Product Feeds",
+      "description": "Group J \u2014 Marketing & Content; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "feed_meta",
+      "name": "J \u00b7 Feed Meta",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_product_feeds; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "feed_google",
+      "name": "J \u00b7 Feed Google",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_product_feeds; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "feed_tiktok",
+      "name": "J \u00b7 Feed TikTok",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_product_feeds; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "marketing_attribution",
+      "name": "J \u00b7 Marketing Attribution",
+      "description": "Group J \u2014 Marketing & Content; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "attribution_meta",
+      "name": "J \u00b7 Attribution Meta",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires marketing_attribution; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "attribution_google",
+      "name": "J \u00b7 Attribution Google",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires marketing_attribution; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "attribution_tiktok",
+      "name": "J \u00b7 Attribution TikTok",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires marketing_attribution; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_unified_inbox",
+      "name": "J \u00b7 Admin Unified Inbox",
+      "description": "Group J \u2014 Marketing & Content; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "inbox_facebook",
+      "name": "J \u00b7 Inbox Facebook",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_unified_inbox; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "inbox_instagram",
+      "name": "J \u00b7 Inbox Instagram",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_unified_inbox; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "inbox_whatsapp",
+      "name": "J \u00b7 Inbox WhatsApp",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_unified_inbox; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "inbox_tiktok",
+      "name": "J \u00b7 Inbox TikTok",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_unified_inbox; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "inbox_website_chat",
+      "name": "J \u00b7 Inbox Website Chat",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires admin_unified_inbox, storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "storefront_live_chat",
+      "name": "J \u00b7 Storefront Live Chat",
+      "description": "Group J \u2014 Marketing & Content; micro feature; requires storefront, admin_unified_inbox; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_cms_pages",
+      "name": "J \u00b7 Admin CMS Pages",
+      "description": "Group J \u2014 Marketing & Content; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_referrals",
+      "name": "J \u00b7 Admin Referrals",
+      "description": "Group J \u2014 Marketing & Content; main feature; requires storefront_referral; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_campaigns",
+      "name": "J \u00b7 Admin Campaigns",
+      "description": "Group J \u2014 Marketing & Content; main feature; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_inventory",
+      "name": "K \u00b7 Admin Inventory",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_advanced_inventory",
+      "name": "K \u00b7 Admin Advanced Inventory",
+      "description": "Group K \u2014 Inventory & Fulfillment; micro feature; requires admin_inventory; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_warehouses",
+      "name": "K \u00b7 Admin Warehouses",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_inventory; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_inventory_valuation",
+      "name": "K \u00b7 Admin Inventory Valuation",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_inventory; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_dispatch",
+      "name": "K \u00b7 Admin Dispatch",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_products, admin_orders; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_packing",
+      "name": "K \u00b7 Admin Packing",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_barcode_search",
+      "name": "K \u00b7 Admin Barcode Search",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_products; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_incomplete_orders",
+      "name": "K \u00b7 Admin Incomplete Orders",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_global_search",
+      "name": "K \u00b7 Admin Global Search",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_tracking",
+      "name": "K \u00b7 Admin Tracking",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_shipments",
+      "name": "K \u00b7 Admin Shipments",
+      "description": "Group K \u2014 Inventory & Fulfillment; main feature; requires admin_orders; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "courier_steadfast",
+      "name": "L \u00b7 Courier Steadfast",
+      "description": "Group L \u2014 Courier Services; micro feature; requires admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "courier_pathao",
+      "name": "L \u00b7 Courier Pathao",
+      "description": "Group L \u2014 Courier Services; micro feature; requires admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "courier_redx",
+      "name": "L \u00b7 Courier RedX",
+      "description": "Group L \u2014 Courier Services; micro feature; requires admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "courier_carrybee",
+      "name": "L \u00b7 Courier CarryBee",
+      "description": "Group L \u2014 Courier Services; micro feature; requires admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_courier_settlement",
+      "name": "L \u00b7 Admin Courier Settlement",
+      "description": "Group L \u2014 Courier Services; main feature; requires admin_accounting, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_courier",
+      "name": "L \u00b7 Admin Courier",
+      "description": "Group L \u2014 Courier Services; main feature; requires admin_orders; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "multiple_courier_accounts",
+      "name": "L \u00b7 Multiple Courier Accounts",
+      "description": "Group L \u2014 Courier Services; micro feature; requires admin_courier; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_bkash",
+      "name": "M \u00b7 Gateway bKash",
+      "description": "Group M \u2014 Payment Gateways; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_nagad",
+      "name": "M \u00b7 Gateway Nagad",
+      "description": "Group M \u2014 Payment Gateways; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_rocket",
+      "name": "M \u00b7 Gateway Rocket",
+      "description": "Group M \u2014 Payment Gateways; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_sslcommerz",
+      "name": "M \u00b7 Gateway SSLCommerz",
+      "description": "Group M \u2014 Payment Gateways; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_surjopay",
+      "name": "M \u00b7 Gateway SurjoPay",
+      "description": "Group M \u2014 Payment Gateways; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_aamarpay",
+      "name": "M \u00b7 Gateway aamarPay",
+      "description": "Group M \u2014 Payment Gateways; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_manual",
+      "name": "M \u00b7 Gateway Manual",
+      "description": "Group M \u2014 Payment Gateways; micro feature; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_cod",
+      "name": "M \u00b7 Gateway COD",
+      "description": "Group M \u2014 Payment Gateways; micro feature; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "gateway_piprapay",
+      "name": "M \u00b7 Gateway PipraPay",
+      "description": "Group M \u2014 Payment Gateways; micro feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_notifications",
+      "name": "N \u00b7 Admin Notifications",
+      "description": "Group N \u2014 Admin Tools; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_blocking",
+      "name": "N \u00b7 Admin Blocking",
+      "description": "Group N \u2014 Admin Tools; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_analytics",
+      "name": "N \u00b7 Admin Analytics",
+      "description": "Group N \u2014 Admin Tools; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_activity_logs",
+      "name": "N \u00b7 Admin Activity Logs",
+      "description": "Group N \u2014 Admin Tools; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    }
+  ]
+}

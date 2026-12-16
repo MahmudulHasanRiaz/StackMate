@@ -1,0 +1,184 @@
+{
+  "features": [
+    {
+      "feature_key": "admin_help_center",
+      "name": "N \u00b7 Admin Help Center",
+      "description": "Group N \u2014 Admin Tools; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_support_enquiries",
+      "name": "N \u00b7 Admin Support Enquiries",
+      "description": "Group N \u2014 Admin Tools; main feature; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "pos_system",
+      "name": "O \u00b7 Pos System",
+      "description": "Group O \u2014 Infrastructure; main feature; requires admin_products; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "smtp_server",
+      "name": "O \u00b7 SMTP Server",
+      "description": "Group O \u2014 Infrastructure; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "s3_storage",
+      "name": "O \u00b7 S3 Storage",
+      "description": "Group O \u2014 Infrastructure; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "db_backup",
+      "name": "O \u00b7 DB Backup",
+      "description": "Group O \u2014 Infrastructure; main feature; legacy defaultOpen=true.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "custom_domain",
+      "name": "O \u00b7 Custom Domain",
+      "description": "Group O \u2014 Infrastructure; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "mobile_distribution",
+      "name": "O \u00b7 Mobile Distribution",
+      "description": "Group O \u2014 Infrastructure; main feature; requires storefront; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "mobile_distribution_admin",
+      "name": "O \u00b7 Mobile Distribution Admin",
+      "description": "Group O \u2014 Infrastructure; micro feature; requires mobile_distribution; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "mobile_distribution_pos",
+      "name": "O \u00b7 Mobile Distribution Pos",
+      "description": "Group O \u2014 Infrastructure; micro feature; requires mobile_distribution; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "image_resize_proxy",
+      "name": "O \u00b7 Image Resize Proxy",
+      "description": "Group O \u2014 Infrastructure; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_stores",
+      "name": "P \u00b7 Admin Stores",
+      "description": "Group P \u2014 External Stores; main feature; requires admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_woocommerce_stores",
+      "name": "P \u00b7 Admin WooCommerce Stores",
+      "description": "Group P \u2014 External Stores; micro feature; requires admin_stores, admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_shopify_stores",
+      "name": "P \u00b7 Admin Shopify Stores",
+      "description": "Group P \u2014 External Stores; micro feature; requires admin_stores, admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "admin_custom_stores",
+      "name": "P \u00b7 Admin Custom Stores",
+      "description": "Group P \u2014 External Stores; micro feature; requires admin_stores, admin_products, admin_orders; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "two_factor_auth",
+      "name": "Q \u00b7 Two Factor Auth",
+      "description": "Group Q \u2014 Account & Security; main feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "email_otp_login",
+      "name": "Q \u00b7 Email OTP Login",
+      "description": "Group Q \u2014 Account & Security; micro feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "feature_key": "phone_otp_login",
+      "name": "Q \u00b7 Phone OTP Login",
+      "description": "Group Q \u2014 Account & Security; micro feature; legacy defaultOpen=false.",
+      "value_type": "boolean",
+      "default_value": {
+        "value_type": "boolean",
+        "value": false
+      }
+    }
+  ]
+}
