@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { checkMigrationUrl } from "./migration-url-guard.mjs";
+import { withLockRetry } from "./migration-retry.mjs";
 
 const isDryRun = process.argv.includes("--dry-run");
 const connectionString = process.env.DATABASE_MIGRATION_URL || process.env.DATABASE_URL;
@@ -105,6 +106,11 @@ const ADVISORY_LOCK_ID = "849201746291045";
 // hot tables); operators may override via env for a known-large DB.
 const lockTimeoutMs = Number(process.env.MIGRATION_LOCK_TIMEOUT_MS ?? 30_000);
 const statementTimeoutMs = Number(process.env.MIGRATION_STATEMENT_TIMEOUT_MS ?? 600_000);
+const lockAttempts = Number(process.env.MIGRATION_LOCK_ATTEMPTS ?? 15);
+if (!Number.isInteger(lockAttempts) || lockAttempts < 1 || lockAttempts > 60) {
+  console.error("ERROR: MIGRATION_LOCK_ATTEMPTS must be an integer between 1 and 60.");
+  process.exit(1);
+}
 for (const [name, value] of [["MIGRATION_LOCK_TIMEOUT_MS", lockTimeoutMs], ["MIGRATION_STATEMENT_TIMEOUT_MS", statementTimeoutMs]]) {
   if (!Number.isInteger(value) || value < 1000) {
     console.error(`ERROR: ${name} must be an integer >= 1000 (milliseconds).`);
@@ -175,21 +181,60 @@ try {
     }
 
     console.log(`Applying migration: ${m.tag}...`);
-    await client.query("BEGIN");
-    await client.query(`SET LOCAL lock_timeout = ${lockTimeoutMs}`);
-    await client.query(`SET LOCAL statement_timeout = ${statementTimeoutMs}`);
-    try {
-      await client.query(m.sql);
-      await client.query(
-        `INSERT INTO "__stackmate_migrations" ("tag", "checksum") VALUES ($1, $2)`,
-        [m.tag, m.checksum]
-      );
-      await client.query("COMMIT");
-      console.log(`Successfully applied migration: ${m.tag}`);
-    } catch (err) {
-      await client.query("ROLLBACK");
-      throw err;
-    }
+    // Per-attempt lock wait is capped short: a queued ACCESS
+    // EXCLUSIVE DDL request blocks new app reads behind it, so one
+    // long wait would stall the live app. On 55P03 we roll back
+    // (leaving the lock queue) and retry with backoff until the DDL
+    // lands between app transactions. See migration-retry.mjs.
+    const attemptLockTimeoutMs = Math.min(lockTimeoutMs, 5_000);
+    await withLockRetry(
+      async () => {
+        await client.query("BEGIN");
+        await client.query(`SET LOCAL lock_timeout = ${attemptLockTimeoutMs}`);
+        await client.query(`SET LOCAL statement_timeout = ${statementTimeoutMs}`);
+        try {
+          await client.query(m.sql);
+          await client.query(
+            `INSERT INTO "__stackmate_migrations" ("tag", "checksum") VALUES ($1, $2)`,
+            [m.tag, m.checksum]
+          );
+          await client.query("COMMIT");
+        } catch (err) {
+          await client.query("ROLLBACK").catch(() => {});
+          throw err;
+        }
+      },
+      {
+        attempts: lockAttempts,
+        onRetry: async ({ attempt, attempts, delayMs }) => {
+          console.log(
+            `Migration ${m.tag}: lock timeout (55P03) on attempt ${attempt}/${attempts}; retrying in ${delayMs}ms.`
+          );
+          // Diagnostics only (no query text, no session killing):
+          // who is sitting idle-in-transaction holding table locks?
+          try {
+            const blockers = await client.query(
+              `SELECT pid, state, wait_event_type,
+                      EXTRACT(EPOCH FROM (now() - xact_start))::int AS xact_age_s
+                 FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid <> pg_backend_pid()
+                  AND state = 'idle in transaction'
+                  AND xact_start < now() - interval '10 seconds'
+                ORDER BY xact_start ASC LIMIT 5`
+            );
+            for (const row of blockers.rows) {
+              console.log(
+                `  possible blocker: pid=${row.pid} state=${row.state} xact_age=${row.xact_age_s}s`
+              );
+            }
+          } catch {
+            // Diagnostics must never fail the migration.
+          }
+        },
+      }
+    );
+    console.log(`Successfully applied migration: ${m.tag}`);
   }
 
   console.log("All pending database migrations applied successfully.");
