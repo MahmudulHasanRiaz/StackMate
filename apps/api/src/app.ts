@@ -197,7 +197,6 @@ export function createStackMateApp(
         });
         try {
           await probe.connect();
-          await probe.query("SELECT 1");
           const res = await probe.query(
             "SELECT tag FROM __stackmate_migrations ORDER BY id DESC LIMIT 1"
           );
@@ -301,7 +300,7 @@ export function createStackMateApp(
     const env = resolveRuntimeConfig(rawEnv);
     const store = await resolveRequestStore(env, ctx);
     try {
-      return await runScheduledJobs(store, env);
+      return await runScheduledJobs(store, env, event);
     } finally {
       if (storeFactory) await closeRequestStore(store);
     }

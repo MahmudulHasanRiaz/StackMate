@@ -1168,8 +1168,10 @@ export class DrizzleStore extends StackMateDataStore {
       // phase queries inside the protected creation try. One ping
       // moves that failure into the discard-and-retry-once path
       // below. Fresh clients just connected; no ping needed.
+      // ROLLBACK alone validates the socket (dead socket errors /
+      // times out here into discard-and-retry); a second SELECT 1
+      // probe was pure Hyperdrive quota waste per targeted request.
       if (leasedClient) await probeQuery(pgClient, "ROLLBACK");
-      if (leasedClient) await probeQuery(pgClient, "SELECT 1");
       store.targetedOnly = true;
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
@@ -5096,6 +5098,20 @@ function insertManySql(
   return { text: `INSERT INTO "${table}" (${cols}) VALUES ${groups.join(", ")}`, values };
 }
 
+/** Chunked multi-row insert: stay under Postgres' 65535-param cap. */
+async function execInsertMany(
+  client: Client,
+  table: string,
+  columns: string[],
+  rowsValues: unknown[][]
+): Promise<void> {
+  const perChunk = Math.max(1, Math.floor(10_000 / Math.max(1, columns.length)));
+  for (let i = 0; i < rowsValues.length; i += perChunk) {
+    const { text, values } = insertManySql(table, columns, rowsValues.slice(i, i + perChunk));
+    await execSql(client, text, values);
+  }
+}
+
 function updateSql(
   table: string,
   columns: string[],
@@ -8412,7 +8428,8 @@ async function persistStateDiff(
         "delivered_at",
         "created_at",
       ];
-      const { text, values } = insertManySql(
+      await execInsertMany(
+        c,
         "webhook_deliveries",
         cols,
         rows.map((r) => [
@@ -8427,7 +8444,6 @@ async function persistStateDiff(
           new Date().toISOString(),
         ])
       );
-      await execSql(c, text, values);
     },
     update: async (c, _b, r) => {
       const cols = [
@@ -8520,7 +8536,8 @@ async function persistStateDiff(
         "created_at",
         "processed_at",
       ];
-      const { text, values } = insertManySql(
+      await execInsertMany(
+        c,
         "outbox_events",
         cols,
         rows.map((r) => [
@@ -8540,7 +8557,6 @@ async function persistStateDiff(
           r.processed_at,
         ])
       );
-      await execSql(c, text, values);
     },
     update: async (c, _b, r) => {
       const cols = [
@@ -8751,7 +8767,8 @@ async function persistStateDiff(
         "changes",
         "created_at",
       ];
-      const { text, values } = insertManySql(
+      await execInsertMany(
+        c,
         "audit_logs",
         cols,
         rows.map((r) => [
@@ -8768,7 +8785,6 @@ async function persistStateDiff(
           r.created_at,
         ])
       );
-      await execSql(c, text, values);
     },
     update: immutableStub(),
     remove: immutableStub(),

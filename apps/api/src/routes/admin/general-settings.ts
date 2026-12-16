@@ -70,7 +70,7 @@ export function registerAdminGeneralSettingsRoutes(app: Hono<AppEnv>): void {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
     await assertStaffPermissionAudited(store, principal, "users.manage", requestId);
-    const row = await loadGeneralSettings(requireGeneralSettingsDb(store));
+    const row = await loadGeneralSettings(requireGeneralSettingsDb(store), env.HYPERDRIVE_NO_CACHE.connectionString);
     return jsonResponse(c, row ? { ...publicViewOf(row), favicon_content_type: row.faviconContentType, favicon_byte_size: row.faviconByteSize } : { ...DEFAULT_GENERAL_SETTINGS, favicon_content_type: null, favicon_byte_size: null });
   });
   app.put("/api/v1/admin/general-settings", async (c) => {

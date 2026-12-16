@@ -135,6 +135,23 @@ export const TARGETED_ONLY_ROUTES: TargetedRouteEntry[] = [
   { path: "/api/v1/admin/audit-logs" },
   { path: "/api/v1/admin/jobs" },
   { path: "/api/v1/admin/tracking/events" },
+  // Hyperdrive quota fix (2026-12-17): public meta reads use only
+  // drizzleDb targeted selects (general settings / auth config),
+  // never store.state — full-load store per favicon/config hit was
+  // pure waste. Auth middleware principal path is targeted-safe
+  // (findStaffPrincipalFast) as on the admin lists above.
+  { path: "/api/v1/general-config" },
+  { path: "/api/v1/favicon" },
+  { path: "/api/v1/auth-config" },
+  // Media reads + /me: direct-Drizzle/principal only, zero
+  // store.state reads in handlers (verified 2026-12-17). Media
+  // content is per-thumbnail — full load there was the worst
+  // per-request waste (~10+G SQL per image).
+  { path: "/api/v1/admin/me" },
+  { path: "/api/v1/admin/media" },
+  { path: "/api/v1/admin/media/folders" },
+  { path: "/api/v1/admin/media/:id" },
+  { path: "/api/v1/admin/media/:id/content" },
 ];
 
 function normalizePath(path: string): string {
