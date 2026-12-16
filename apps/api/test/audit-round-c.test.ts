@@ -205,8 +205,8 @@ describe("Round C production config guard", () => {
     assert.match(r.out, /REPLACE_WITH|HYPERDRIVE_CACHED|staging/i);
   });
   it("blocks missing or nested keep_vars (dashboard secrets wiped on deploy)", () => {
-    const missing = structuredClone(valid) as typeof valid & { keep_vars?: boolean };
-    delete missing.keep_vars;
+    const missing = structuredClone(valid) as typeof valid & { keep_vars: boolean | undefined };
+    missing.keep_vars = undefined;
     const r1 = runGuard(missing, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
     assert.equal(r1.ok, false);
     assert.match(r1.out, /keep_vars must be true/);
