@@ -5,6 +5,16 @@
   "compatibility_date": "2026-11-15",
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
+  // keep_vars is TOP-LEVEL ONLY in the Wrangler schema and
+  // applies to the Worker as a whole (all environments,
+  // incl. env.staging) — it must NOT be nested under env.*.
+  // Dashboard-set Worker variables/secrets (BETTER_AUTH_SECRET,
+  // ENCRYPTION_KEY_V1, LICENSE_VERIFIER_SECRET,
+  // CHECKOUT_TOKEN_SECRET, SETUP_TOKEN) live only in
+  // Cloudflare, never in this file: without keep_vars a
+  // wrangler deploy overrides dashboard variables and the
+  // Worker boots without them (prod health 500, 2026-12-16).
+  "keep_vars": true,
   "vars": {
     "APP_ENV": "production",
     "DEFAULT_TIMEZONE": "Asia/Dhaka",

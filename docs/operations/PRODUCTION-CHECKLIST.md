@@ -95,12 +95,20 @@ the SPA shell carries a robots meta tag, and `/robots.txt` serves
       redeploy. Zero code change. Update OAuth provider callback
       registrations and Settings → General public base URL if set.
 
-## 5. Worker secrets (Cloudflare dashboard, production Worker)
+## 5. Worker secrets (GitHub production environment — source of truth)
 
-Set fresh production values, never copied from staging, never committed:
+Boss decision 2026-12-16: Worker secrets live in the GitHub
+`production` environment, never typed into the Cloudflare dashboard
+(dashboard entries can be wiped by a deploy). Deploy Production syncs
+them to the Worker after `wrangler deploy` via
+`scripts/sync-worker-secrets.mjs` (`wrangler secret bulk` stdin;
+values never printed; missing/invalid fails the deploy).
+`BETTER_AUTH_URL`/`TRUSTED_ORIGINS` are not secrets and not synced —
+they derive from `CANONICAL_HOST` (§4). Set fresh production values,
+never copied from staging, never committed:
 
 - [ ] `BETTER_AUTH_SECRET` (≥32 chars)
-- [ ] `ENCRYPTION_KEY_V1`
+- [ ] `ENCRYPTION_KEY_V1` (base64, exactly 32 bytes; back up in password manager before first deploy)
 - [ ] `LICENSE_VERIFIER_SECRET` (≥32 chars)
 - [ ] `CHECKOUT_TOKEN_SECRET` (≥32 chars)
 - [ ] `SETUP_TOKEN` (≥32 chars; gates first-admin bootstrap, unset = disabled)
@@ -125,6 +133,9 @@ Secrets:
 - [ ] `DIRECT_DATABASE_URL` (session pooler, above)
 - [ ] `CLOUDFLARE_API_TOKEN` (Workers + R2 edit on production bucket)
 - [ ] `CLOUDFLARE_ACCOUNT_ID`
+- [ ] Worker secrets from §5 (same names): `ENCRYPTION_KEY_V1`,
+      `BETTER_AUTH_SECRET`, `LICENSE_VERIFIER_SECRET`,
+      `CHECKOUT_TOKEN_SECRET`, `SETUP_TOKEN`
 - [ ] Optional: `BACKUP_ENCRYPTION_PASSWORD`
 
 Variables:
@@ -186,7 +197,7 @@ connection role, do not disable RLS.
       workers.dev), and that `/robots.txt` disallows all +
       responses carry
       `X-Robots-Tag: noindex`.
-- [ ] Remove `SETUP_TOKEN` Worker secret after bootstrap.
+- [ ] Remove `SETUP_TOKEN` from GitHub production environment + Worker after bootstrap (next deploy re-syncs whatever GitHub holds).
 - [ ] Enable backup encryption (Settings → Backups, set password;
       store it outside the Worker) before real data accumulates.
 - [ ] Take a backup; test restore on a non-production database.

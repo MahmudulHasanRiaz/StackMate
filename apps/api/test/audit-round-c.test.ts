@@ -181,6 +181,7 @@ describe("Round C production config guard", () => {
   // (Boss 2026-12-09, no hardcoded domain). URL vars derive from
   // CANONICAL_HOST, so the fixture does not set them at all.
   const valid = {
+    keep_vars: true,
     vars: {
       CANONICAL_HOST: "app.example.com",
       REDIRECT_HOSTS: "short.example.com",
@@ -202,6 +203,18 @@ describe("Round C production config guard", () => {
     const r = runGuard(bad, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "stackmate-private-assets" });
     assert.equal(r.ok, false);
     assert.match(r.out, /REPLACE_WITH|HYPERDRIVE_CACHED|staging/i);
+  });
+  it("blocks missing or nested keep_vars (dashboard secrets wiped on deploy)", () => {
+    const missing = structuredClone(valid) as Omit<typeof valid, "keep_vars"> & { keep_vars: boolean | undefined };
+    missing.keep_vars = undefined;
+    const r1 = runGuard(missing, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
+    assert.equal(r1.ok, false);
+    assert.match(r1.out, /keep_vars must be true/);
+    const nested = structuredClone(valid) as typeof valid & { env: { staging: Record<string, unknown> } };
+    nested.env.staging.keep_vars = true;
+    const r2 = runGuard(nested, { STACKMATE_API_URL: "https://app.example.com", BACKUP_R2_BUCKET: "prod-bucket" });
+    assert.equal(r2.ok, false);
+    assert.match(r2.out, /top-level only/);
   });
   it("blocks inconsistent domain config (any domain, shape only)", () => {
     const bad = structuredClone(valid) as typeof valid & { vars: Record<string, string> };
