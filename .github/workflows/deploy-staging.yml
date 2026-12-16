@@ -147,6 +147,7 @@ jobs:
         env:
           GUARD_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
           GUARD_LABEL: STAGING_DIRECT_DATABASE_URL
+          GUARD_EXPECTED_REF: wputqrlpwwxoiunnwves
         run: node scripts/migration-url-guard.mjs --require-supabase
 
       - name: Verify migration journal and SQL checksums
@@ -160,6 +161,7 @@ jobs:
         # backup bucket; BACKUP_ENCRYPTION_PASSWORD is optional.
         env:
           DATABASE_MIGRATION_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+          EXPECTED_SUPABASE_REF: wputqrlpwwxoiunnwves
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
@@ -172,6 +174,7 @@ jobs:
         # then DATABASE_URL. No destructive down-migrations exist.
         env:
           DATABASE_MIGRATION_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+          EXPECTED_SUPABASE_REF: wputqrlpwwxoiunnwves
         run: pnpm run db:migrate:deploy
 
   deploy-api-staging:

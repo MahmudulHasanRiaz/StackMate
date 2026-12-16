@@ -76,7 +76,7 @@ if (!connectionString) {
 // wrong database. Supabase direct (db.<ref>.supabase.co:5432) and
 // session pooler (*.pooler.supabase.com:5432, IPv4 for CI) are
 // both accepted. The connection string itself is never printed.
-const guardError = checkMigrationUrl(connectionString);
+const guardError = checkMigrationUrl(connectionString, { expectedRef: process.env.EXPECTED_SUPABASE_REF });
 if (guardError) {
   console.error(guardError);
   process.exit(1);
@@ -122,6 +122,21 @@ let connected = false;
 try {
   await client.connect();
   connected = true;
+  // Pin schema + log target identity (refs/names only, no secret):
+  // journal + app tables live in public; an inherited search_path
+  // must never split journal from tables.
+  await client.query(`SET search_path TO public, pg_temp`);
+  const identity = await client.query(
+    `SELECT current_database() AS db, current_user AS usr,
+            current_setting('search_path') AS sp,
+            (SELECT count(*)::int FROM information_schema.tables
+              WHERE table_schema = 'public' AND table_type = 'BASE TABLE') AS public_tables,
+            to_regclass('public.users') IS NOT NULL AS has_users`
+  );
+  const idr = identity.rows[0];
+  console.log(
+    `Migration target: database=${idr.db} user=${idr.usr} search_path=${idr.sp} public_tables=${idr.public_tables} public.users=${idr.has_users ? "present" : "absent"}`
+  );
   await client.query(`SET lock_timeout = ${lockTimeoutMs}`);
   await client.query(`SET statement_timeout = ${statementTimeoutMs}`);
   const lockRes = await client.query(`SELECT pg_try_advisory_lock(${ADVISORY_LOCK_ID}) AS acquired`);
@@ -130,7 +145,7 @@ try {
   }
 
   await client.query(`
-    CREATE TABLE IF NOT EXISTS "__stackmate_migrations" (
+    CREATE TABLE IF NOT EXISTS public."__stackmate_migrations" (
       "id" serial PRIMARY KEY,
       "tag" varchar(160) NOT NULL UNIQUE,
       "checksum" varchar(64) NOT NULL,
@@ -138,7 +153,7 @@ try {
     );
   `);
 
-  const appliedRes = await client.query(`SELECT "tag", "checksum" FROM "__stackmate_migrations" ORDER BY "id" ASC`);
+  const appliedRes = await client.query(`SELECT "tag", "checksum" FROM public."__stackmate_migrations" ORDER BY "id" ASC`);
   const appliedMap = new Map(appliedRes.rows.map((r) => [r.tag, r.checksum]));
 
   // Append-only vs the live DB (M9): an applied tag missing from the
@@ -195,7 +210,7 @@ try {
         try {
           await client.query(m.sql);
           await client.query(
-            `INSERT INTO "__stackmate_migrations" ("tag", "checksum") VALUES ($1, $2)`,
+            `INSERT INTO public."__stackmate_migrations" ("tag", "checksum") VALUES ($1, $2)`,
             [m.tag, m.checksum]
           );
           await client.query("COMMIT");
@@ -237,6 +252,25 @@ try {
     console.log(`Successfully applied migration: ${m.tag}`);
   }
 
+  // Post-migrate proof on THIS connection: journal complete and
+  // core app table present in public. Catches wrong-DB/schema
+  // splits that "already applied" alone cannot.
+  const post = await client.query(
+    `SELECT (SELECT count(*)::int FROM public."__stackmate_migrations") AS journal,
+            (SELECT count(*)::int FROM information_schema.tables
+              WHERE table_schema = 'public' AND table_type = 'BASE TABLE') AS public_tables,
+            to_regclass('public.users') IS NOT NULL AS has_users`
+  );
+  const pr = post.rows[0];
+  console.log(
+    `Post-migrate check: journal=${pr.journal}/${migrations.length} public_tables=${pr.public_tables} public.users=${pr.has_users ? "present" : "MISSING"}`
+  );
+  if (pr.journal !== migrations.length || !pr.has_users || pr.public_tables < 10) {
+    throw new Error(
+      "Post-migrate check failed: journal incomplete or public.users missing on the migration target. " +
+      "The migration URL and the Worker/Hyperdrive database may not be the same project."
+    );
+  }
   console.log("All pending database migrations applied successfully.");
 } finally {
   if (connected) {
