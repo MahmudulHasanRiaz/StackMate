@@ -39,6 +39,7 @@ const connectionString =
   process.env.DATABASE_MIGRATION_URL || process.env.DATABASE_URL;
 const guardError = checkMigrationUrl(connectionString, {
   label: "DATABASE_MIGRATION_URL/DATABASE_URL (pre-deploy backup)",
+  expectedRef: process.env.EXPECTED_SUPABASE_REF,
 });
 if (guardError) {
   console.error(guardError);
