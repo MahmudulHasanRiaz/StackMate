@@ -58,12 +58,15 @@ export interface MediaAssetView {
   thumb_small_url: string | null;
 }
 
+export type MediaSort = "newest" | "oldest" | "name" | "size";
+
 export interface MediaListQuery {
   q?: string;
   kind?: MediaLibraryKind;
   folder?: string;
   /** Comma-separated exact MIME types (server-side filter — used by the MediaPicker to respect each upload spot's accepted types). */
   mime?: string;
+  sort?: MediaSort;
   limit?: number;
   offset?: number;
 }

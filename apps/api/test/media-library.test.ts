@@ -358,6 +358,26 @@ describe.skipIf(!DATABASE_URL)("media library — upload, search, drivers", () =
     assert.equal(badMime.status, 422, JSON.stringify(badMime.body));
   });
 
+  it("sort runs server-side; folder= is root-only, omitted folder is all", async () => {
+    const byName = await authed("/api/v1/admin/media?sort=name&limit=100");
+    assert.equal(byName.status, 200, JSON.stringify(byName.body));
+    const names = itemsOf(byName).map((i: any) => i.original_filename as string);
+    assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
+
+    const bySize = await authed("/api/v1/admin/media?sort=size&limit=100");
+    const sizes = itemsOf(bySize).map((i: any) => i.byte_size as number);
+    assert.deepEqual(sizes, [...sizes].sort((a, b) => b - a));
+
+    const badSort = await authed("/api/v1/admin/media?sort=bogus");
+    assert.equal(badSort.status, 422, JSON.stringify(badSort.body));
+
+    // Picker regression (2026-12-17): "All folders" must omit the
+    // folder param; folder= (empty) is root-only and hides folder files.
+    const rootOnly = await authed("/api/v1/admin/media?folder=&limit=100");
+    assert.ok(itemsOf(rootOnly).every((i: any) => i.folder === ""));
+    assert.ok(dataOf(rootOnly).total < 57);
+  });
+
   it("folders list contains the probe folder; unfiltered list totals 57", async () => {
     const folders = await authed("/api/v1/admin/media/folders");
     assert.equal(folders.status, 200, JSON.stringify(folders.body));

@@ -332,6 +332,8 @@ function GeneralSettingsForm({ initial }: { initial: GeneralSettingsView }) {
         onSelect={(asset) => void handleLibraryPick(asset)}
         kinds={["image"]}
         mimes={["image/png", "image/svg+xml"]}
+        maxBytes={256 * 1024}
+        acceptNote="PNG or SVG, up to 256 KB"
         title="Choose favicon from media library"
       />
     </div>

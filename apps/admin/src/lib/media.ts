@@ -19,10 +19,11 @@ import type {
   MediaAssetView,
   MediaLibraryKind,
   MediaListResponse,
+  MediaSort,
   StorageSettingsView,
 } from "../../../../packages/contracts/src/index.ts";
 
-export type { MediaAssetView, MediaLibraryKind, MediaListResponse, StorageSettingsView };
+export type { MediaAssetView, MediaLibraryKind, MediaListResponse, MediaSort, StorageSettingsView };
 
 export const MEDIA_KINDS: readonly MediaLibraryKind[] = [
   "image",
@@ -79,7 +80,9 @@ export interface MediaListParams {
   // `exactOptionalPropertyTypes`, and callers pass `x || undefined`.
   q?: string | undefined;
   kind?: MediaLibraryKind | undefined;
+  /** undefined = ALL folders (param omitted); "" = root folder only. */
   folder?: string | undefined;
+  sort?: MediaSort | undefined;
   /** Exact MIME types to include (server-side filter). */
   mimes?: string[] | undefined;
   limit?: number;
@@ -91,6 +94,7 @@ export async function fetchMediaList(params: MediaListParams): Promise<MediaList
   if (params.q) search.set("q", params.q);
   if (params.kind) search.set("kind", params.kind);
   if (params.folder !== undefined) search.set("folder", params.folder);
+  if (params.sort) search.set("sort", params.sort);
   if (params.mimes && params.mimes.length > 0) search.set("mime", params.mimes.join(","));
   if (params.limit !== undefined) search.set("limit", String(params.limit));
   if (params.offset !== undefined) search.set("offset", String(params.offset));

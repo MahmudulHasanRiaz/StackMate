@@ -86,6 +86,12 @@ export function registerAdminMediaRoutes(app: Hono<AppEnv>): void {
       mimes: url.searchParams.get("mime")
         ? url.searchParams.get("mime")!.split(",")
         : undefined,
+      sort: (url.searchParams.get("sort") ?? undefined) as
+        | "newest"
+        | "oldest"
+        | "name"
+        | "size"
+        | undefined,
       limit: url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined,
       offset: url.searchParams.get("offset")
         ? Number(url.searchParams.get("offset"))
