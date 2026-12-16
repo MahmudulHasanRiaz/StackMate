@@ -25,11 +25,11 @@ const validEnv = () => ({
 describe("collectWorkerSecrets", () => {
   it("production: returns all five when present and valid", () => {
     const secrets = collectWorkerSecrets(validEnv(), { required: true });
-    expect(Object.keys(secrets).sort()).toEqual([...WORKER_SECRET_NAMES].sort());
+    expect(Object.keys(secrets ?? {}).sort()).toEqual([...WORKER_SECRET_NAMES].sort());
   });
 
   it("production: missing secret throws naming only the missing names", () => {
-    const env = validEnv();
+    const env: Record<string, string | undefined> = validEnv();
     delete env.SETUP_TOKEN;
     expect(() => collectWorkerSecrets(env, { required: true })).toThrow(/SETUP_TOKEN/);
   });
