@@ -42,6 +42,7 @@ import {
   resolveRequestEnv,
   trackBetterAuthFallbackClient,
 } from "./shared.ts";
+import { PG_SESSION_OPTIONS } from "../platform/db/tx-guard.ts";
 
 /**
  * Build the Better Auth instance for one request from the request's
@@ -78,6 +79,8 @@ export async function buildBetterAuth(env: StackMateBindings, store: StackMateDa
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const client = new Client({
     connectionString: env.HYPERDRIVE_NO_CACHE.connectionString,
+    connectionTimeoutMillis: 10_000,
+    options: PG_SESSION_OPTIONS,
   });
   // C-10: track the fallback client so the request's finally ends it
   // (see `closeBetterAuthFallbackClients` in `middleware/shared.ts`).

@@ -20,6 +20,7 @@
  *    pinned `HYPERDRIVE_NO_CACHE` connection.
  */
 import type { StackMateBindings, WorkerExecutionContext } from "../../env.ts";
+import { beginGuardedTransaction, PG_SESSION_OPTIONS } from "./tx-guard.ts";
 
 export type QueryConsistencyMode = "strong_no_cache" | "cached_read_only";
 
@@ -48,6 +49,7 @@ export const defaultNodePostgresClientFactory: SqlClientFactory = async (
   return new Client({
     connectionString,
     connectionTimeoutMillis: 10_000,
+    options: PG_SESSION_OPTIONS,
   }) as unknown as SqlDriverClient;
 };
 
@@ -152,7 +154,7 @@ export function createRequestHyperdriveSession(
     const txClient = await openClient(env.HYPERDRIVE_NO_CACHE.connectionString);
     inTransaction = true;
     try {
-      await txClient.query("BEGIN");
+      await beginGuardedTransaction(txClient);
       const result = await fn(txClient);
       await txClient.query("COMMIT");
       return result;

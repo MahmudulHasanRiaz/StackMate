@@ -381,6 +381,10 @@ export async function dumpDatabase(
   let schema: Awaited<ReturnType<typeof loadSchema>>;
   let schemaVersion: string | null = null;
   await db.execute(sql.raw("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"));
+  // Tx leak guard with backup headroom: R2 writes happen between
+  // batches inside this snapshot tx, so idle bound is 5m not 30s;
+  // statement bound off for large table scans.
+  await db.execute(sql.raw("SET LOCAL idle_in_transaction_session_timeout = '300s'; SET LOCAL statement_timeout = '0'"));
   try {
   const migrationInfo = await loadMigrationInfo(db);
   schemaVersion = migrationInfo.schemaVersion;
@@ -914,6 +918,7 @@ export async function restoreDatabase(
   validateManifestDdl(manifest);
   await db.execute(sql.raw("BEGIN"));
   try {
+    await db.execute(sql.raw("SET LOCAL idle_in_transaction_session_timeout = '300s'; SET LOCAL statement_timeout = '0'; SET LOCAL lock_timeout = '60s'"));
     for (const ext of manifest.extensions ?? []) {
       if (!IDENT_RE.test(ext)) continue;
       await db.execute(sql.raw(`CREATE EXTENSION IF NOT EXISTS ${quoteIdent(ext)}`));

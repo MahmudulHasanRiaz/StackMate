@@ -176,6 +176,10 @@ import {
   tryAcquireCachedClient,
 } from "./connection-cache.ts";
 import {
+  beginGuardedTransaction,
+  PG_SESSION_OPTIONS,
+} from "./tx-guard.ts";
+import {
   StackMateDataStore,
   type AuditLogRecord,
   type CustomerAddressRecord,
@@ -899,6 +903,9 @@ export class DrizzleStore extends StackMateDataStore {
    * close() instead of ending it when the slot is free.
    */
   private leasedConnection = false;
+  /** Tx leak guard (2026-12-16): open guarded tx count + poison flag. close() ends, never parks/releases, a client with either set. */
+  private openTransactions = 0;
+  private clientPoisoned = false;
   private cacheConnectionString: string | null = null;
   /**
    * OD-04: lazily-acquired client for the HYPERDRIVE_CACHED binding,
@@ -983,6 +990,7 @@ export class DrizzleStore extends StackMateDataStore {
     const first = new Client({
       connectionString,
       connectionTimeoutMillis: 10_000,
+      options: PG_SESSION_OPTIONS,
     });
     try {
       await first.connect();
@@ -994,6 +1002,7 @@ export class DrizzleStore extends StackMateDataStore {
     const retry = new Client({
       connectionString,
       connectionTimeoutMillis: 10_000,
+      options: PG_SESSION_OPTIONS,
     });
     try {
       await retry.connect();
@@ -1041,6 +1050,9 @@ export class DrizzleStore extends StackMateDataStore {
     store.leasedConnection = leasedClient !== null;
     store.cacheConnectionString = opts.connectionString;
     try {
+      // Tx leak guard: clear any transaction inherited from a
+      // previous lease (harmless no-op when none is open).
+      if (leasedClient) await pgClient.query("ROLLBACK");
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
         pgClient
@@ -1139,6 +1151,7 @@ export class DrizzleStore extends StackMateDataStore {
       // phase queries inside the protected creation try. One ping
       // moves that failure into the discard-and-retry-once path
       // below. Fresh clients just connected; no ping needed.
+      if (leasedClient) await pgClient.query("ROLLBACK");
       if (leasedClient) await pgClient.query("SELECT 1");
       store.targetedOnly = true;
       store.capabilities = await detectCapabilitiesCached(
@@ -1349,7 +1362,7 @@ export class DrizzleStore extends StackMateDataStore {
         return;
       }
     }
-    await client.query("BEGIN");
+    await beginGuardedTransaction(client);
     try {
       await client.query("SELECT pg_advisory_xact_lock($1)", [WRITER_ADVISORY_LOCK_KEY]);
       const activeRows = await queryRows(
@@ -1686,7 +1699,7 @@ export class DrizzleStore extends StackMateDataStore {
     let nextKeyId = "";
     let material: Ed25519KeyMaterial | null = null;
     try {
-      await client.query("BEGIN");
+      await beginGuardedTransaction(client);
       try {
         await client.query("SELECT pg_advisory_xact_lock($1)", [WRITER_ADVISORY_LOCK_KEY]);
         const activeRows = await queryRows(
@@ -1810,7 +1823,7 @@ export class DrizzleStore extends StackMateDataStore {
     const client = this.pgClient;
     const release = await this.acquireStoreLock();
     try {
-      await client.query("BEGIN");
+      await beginGuardedTransaction(client);
       try {
         await client.query("SELECT pg_advisory_xact_lock($1)", [WRITER_ADVISORY_LOCK_KEY]);
         const rows = await queryRows(
@@ -2934,8 +2947,9 @@ export class DrizzleStore extends StackMateDataStore {
     let before: DatabaseState | null = null;
     try {
       this.queryMetrics.uncachedQueries += 1;
-      await client.query("BEGIN");
+      await beginGuardedTransaction(client);
       begun = true;
+      this.openTransactions += 1;
       await client.query("SELECT pg_advisory_xact_lock($1)", [WRITER_ADVISORY_LOCK_KEY]);
       await this.loadStateInternal(client);
       before = JSON.parse(JSON.stringify(this.state)) as DatabaseState;
@@ -2943,11 +2957,18 @@ export class DrizzleStore extends StackMateDataStore {
       await persistStateDiff(client, this.capabilities, before, this.state);
       await client.query("COMMIT");
       begun = false;
+      this.openTransactions -= 1;
       this.queryMetrics.transactionsCommitted += 1;
       return result;
     } catch (error) {
       if (begun) {
-        await client.query("ROLLBACK").catch(() => {});
+        try {
+          await client.query("ROLLBACK");
+          this.openTransactions -= 1;
+        } catch {
+          // Tx state unknown: never return this client to the cache.
+          this.clientPoisoned = true;
+        }
         this.queryMetrics.transactionsRolledBack += 1;
       }
       if (before !== null) {
@@ -3007,6 +3028,29 @@ export class DrizzleStore extends StackMateDataStore {
       } else {
         await cached.end().catch(() => {});
       }
+    }
+    // Tx leak guard: clear ANY open transaction on this client —
+    // including raw/Better Auth/Drizzle txs this store did not open
+    // itself — before it can re-enter the cache. ROLLBACK with no
+    // open tx is a harmless no-op. Failure = poisoned (below).
+    if (!this.clientPoisoned) {
+      try {
+        await this.pgClient.query("ROLLBACK");
+        this.openTransactions = 0;
+      } catch {
+        this.clientPoisoned = true;
+      }
+    }
+    if (this.clientPoisoned || this.openTransactions > 0) {
+      // Tx leak guard: a client with an open/unknown transaction
+      // must never re-enter the cache (2026-12-16 incident).
+      if (this.leasedConnection) {
+        this.leasedConnection = false;
+        discardCachedClient(this.pgClient);
+      } else {
+        await this.pgClient.end().catch(() => {});
+      }
+      return;
     }
     if (this.leasedConnection) {
       this.leasedConnection = false;

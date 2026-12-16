@@ -215,6 +215,8 @@ describe("StackMate End-to-End Domain, Security, Concurrency & Hyperdrive Test S
       .map((q) => q.sql);
     assert.deepEqual(txSqls, [
       "BEGIN",
+      // Tx leak guard (2026-12-16): LOCAL timeouts after BEGIN.
+      "SET LOCAL idle_in_transaction_session_timeout = '30000ms'; SET LOCAL lock_timeout = '15000ms'; SET LOCAL statement_timeout = '60000ms'",
       "SELECT * FROM payment_submissions WHERE id = $1 FOR UPDATE",
       "ROLLBACK",
     ]);
