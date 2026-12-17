@@ -37,7 +37,7 @@ export type EntitlementDraftValues = Record<string, string>;
 
 export interface SnapshotItemLike {
   feature_key_snapshot: string;
-  entitlement_value: unknown;
+  entitlement_value?: unknown;
 }
 
 /** Prefill the editor from a stored snapshot item value. */
