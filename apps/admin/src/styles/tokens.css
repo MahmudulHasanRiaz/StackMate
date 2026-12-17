@@ -713,7 +713,7 @@ a:hover {
    labels. (The settings rail already had its own pinned-open show
    rules — see the Settings shell section — and its @starting-style
    entries below.) */
-@media (min-width: 1281px) {
+@media (min-width: 901px) {
   .sm-shell[data-nav-collapsed="false"] .sm-nav-btn .sm-nav-label,
   .sm-shell[data-nav-collapsed="false"] .sm-nav-collapse-btn .sm-nav-label {
     display: inline;
@@ -3671,16 +3671,22 @@ a:hover {
 /* Responsive — spec §5.5: rail 900–1280, drawer <900, condense ≤640   */
 /* ------------------------------------------------------------------ */
 @media (max-width: 1280px) and (min-width: 901px) {
-  .sm-shell {
+  /* Rail at this width ONLY when collapsed (default or pinned).
+     A pinned-expanded sidebar (data-nav-collapsed="false") stays
+     expanded here — manual toggle beats the breakpoint (owner bug
+     2026-12-17: sidebar auto-collapsed and could not be kept
+     expanded; the bottom Collapse-menu row also rendered its label
+     clipped inside the forced rail). */
+  .sm-shell[data-nav-collapsed="true"] {
     grid-template-columns: var(--sm-sidebar-rail-width) 1fr;
   }
   /* Same layout-expansion peek as the ≥901px block: the column grows,
      the canvas shifts aside, nothing is overlaid. */
-  .sm-shell:has(.sm-sidebar:not(.sm-peek-off):hover),
-  .sm-shell:has(.sm-sidebar:not(.sm-peek-off) :focus-visible) {
+  .sm-shell[data-nav-collapsed="true"]:has(.sm-sidebar:not(.sm-peek-off):hover),
+  .sm-shell[data-nav-collapsed="true"]:has(.sm-sidebar:not(.sm-peek-off) :focus-visible) {
     grid-template-columns: var(--sm-sidebar-width) 1fr;
   }
-  .sm-shell .sm-nav-btn {
+  .sm-shell[data-nav-collapsed="true"] .sm-nav-btn {
     /* Icon glide (PLAN §35): same padding-left centering as the
        ≥901px rail — 16px left pad centers the 16px icon (x 24). */
     justify-content: flex-start;
@@ -3695,12 +3701,12 @@ a:hover {
      [data-sidebar="rail"] rules were deleted (audit L-16 — the JSX
      never sets data-sidebar="rail"), so this block is what hides them
      at this width; do not remove these two rules. */
-  .sm-shell .sm-nav-btn .sm-nav-label {
+  .sm-shell[data-nav-collapsed="true"] .sm-nav-btn .sm-nav-label {
     display: none;
     opacity: 0;
   }
-  .sm-shell .sm-nav-group-label,
-  .sm-shell .sm-sidebar-brand .sm-brand-name {
+  .sm-shell[data-nav-collapsed="true"] .sm-nav-group-label,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar-brand .sm-brand-name {
     visibility: hidden;
     opacity: 0;
   }
@@ -3708,31 +3714,31 @@ a:hover {
      whatever the persisted state is, so the peek is scoped to the
      media query, not to data-nav-collapsed. Keyboard peek is
      :has(:focus-visible), not :focus-within — see the ≥901px block. */
-  .sm-shell .sm-sidebar:not(.sm-peek-off):hover .sm-nav-btn,
-  .sm-shell .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-btn {
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):hover .sm-nav-btn,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-btn {
     justify-content: flex-start;
     padding: 0 var(--sm-space-2-5);
   }
-  .sm-shell .sm-sidebar:not(.sm-peek-off):hover .sm-nav-btn .sm-nav-label,
-  .sm-shell .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-btn .sm-nav-label,
-  .sm-shell .sm-sidebar:not(.sm-peek-off):hover .sm-sidebar-brand .sm-brand-name,
-  .sm-shell .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-sidebar-brand .sm-brand-name {
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):hover .sm-nav-btn .sm-nav-label,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-btn .sm-nav-label,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):hover .sm-sidebar-brand .sm-brand-name,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-sidebar-brand .sm-brand-name {
     display: inline;
     visibility: visible;
     opacity: 1;
   }
-  .sm-shell .sm-sidebar:not(.sm-peek-off):hover .sm-nav-group-label,
-  .sm-shell .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-group-label {
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):hover .sm-nav-group-label,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-group-label {
     visibility: visible;
     opacity: 1;
   }
-  .sm-shell .sm-sidebar:not(.sm-peek-off):hover .sm-nav-collapse-btn,
-  .sm-shell .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-collapse-btn {
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):hover .sm-nav-collapse-btn,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-collapse-btn {
     justify-content: flex-start;
     padding: 0 var(--sm-space-2-5);
   }
-  .sm-shell .sm-sidebar:not(.sm-peek-off):hover .sm-nav-collapse-btn .sm-nav-label,
-  .sm-shell .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-collapse-btn .sm-nav-label {
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):hover .sm-nav-collapse-btn .sm-nav-label,
+  .sm-shell[data-nav-collapsed="true"] .sm-sidebar:not(.sm-peek-off):has(:focus-visible) .sm-nav-collapse-btn .sm-nav-label {
     display: inline;
     opacity: 1;
   }
