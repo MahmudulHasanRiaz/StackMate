@@ -44,6 +44,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Package } from "lucide-react";
 import { apiRequest, rawApiRequest, ApiClientError, resendVerificationEmail } from "../lib/api-client";
 import { useGeneralConfig } from "../lib/general-config";
+import { BrandMark } from "./brand-mark";
 import { recordSessionStart } from "../lib/session";
 import { Alert, Button, Field, Input, Skeleton } from "./primitives";
 import type { StaffPrincipalDto } from "./shell";
@@ -360,9 +361,7 @@ export function AuthScreen({
     <main className="sm-auth">
       <section className="sm-auth-card" aria-labelledby="auth-heading">
         <div className="sm-auth-brand">
-          <span className="sm-brand-mark">
-            <Package size={20} strokeWidth={2} />
-          </span>
+          <BrandMark />
           <span className="sm-brand-name">{appName}</span>
         </div>
         <h1 id="auth-heading" className="sm-auth-heading">

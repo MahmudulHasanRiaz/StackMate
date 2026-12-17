@@ -70,8 +70,8 @@ const HONO_APP_SPECIFIER = "../src/hono-app.ts";
  * (see the integration note in the migration plan §4). Any future
  * change to these numbers must be a deliberate, reviewed API change.
  */
-const BASELINE_PATHS = 195;
-const BASELINE_OPERATIONS = 247;
+const BASELINE_PATHS = 198;
+const BASELINE_OPERATIONS = 250;
 
 /**
  * The ONE allowed extra Hono route: the additive GraphQL endpoint
@@ -79,7 +79,7 @@ const BASELINE_OPERATIONS = 247;
  * OpenAPI (OpenAPI documents REST only), so it is allow-listed here
  * instead of counted as drift.
  */
-const ALLOWED_EXTRA_ROUTES = new Set(["POST /api/v1/graphql"]);
+const ALLOWED_EXTRA_ROUTES = new Set(["POST /api/v1/graphql", "GET /manifest.webmanifest"]);
 
 const HTTP_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE"];
 
@@ -245,7 +245,7 @@ beforeAll(async () => {
 });
 
 describe("Hono route conformance (OpenAPI gate, migration plan §4)", () => {
-  it("OpenAPI baseline is intact: 195 paths / 247 operations", () => {
+  it("OpenAPI baseline is intact: 198 paths / 250 operations", () => {
     const paths = Object.keys(openApi.paths).length;
     const operations = Object.values(openApi.paths).reduce(
       (n, ops) => n + Object.keys(ops).length,

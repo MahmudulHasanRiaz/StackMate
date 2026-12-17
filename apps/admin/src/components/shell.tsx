@@ -38,6 +38,7 @@ import {
   type ReactNode,
 } from "react";
 import { useGeneralConfig } from "../lib/general-config";
+import { BrandMark } from "./brand-mark";
 import { sessionExpiryLabel } from "../lib/session";
 import type {
   GlobalSearchGroup,
@@ -532,9 +533,7 @@ function MainNav({
       }}
     >
       <div className="sm-sidebar-brand">
-        <span className="sm-brand-mark">
-          <Package size={20} strokeWidth={2} />
-        </span>
+        <BrandMark />
         <span className="sm-brand-name">{generalConfig?.app_name ?? "StackMate"}</span>
       </div>
       <nav className="sm-flex-1">
@@ -1556,9 +1555,7 @@ function TopbarBrand() {
   const { data: generalConfig } = useGeneralConfig();
   return (
     <div className="sm-topbar-brand">
-      <span className="sm-brand-mark">
-        <Package size={20} strokeWidth={2} />
-      </span>
+      <BrandMark />
       <span className="sm-brand-name">{generalConfig?.app_name ?? "StackMate"}</span>
     </div>
   );

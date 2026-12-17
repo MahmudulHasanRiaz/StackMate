@@ -253,6 +253,13 @@
       "when": 1795621815000,
       "tag": "0035_general_settings_public_base_url",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "8",
+      "when": 1795621816000,
+      "tag": "0036_general_settings_brand_logo",
+      "breakpoints": true
     }
   ]
 }

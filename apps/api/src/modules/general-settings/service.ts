@@ -36,6 +36,9 @@ export const DEFAULT_GENERAL_SETTINGS = {
   support_email: "",
   public_base_url: "",
   favicon_url: null as string | null,
+  logo_url: null as string | null,
+  logo_dark_url: null as string | null,
+  brand_color: "",
 } as const;
 
 export interface GeneralSettingsView {
@@ -49,9 +52,20 @@ export interface GeneralSettingsView {
   favicon_url: string | null;
   favicon_content_type: string | null;
   favicon_byte_size: number | null;
+  logo_url: string | null;
+  logo_content_type: string | null;
+  logo_byte_size: number | null;
+  logo_dark_url: string | null;
+  logo_dark_content_type: string | null;
+  logo_dark_byte_size: number | null;
+  brand_color: string;
 }
 
 export const MAX_FAVICON_BYTES = 256 * 1024; // 256 KB
+export const MAX_LOGO_BYTES = 1024 * 1024; // 1 MB
+export const ALLOWED_LOGO_MIME_TYPES = new Set([
+  "image/png", "image/jpeg", "image/webp", "image/svg+xml",
+]);
 
 export const ALLOWED_FAVICON_MIME_TYPES = new Set([
   "image/png",
@@ -72,6 +86,13 @@ function viewOf(row: typeof generalSettings.$inferSelect): GeneralSettingsView {
     favicon_url: row.faviconObjectKey ? "/api/v1/favicon" : null,
     favicon_content_type: row.faviconContentType,
     favicon_byte_size: row.faviconByteSize,
+    logo_url: row.logoObjectKey ? "/api/v1/logo" : null,
+    logo_content_type: row.logoContentType,
+    logo_byte_size: row.logoByteSize,
+    logo_dark_url: row.logoDarkObjectKey ? "/api/v1/logo-dark" : null,
+    logo_dark_content_type: row.logoDarkContentType,
+    logo_dark_byte_size: row.logoDarkByteSize,
+    brand_color: row.brandColor ?? "",
   };
 }
 
@@ -82,6 +103,9 @@ export function publicViewOf(row: typeof generalSettings.$inferSelect | null): {
   app_description: string;
   support_email: string;
   favicon_url: string | null;
+  logo_url: string | null;
+  logo_dark_url: string | null;
+  brand_color: string;
 } {
   if (!row) {
     const { public_base_url: _adminOnly, ...rest } = DEFAULT_GENERAL_SETTINGS;
@@ -94,6 +118,9 @@ export function publicViewOf(row: typeof generalSettings.$inferSelect | null): {
     app_description: v.app_description,
     support_email: v.support_email,
     favicon_url: v.favicon_url,
+    logo_url: v.logo_url,
+    logo_dark_url: v.logo_dark_url,
+    brand_color: v.brand_color,
   };
 }
 
@@ -149,6 +176,9 @@ export interface SaveGeneralSettingsInput {
   public_base_url?: string;
   /** When true, the stored favicon is removed (object key cleared). */
   clear_favicon?: boolean;
+  clear_logo?: boolean;
+  clear_logo_dark?: boolean;
+  brand_color?: string;
 }
 
 function validateGeneralSettingsInput(input: SaveGeneralSettingsInput): void {
@@ -202,6 +232,12 @@ function validateGeneralSettingsInput(input: SaveGeneralSettingsInput): void {
           422
         );
       }
+    }
+  }
+  if (input.brand_color !== undefined) {
+    const c = input.brand_color.trim();
+    if (c !== "" && !/^#[0-9a-fA-F]{6}$/.test(c)) {
+      throw new AppError("VALIDATION_ERROR", "Brand color must be a #rrggbb hex color (or empty).", 422);
     }
   }
   if (input.support_email !== undefined) {
@@ -258,6 +294,13 @@ export async function saveGeneralSettings(
         : existing?.faviconContentType ?? null,
     faviconByteSize:
       input.clear_favicon === true ? null : existing?.faviconByteSize ?? null,
+    logoObjectKey: input.clear_logo === true ? null : existing?.logoObjectKey ?? null,
+    logoContentType: input.clear_logo === true ? null : existing?.logoContentType ?? null,
+    logoByteSize: input.clear_logo === true ? null : existing?.logoByteSize ?? null,
+    logoDarkObjectKey: input.clear_logo_dark === true ? null : existing?.logoDarkObjectKey ?? null,
+    logoDarkContentType: input.clear_logo_dark === true ? null : existing?.logoDarkContentType ?? null,
+    logoDarkByteSize: input.clear_logo_dark === true ? null : existing?.logoDarkByteSize ?? null,
+    brandColor: input.brand_color !== undefined ? input.brand_color.trim().toLowerCase() : existing?.brandColor ?? "",
     updatedAt: new Date(),
   };
   if (existing) {
@@ -462,4 +505,85 @@ export async function resolvePublicBaseUrl(
     // fall through to env
   }
   return envAppUrl.replace(/\/+$/, "");
+}
+
+export type BrandLogoKind = "logo" | "logo_dark";
+
+/** Store an uploaded brand logo (light or dark) like the favicon. */
+export async function storeBrandLogo(
+  db: GeneralSettingsDb,
+  driver: StorageDriver,
+  kind: BrandLogoKind,
+  input: { filename: string; contentType: string; bytes: Uint8Array; bucketName: string },
+  cacheKey?: string
+): Promise<{ logo_url: string; content_type: string; byte_size: number }> {
+  if (input.bytes.byteLength > MAX_LOGO_BYTES) {
+    throw new AppError("PAYLOAD_TOO_LARGE", `Logo exceeds the maximum allowed size of ${MAX_LOGO_BYTES} bytes.`, 413);
+  }
+  const mime = input.contentType.trim().toLowerCase();
+  if (!ALLOWED_LOGO_MIME_TYPES.has(mime)) {
+    throw new AppError("UNSUPPORTED_MEDIA_TYPE", `Unsupported logo type '${input.contentType}'. Allowed: PNG, JPEG, WebP, SVG.`, 415);
+  }
+  // SVG goes through the same sanitizer gate as favicons; raster
+  // formats are magic-byte checked.
+  let bytesToStore = input.bytes;
+  if (mime === "image/svg+xml") {
+    bytesToStore = verifyFaviconBytes(input.bytes, mime);
+  } else if (mime === "image/png") {
+    verifyFaviconBytes(input.bytes, mime);
+  } else if (mime === "image/jpeg") {
+    if (!(input.bytes[0] === 0xff && input.bytes[1] === 0xd8)) {
+      throw new AppError("UNSUPPORTED_MEDIA_TYPE", "File signature does not match JPEG format.", 415);
+    }
+  } else if (mime === "image/webp") {
+    const riff = String.fromCharCode(...input.bytes.slice(0, 4));
+    const webp = String.fromCharCode(...input.bytes.slice(8, 12));
+    if (riff !== "RIFF" || webp !== "WEBP") {
+      throw new AppError("UNSUPPORTED_MEDIA_TYPE", "File signature does not match WebP format.", 415);
+    }
+  }
+  const ext = mime === "image/png" ? "png" : mime === "image/svg+xml" ? "svg" : mime === "image/webp" ? "webp" : "jpg";
+  const key = `branding/${kind}-${sha256Hex(bytesToStore)}.${ext}`;
+  const stored = await storeValidatedPrivateObject({
+    driver, bucketName: input.bucketName, objectKey: key,
+    originalFilename: input.filename, contentType: mime,
+    bytes: bytesToStore, maxBytes: MAX_LOGO_BYTES,
+  });
+  const existing = await loadGeneralSettings(db);
+  const patch = kind === "logo"
+    ? { logoObjectKey: stored.objectKey, logoContentType: stored.contentType, logoByteSize: stored.byteSize }
+    : { logoDarkObjectKey: stored.objectKey, logoDarkContentType: stored.contentType, logoDarkByteSize: stored.byteSize };
+  if (existing) {
+    await db.update(generalSettings).set({ ...patch, updatedAt: new Date() }).where(eq(generalSettings.id, GENERAL_SETTINGS_ID));
+  } else {
+    await db.insert(generalSettings).values({ id: GENERAL_SETTINGS_ID, ...patch });
+  }
+  invalidateGeneralSettingsCache(cacheKey);
+  return { logo_url: kind === "logo" ? "/api/v1/logo" : "/api/v1/logo-dark", content_type: stored.contentType, byte_size: stored.byteSize };
+}
+
+export interface AppIdentity {
+  appName: string;
+  logoUrl: string | null;
+  brandColor: string;
+  supportEmail: string;
+}
+
+/** Config-sourced identity for emails/server surfaces. Never throws. */
+export async function resolveAppIdentity(store: unknown, baseUrl: string): Promise<AppIdentity> {
+  const fallback: AppIdentity = { appName: DEFAULT_GENERAL_SETTINGS.app_name, logoUrl: null, brandColor: "", supportEmail: "" };
+  try {
+    const db = (store as { drizzleDb?: unknown } | null)?.drizzleDb;
+    if (!db) return fallback;
+    const row = await loadGeneralSettings(db as GeneralSettingsDb);
+    if (!row) return fallback;
+    return {
+      appName: row.appName || fallback.appName,
+      logoUrl: row.logoObjectKey ? `${baseUrl.replace(/\/+$/, "")}/api/v1/logo` : null,
+      brandColor: row.brandColor ?? "",
+      supportEmail: row.supportEmail ?? "",
+    };
+  } catch {
+    return fallback;
+  }
 }

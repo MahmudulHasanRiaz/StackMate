@@ -29,6 +29,16 @@ export const generalSettings = pgTable("general_settings", {
   // APP_URL fallback; empty = use env. Auth base URL / trusted
   // origins deliberately stay env-only (boot-time, security).
   publicBaseUrl: text("public_base_url").notNull().default(""),
+  // Brand logo (light) + dark-theme logo, same storage pattern as
+  // favicon. Empty dark = light logo used in both themes.
+  logoObjectKey: text("logo_object_key"),
+  logoContentType: text("logo_content_type"),
+  logoByteSize: integer("logo_byte_size"),
+  logoDarkObjectKey: text("logo_dark_object_key"),
+  logoDarkContentType: text("logo_dark_content_type"),
+  logoDarkByteSize: integer("logo_dark_byte_size"),
+  // Brand accent color (#rrggbb) or "" = built-in theme accent.
+  brandColor: text("brand_color").notNull().default(""),
   faviconObjectKey: text("favicon_object_key"),
   faviconContentType: text("favicon_content_type"),
   faviconByteSize: integer("favicon_byte_size"),
