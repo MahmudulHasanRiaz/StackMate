@@ -18,7 +18,7 @@
 import { loadAuthConfig } from "../modules/auth-config/service.ts";
 import { DEFAULT_GENERAL_SETTINGS, loadGeneralSettings, publicViewOf } from "../modules/general-settings/service.ts";
 import { isSuperAdminProvisioned } from "../modules/identity/service.ts";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AppEnv } from "../types/context.ts";
 import { jsonResponse, getClientIp } from "../shared/http.ts";
 
@@ -190,7 +190,7 @@ export function registerMetaRoutes(app: Hono<AppEnv>): void {
     });
   });
 
-  const serveBrandLogo = (dark: boolean) => async (c: Parameters<Parameters<typeof app.get>[1]>[0]) => {
+  const serveBrandLogo = (dark: boolean) => async (c: Context<AppEnv>) => {
     const store = c.var.store;
     const env = c.var.env;
     const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
