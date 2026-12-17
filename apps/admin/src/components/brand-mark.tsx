@@ -9,7 +9,7 @@ import { useGeneralConfig } from "../lib/general-config";
 
 export function BrandMark({ size = 20 }: { size?: number }) {
   const { data } = useGeneralConfig();
-  const logo = data?.logo_url ?? null;
+  const logo = data?.logo_url ?? data?.favicon_url ?? null;
   const logoDark = data?.logo_dark_url ?? null;
   if (!logo && !logoDark) {
     return (

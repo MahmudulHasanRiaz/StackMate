@@ -38,6 +38,7 @@ import {
   type ReactNode,
 } from "react";
 import { useGeneralConfig } from "../lib/general-config";
+import { BrandMark } from "./brand-mark";
 import { sessionExpiryLabel } from "../lib/session";
 import type {
   GlobalSearchGroup,

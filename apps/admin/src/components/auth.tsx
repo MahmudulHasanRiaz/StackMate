@@ -44,6 +44,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Package } from "lucide-react";
 import { apiRequest, rawApiRequest, ApiClientError, resendVerificationEmail } from "../lib/api-client";
 import { useGeneralConfig } from "../lib/general-config";
+import { BrandMark } from "./brand-mark";
 import { recordSessionStart } from "../lib/session";
 import { Alert, Button, Field, Input, Skeleton } from "./primitives";
 import type { StaffPrincipalDto } from "./shell";
