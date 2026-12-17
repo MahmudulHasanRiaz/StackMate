@@ -122,6 +122,74 @@ describe("Hono wiring — live path goes through Hono", () => {
     assert.equal(res.body.data.user.email, "wiring-admin@stackmate.local");
   });
 
+
+  it("POST entitlement-snapshots reaches its handler, not generic :action (route-shadow regression)", async () => {
+    // Prod incident 2026-12-17: POST .../:licenseId/:action was
+    // registered before .../:licenseId/entitlement-snapshots, so the
+    // generic action handler shadowed it and 404'd every amend.
+    const prod = await apiRequest("/api/v1/admin/products", {
+      method: "POST",
+      cookie: superCookie,
+      body: {
+        code: "ENTFIX",
+        slug: "entfix",
+        name: "Entfix Product",
+        product_type: "wordpress_plugin",
+        fulfillment_type: "software_license",
+        default_activation_limit: 1,
+        offline_grace_hours: 168,
+      },
+    });
+    assert.equal(prod.status, 201, JSON.stringify(prod.body));
+    const productId = prod.body.data.id;
+    const feat = await apiRequest(`/api/v1/admin/products/${productId}/features`, {
+      method: "POST",
+      cookie: superCookie,
+      body: { feature_key: "pos_module", name: "POS", value_type: "boolean" },
+    });
+    assert.equal(feat.status, 201, JSON.stringify(feat.body));
+    const cust = await apiRequest("/api/v1/admin/customers", {
+      method: "POST",
+      cookie: superCookie,
+      body: { name: "Entfix Customer", email: "entfix@example.com", country_code: "BD" },
+    });
+    assert.equal(cust.status, 201, JSON.stringify(cust.body));
+    const granted = await apiRequest("/api/v1/admin/licenses/manual-grants", {
+      method: "POST",
+      cookie: superCookie,
+      body: {
+        customer_id: cust.body.data.id,
+        product_id: productId,
+        activation_limit: 1,
+        reason: "route-shadow regression grant",
+        entitlements: { pos_module: { value_type: "boolean", value: true } },
+      },
+    });
+    assert.equal(granted.status, 201, JSON.stringify(granted.body));
+    const licenseId = granted.body.data.license.id;
+    const amended = await apiRequest(
+      `/api/v1/admin/licenses/${licenseId}/entitlement-snapshots`,
+      {
+        method: "POST",
+        cookie: superCookie,
+        body: {
+          reason: "route-shadow regression amend",
+          entitlements: { pos_module: { value_type: "boolean", value: false } },
+        },
+      }
+    );
+    assert.equal(amended.status, 201, JSON.stringify(amended.body));
+    assert.equal(amended.body.data.version_number, 2);
+    assert.equal(amended.body.data.source_type, "admin_adjustment");
+    // Generic :action still works after the reorder.
+    const suspended = await apiRequest(`/api/v1/admin/licenses/${licenseId}/suspend`, {
+      method: "POST",
+      cookie: superCookie,
+      body: { reason: "route-shadow regression suspend" },
+    });
+    assert.equal(suspended.status, 200, JSON.stringify(suspended.body));
+  });
+
   it("unknown route answers 404 NOT_FOUND (Hono notFound)", async () => {
     const res = await apiRequest("/api/v1/definitely-not-a-route");
     assert.equal(res.status, 404, JSON.stringify(res.body));
