@@ -1175,6 +1175,41 @@ describe.skipIf(!DATABASE_URL)("Business workflows (Postgres)", () => {
       3,
       "final DB state must hold exactly 3 active activations"
     );
+
+    // Entitlement amend: a new COMPLETE snapshot replaces the current
+    // one (admin_adjustment), previous snapshot stays immutable.
+    const amended = await apiRequest(
+      `/api/v1/admin/licenses/${grantLicenseId}/entitlement-snapshots`,
+      {
+        method: "POST",
+        cookie: superCookie,
+        body: {
+          reason: "Biz workflow entitlement amend",
+          entitlements: { pos_module: { value_type: "boolean", value: false } },
+        },
+      }
+    );
+    assert.equal(amended.status, 201, JSON.stringify(amended.body));
+    assert.equal(amended.body.data.version_number, 2);
+    assert.equal(amended.body.data.source_type, "admin_adjustment");
+    const detail = await apiRequest(`/api/v1/admin/licenses/${grantLicenseId}`, {
+      cookie: superCookie,
+    });
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.equal(detail.body.data.entitlement_snapshots.length, 2);
+    assert.equal(
+      detail.body.data.current_entitlement_snapshot_id,
+      amended.body.data.id
+    );
+    const currentSnap = detail.body.data.entitlement_snapshots.find(
+      (snap: { id: string }) => snap.id === amended.body.data.id
+    );
+    assert.equal(currentSnap.items.length, 1);
+    assert.equal(currentSnap.items[0].feature_key_snapshot, "pos_module");
+    assert.deepEqual(currentSnap.items[0].entitlement_value, {
+      value_type: "boolean",
+      value: false,
+    });
   }, 30_000);
 
   it("15. license suspension + revocation: suspended fails validation, revoked fails validation", async () => {

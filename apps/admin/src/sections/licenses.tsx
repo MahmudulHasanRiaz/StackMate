@@ -78,6 +78,12 @@ import {
   Textarea,
   useConfirm,
 } from "../components/primitives";
+import {
+  buildEntitlements,
+  draftFromSnapshot,
+  loadAllProductFeatures,
+  type EntitlementDraftValues,
+} from "../lib/license-entitlements";
 import type { CustomerDto } from "./customers";
 import type { FeatureDto } from "./features";
 import type { ProductListItem } from "./products";
@@ -110,11 +116,17 @@ interface EntitlementSnapshot {
   source_type: string;
   effective_at: string;
   reason: string | null;
-  items: Array<{ feature_key_snapshot: string }>;
+  items: Array<{
+    feature_key_snapshot: string;
+    value_type_snapshot?: string;
+    entitlement_value?: unknown;
+    unit_snapshot?: string | null;
+  }>;
 }
 
 interface LicenseDetail extends LicenseListItem {
   customer_email: string | null;
+  current_entitlement_snapshot_id?: string;
   entitlement_snapshots: EntitlementSnapshot[];
 }
 
@@ -336,12 +348,152 @@ export function LicensesSection() {
 /* The issued key is shown ONCE and never stored: it lives only in    */
 /* this dialog's state and is dropped when the dialog closes.          */
 /* ------------------------------------------------------------------ */
-function parseFeatureValue(raw: string): unknown {
-  const v = raw.trim();
-  if (v === "true") return true;
-  if (v === "false") return false;
-  if (/^-?\d+$/.test(v)) return Number(v);
-  return v;
+/** All active product features, paged past the API 100 limit cap. */
+function useAllProductFeatures(productId: string) {
+  return useQuery({
+    queryKey: ["admin", "products", productId, "features", "all"],
+    queryFn: () => loadAllProductFeatures(productId),
+    enabled: productId !== "",
+  });
+}
+
+/**
+ * Entitlement snapshot editor shared by manual grant and licence
+ * detail amend. Shows every feature (search + bulk actions), never a
+ * truncated first page. Blank = omitted (product default / removed
+ * from the snapshot); saving sends the complete set.
+ */
+function EntitlementEditor({
+  features,
+  values,
+  onChange,
+  idPrefix,
+}: {
+  features: FeatureDto[];
+  values: EntitlementDraftValues;
+  onChange: (next: EntitlementDraftValues) => void;
+  idPrefix: string;
+}) {
+  const [search, setSearch] = useState("");
+  const q = search.trim().toLowerCase();
+  const visible = q
+    ? features.filter(
+        (f) =>
+          f.name.toLowerCase().includes(q) ||
+          f.feature_key.toLowerCase().includes(q),
+      )
+    : features;
+  const setAllBoolean = (value: string) => {
+    const next = { ...values };
+    for (const f of features) {
+      if (f.value_type === "boolean") next[f.id] = value;
+    }
+    onChange(next);
+  };
+  const setCount = features.filter((f) => (values[f.id] ?? "") !== "").length;
+  return (
+    <div>
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "center",
+          marginBottom: 12,
+        }}
+      >
+        <Input
+          id={`${idPrefix}-search`}
+          name={`${idPrefix}-search`}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search features…"
+          aria-label="Search features"
+          style={{ flex: "1 1 180px" }}
+        />
+        <Button variant="secondary" size="sm" onClick={() => setAllBoolean("true")}>
+          Enable all
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => setAllBoolean("false")}>
+          Disable all
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => onChange({})}>
+          Clear all
+        </Button>
+      </div>
+      <p className="sm-hint" style={{ marginBottom: 12 }}>
+        Showing {visible.length} of {features.length} features · {setCount} set.
+        Blank keeps the product default.
+      </p>
+      <div
+        className="sm-form-grid"
+        style={{ maxHeight: 420, overflowY: "auto", paddingRight: 4 }}
+      >
+        {visible.map((f) => (
+          <Field
+            key={f.id}
+            label={f.name}
+            htmlFor={`${idPrefix}-ent-${f.id}`}
+            hint={`${f.feature_key} · ${f.value_type}${f.unit ? ` (${f.unit})` : ""}`}
+          >
+            {f.value_type === "boolean" ? (
+              <Select
+                id={`${idPrefix}-ent-${f.id}`}
+                name={`ent-${f.feature_key}`}
+                value={values[f.id] ?? ""}
+                onChange={(e) => onChange({ ...values, [f.id]: e.target.value })}
+              >
+                <option value="">Default</option>
+                <option value="true">Enabled</option>
+                <option value="false">Disabled</option>
+              </Select>
+            ) : (
+              <Select
+                id={`${idPrefix}-ent-${f.id}`}
+                name={`ent-${f.feature_key}`}
+                value={
+                  values[f.id] === "unlimited" || !values[f.id]
+                    ? (values[f.id] ?? "")
+                    : "number"
+                }
+                onChange={(e) =>
+                  onChange({
+                    ...values,
+                    [f.id]:
+                      e.target.value === "number"
+                        ? values[f.id] && values[f.id] !== "unlimited"
+                          ? values[f.id]!
+                          : "0"
+                        : e.target.value,
+                  })
+                }
+              >
+                <option value="">Default</option>
+                <option value="number">Number…</option>
+                <option value="unlimited">Unlimited</option>
+              </Select>
+            )}
+            {f.value_type !== "boolean" &&
+            values[f.id] &&
+            values[f.id] !== "unlimited" ? (
+              <Input
+                id={`${idPrefix}-ent-num-${f.id}`}
+                name={`ent-num-${f.feature_key}`}
+                inputMode="numeric"
+                value={values[f.id] ?? ""}
+                onChange={(e) => onChange({ ...values, [f.id]: e.target.value })}
+                aria-label={`${f.name} value`}
+                style={{ marginTop: 6 }}
+              />
+            ) : null}
+          </Field>
+        ))}
+      </div>
+      {visible.length === 0 ? (
+        <p className="sm-hint">No features match this search.</p>
+      ) : null}
+    </div>
+  );
 }
 
 function ManualGrantDialog({ onClose }: { onClose: () => void }) {
@@ -357,16 +509,7 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
   // A-04: one key per dialog instance — a retried grant replays.
   const formKey = useIdempotencyKey();
 
-  const featuresQuery = useQuery({
-    queryKey: ["admin", "products", productId, "features"],
-    queryFn: async () => {
-      const res = await apiRequest<{ items: FeatureDto[] }>(
-        `/api/v1/admin/products/${productId}/features?limit=100`,
-      );
-      return res.items;
-    },
-    enabled: productId !== "",
-  });
+  const featuresQuery = useAllProductFeatures(productId);
   const features = (featuresQuery.data ?? []).filter((f) => f.status === "active");
 
   const mutation = useAdminMutation<{ issued_license_key_once?: string | null }, Record<string, unknown>>({
@@ -397,18 +540,18 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     setFormError(null);
-    // Entitlements are keyed by feature_key with the typed value
-    // shape ({ value_type, value }); a feature left blank is omitted
-    // and keeps the product default.
-    const entitlements: Record<string, unknown> = {};
-    for (const f of features) {
-      const v = (entValues[f.id] ?? "").trim();
-      if (!v) continue;
-      entitlements[f.feature_key] = {
-        value_type: f.value_type,
-        value: parseFeatureValue(v),
-      };
+    if (featuresQuery.isPending || featuresQuery.isError) {
+      setFormError("Product features have not loaded yet — wait or retry before granting.");
+      return;
     }
+    // Complete entitlement set keyed by feature_key with the typed
+    // value shape; a feature left blank is omitted (product default).
+    const built = buildEntitlements(features, entValues);
+    if (built.error) {
+      setFormError(built.error);
+      return;
+    }
+    const entitlements = built.entitlements;
     mutation.mutate(
       {
         customer_id: customerId,
@@ -541,49 +684,21 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
             <div style={{ marginTop: 16 }}>
               <h3 className="sm-card-title">Entitlements</h3>
               {featuresQuery.isPending ? (
-                <p className="sm-hint">Loading product features…</p>
+                <p className="sm-hint">Loading all product features…</p>
+              ) : featuresQuery.isError ? (
+                <ErrorState
+                  message={apiErrorMessage(featuresQuery.error)}
+                  onRetry={() => void featuresQuery.refetch()}
+                />
               ) : features.length === 0 ? (
                 <p className="sm-hint">This product has no active features — the grant uses the product defaults.</p>
               ) : (
-                <div className="sm-form-grid">
-                  {features.map((f) => (
-                    <Field
-                      key={f.id}
-                      label={f.name}
-                      htmlFor={`grant-ent-${f.id}`}
-                      hint={`${f.feature_key} · ${f.value_type}${f.unit ? ` (${f.unit})` : ""} — leave blank for the product default.`}
-                    >
-                      {f.value_type === "boolean" ? (
-                        <Select
-                          id={`grant-ent-${f.id}`}
-                          name={`ent-${f.feature_key}`}
-                          value={entValues[f.id] ?? ""}
-                          onChange={(e) =>
-                            setEntValues((v) => ({ ...v, [f.id]: e.target.value }))
-                          }
-                        >
-                          <option value="">Default</option>
-                          <option value="true">true</option>
-                          <option value="false">false</option>
-                        </Select>
-                      ) : (
-                        <Input
-                          id={`grant-ent-${f.id}`}
-                          name={`ent-${f.feature_key}`}
-                          value={entValues[f.id] ?? ""}
-                          onChange={(e) =>
-                            setEntValues((v) => ({ ...v, [f.id]: e.target.value }))
-                          }
-                          placeholder={
-                            f.default_value !== null && f.default_value !== undefined
-                              ? String(f.default_value)
-                              : ""
-                          }
-                        />
-                      )}
-                    </Field>
-                  ))}
-                </div>
+                <EntitlementEditor
+                  features={features}
+                  values={entValues}
+                  onChange={setEntValues}
+                  idPrefix="grant"
+                />
               )}
             </div>
           ) : null}
@@ -749,6 +864,7 @@ function ValidateKeyCard() {
 export function LicenseDetailSection({ id }: { id: string }) {
   const confirm = useConfirm();
   const [transferTarget, setTransferTarget] = useState<LicenseActivation | null>(null);
+  const [amendOpen, setAmendOpen] = useState(false);
   const query = useAdminDetail<LicenseDetail>(
     "licenses",
     id,
@@ -1028,7 +1144,26 @@ export function LicenseDetailSection({ id }: { id: string }) {
           />
         ) : null}
         <div className="sm-card">
-          <h2 className="sm-card-title">Entitlement snapshots</h2>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <h2 className="sm-card-title">Entitlement snapshots</h2>
+            <Button variant="secondary" size="sm" onClick={() => setAmendOpen(true)}>
+              Edit entitlements
+            </Button>
+          </div>
+          {amendOpen ? (
+            <AmendEntitlementsDialog
+              license={lic}
+              onClose={() => setAmendOpen(false)}
+            />
+          ) : null}
           {lic.entitlement_snapshots.length === 0 ? (
             <EmptyState
               icon={KeyRound}
@@ -1066,6 +1201,145 @@ export function LicenseDetailSection({ id }: { id: string }) {
         </div>
       </DetailLayout>
     </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Amend entitlements — POST .../entitlement-snapshots                */
+/* Appends a NEW complete snapshot (admin_adjustment); previous       */
+/* snapshots are immutable. The editor is prefilled from the current */
+/* snapshot and loads every product feature (paged, not first 100).  */
+/* ------------------------------------------------------------------ */
+function AmendEntitlementsDialog({
+  license,
+  onClose,
+}: {
+  license: LicenseDetail;
+  onClose: () => void;
+}) {
+  const featuresQuery = useAllProductFeatures(license.product_id);
+  const features = (featuresQuery.data ?? []).filter((f) => f.status === "active");
+  const current =
+    license.entitlement_snapshots.find(
+      (snap) => snap.id === license.current_entitlement_snapshot_id,
+    ) ??
+    [...license.entitlement_snapshots].sort(
+      (a, b) => b.version_number - a.version_number,
+    )[0];
+  const [values, setValues] = useState<EntitlementDraftValues | null>(null);
+  const [reason, setReason] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const formKey = useIdempotencyKey();
+  // Prefill once features arrive (draft keyed by feature id).
+  const draft =
+    values ?? (featuresQuery.data ? draftFromSnapshot(features, current?.items ?? []) : {});
+
+  const mutation = useAdminMutation<unknown, Record<string, unknown>>({
+    mutationFn: (body) =>
+      apiRequest(`/api/v1/admin/licenses/${license.id}/entitlement-snapshots`, {
+        method: "POST",
+        body: JSON.stringify(body),
+        idempotencyKey: formKey,
+      }),
+    invalidateKeys: [detailKey("licenses", license.id), listKey("licenses")],
+    successTitle: "Entitlements updated",
+    successMessage: "A new entitlement snapshot is now current.",
+    onSuccess: onClose,
+  });
+
+  const submit = () => {
+    const next: Record<string, string> = {};
+    if (reason.trim().length < 3) next.reason = "Reason needs at least 3 characters.";
+    else if (reason.trim().length > 500)
+      next.reason = "Reason must be at most 500 characters.";
+    setErrors(next);
+    if (Object.keys(next).length > 0) return;
+    if (featuresQuery.isPending || featuresQuery.isError) {
+      setFormError("Product features have not loaded yet — wait or retry before saving.");
+      return;
+    }
+    const built = buildEntitlements(features, draft);
+    if (built.error) {
+      setFormError(built.error);
+      return;
+    }
+    setFormError(null);
+    mutation.mutate(
+      { reason: reason.trim(), entitlements: built.entitlements },
+      {
+        onError: (err) =>
+          setFormError(err instanceof Error ? err.message : "Request failed"),
+      },
+    );
+  };
+
+  return (
+    <Dialog open size="md" onClose={onClose} title="Edit entitlements">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <Alert variant="warning">
+          Saving creates a new complete entitlement snapshot
+          {current ? ` (current: version ${current.version_number}, ${current.items.length} items)` : ""}.
+          Features left blank are removed from the snapshot and fall back to
+          the product default.
+        </Alert>
+        {formError ? (
+          <div style={{ marginTop: 16 }}>
+            <Alert variant="danger">{formError}</Alert>
+          </div>
+        ) : null}
+        <div style={{ marginTop: 16 }}>
+          {featuresQuery.isPending ? (
+            <p className="sm-hint">Loading all product features…</p>
+          ) : featuresQuery.isError ? (
+            <ErrorState
+              message={apiErrorMessage(featuresQuery.error)}
+              onRetry={() => void featuresQuery.refetch()}
+            />
+          ) : features.length === 0 ? (
+            <p className="sm-hint">This product has no active features.</p>
+          ) : (
+            <EntitlementEditor
+              features={features}
+              values={draft}
+              onChange={setValues}
+              idPrefix="amend"
+            />
+          )}
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <Field label="Reason" required htmlFor="amend-reason" error={errors.reason ?? ""}>
+            <Textarea
+              id="amend-reason"
+              name="reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              rows={3}
+              placeholder="Why are these entitlements changing?"
+            />
+          </Field>
+        </div>
+        <div className="sm-dialog-footer sm-dialog-footer-flush">
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="accent"
+            loading={mutation.isPending}
+            disabled={featuresQuery.isPending || featuresQuery.isError}
+            onClick={submit}
+          >
+            Save new snapshot
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
