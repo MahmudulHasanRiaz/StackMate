@@ -958,6 +958,33 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     return ok(c, result);
   });
 
+  // Static sub-route BEFORE the generic :action route below: Hono
+  // matches in registration order here, so :action would shadow
+  // "entitlement-snapshots" and 404 it (prod incident 2026-12-17).
+  app.post("/api/v1/admin/licenses/:licenseId/entitlement-snapshots", async (c) => {
+    const store = c.var.store;
+    const principal = requirePrincipal(c);
+    const requestId = c.var.requestId;
+    // M-9: the mutation maps to its write permission at the
+    // dispatcher (audited variant, so a denial is recorded).
+    await assertStaffPermissionAudited(store, principal, "licenses.manage", requestId);
+    const body = (await readJsonBody(c)) as {
+      reason: string;
+      entitlements: Record<string, unknown>;
+    };
+    const snap = await appendLicenseEntitlementSnapshotByAdmin(
+      store,
+      principal,
+      c.req.param("licenseId"),
+      {
+        reason: body.reason,
+        entitlements: body.entitlements,
+        requestId,
+      }
+    );
+    return ok(c, snap, 201);
+  });
+
   app.post("/api/v1/admin/licenses/:licenseId/:action", async (c) => {
     const store = c.var.store;
     const principal = requirePrincipal(c);
@@ -991,29 +1018,5 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     );
     const { license_key_hash: _h, issued_raw_key_once: _r, ...safe } = updated;
     return ok(c, safe);
-  });
-
-  app.post("/api/v1/admin/licenses/:licenseId/entitlement-snapshots", async (c) => {
-    const store = c.var.store;
-    const principal = requirePrincipal(c);
-    const requestId = c.var.requestId;
-    // M-9: the mutation maps to its write permission at the
-    // dispatcher (audited variant, so a denial is recorded).
-    await assertStaffPermissionAudited(store, principal, "licenses.manage", requestId);
-    const body = (await readJsonBody(c)) as {
-      reason: string;
-      entitlements: Record<string, unknown>;
-    };
-    const snap = await appendLicenseEntitlementSnapshotByAdmin(
-      store,
-      principal,
-      c.req.param("licenseId"),
-      {
-        reason: body.reason,
-        entitlements: body.entitlements,
-        requestId,
-      }
-    );
-    return ok(c, snap, 201);
   });
 }
