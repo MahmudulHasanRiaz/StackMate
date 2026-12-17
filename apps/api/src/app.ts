@@ -187,7 +187,7 @@ export function createStackMateApp(
     // P0-6: /ready is DB-BACKED readiness (SELECT 1 + migrations
     // table at the expected latest tag); /health stays cheap liveness.
     if (earlyMethod === "GET" && earlyPathname === "/api/v1/ready") {
-      const expectedMigration = "0036_general_settings_brand_logo";
+      const expectedMigration = "0037_license_key_recoverable";
       try {
         const { Client } = await import("pg");
         const probe = new Client({

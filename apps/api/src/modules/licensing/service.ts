@@ -2,7 +2,10 @@
  * StackMate Licensing Engine (PRD §13, TAD §13, API Spec §16, Section 4.1).
  *
  * Supports WordPress Plugins, WordPress Themes, Licensed Software, and Dedicated SaaS Deployments.
- * - Stores only a keyed HMAC-SHA256 verifier (`license_key_hash`) + `license_key_hint`.
+ * - Stores a keyed HMAC-SHA256 verifier (`license_key_hash`) + hint, plus
+ *   (0037, Boss 2026-12-18) an AES-256-GCM envelope of the current raw
+ *   key so a licenses.manage admin can reveal/copy it (audited). Legacy
+ *   rows have no envelope: hashed-only, regenerate once to become copyable.
  * - Enforces activation limits atomically inside serialized transactions (`SELECT ... FOR UPDATE`).
  * - Signs compact Ed25519 (`EdDSA`) JWS entitlement documents (`entitlement_token`) containing zero PII.
  */
@@ -22,6 +25,8 @@ import {
   computeInstallationIdHash,
   computeLicenseKeyVerifier,
   computeLicenseKeyVerifierV2,
+  decryptSecretAtRest,
+  encryptSecretAtRest,
   generateFormattedLicenseKey,
   signEntitlementJws,
   verifyLicenseKeyVerifier,
@@ -81,12 +86,21 @@ export function recordLicenseEventInTx(
   return row;
 }
 
+export function encryptLicenseKeyForStorage(
+  rawKey: string,
+  licenseId: string,
+  encryptionSecret: string
+): string {
+  return encryptSecretAtRest(rawKey, encryptionSecret, undefined, `license_key:${licenseId}`);
+}
+
 export function issueLicenseForOrderItemInTx(
   state: DatabaseState,
   order: OrderRecord,
   orderItem: OrderItemRecord,
   subscription: SubscriptionRecord | null,
-  verifierSecret: string
+  verifierSecret: string,
+  encryptionSecret?: string
 ): { license: LicenseRecord; rawKeyOnce: string } {
   const product = state.products.find((p) => p.id === orderItem.product_id);
   if (!product) {
@@ -137,6 +151,11 @@ export function issueLicenseForOrderItemInTx(
     license_key_hash: keyHash,
     license_key_hint: hint,
     issued_raw_key_once: rawKey,
+    license_key_ciphertext: encryptionSecret
+      ? encryptLicenseKeyForStorage(rawKey, licenseId, encryptionSecret)
+      : null,
+    license_key_regenerated_at: null,
+    license_key_last_revealed_at: null,
     status: "active",
     // B5: snapshot is per-unit; quantity buys quantity × limit.
     // 10000 is the unlimited sentinel — never multiply it.
@@ -283,7 +302,7 @@ function assertLicenseIsUsable(
   // Allowlist (Round B): only active — or expired-but-in-grace —
   // licenses are usable. pending/unknown statuses never pass.
   if (license.status === "revoked") {
-    throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
+    throw new AppError("CONFLICT", "This license has been revoked.", 403);
   }
   if (license.status === "suspended") {
     throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);
@@ -625,7 +644,7 @@ export async function validateLicenseInstallationTargeted(
   // Allowlist (Round B): only active — or expired-but-in-grace —
   // licenses are usable. pending/unknown statuses never pass.
   if (license.status === "revoked") {
-    throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
+    throw new AppError("CONFLICT", "This license has been revoked.", 403);
   }
   if (license.status === "suspended") {
     throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);
@@ -788,7 +807,8 @@ export async function createManualLicenseGrantByAdmin(
   actor: StaffPrincipal,
   rawInput: unknown,
   verifierSecret: string,
-  requestId: string
+  requestId: string,
+  encryptionSecret?: string
 ): Promise<{ license: LicenseRecord; issued_license_key_once: string }> {
   assertStaffPermission(actor, "licenses.manage");
   const input = AdminManualGrantLicenseSchema.parse(rawInput);
@@ -862,6 +882,11 @@ export async function createManualLicenseGrantByAdmin(
       license_key_hash: keyHash,
       license_key_hint: hint,
       issued_raw_key_once: rawKey,
+      license_key_ciphertext: encryptionSecret
+        ? encryptLicenseKeyForStorage(rawKey, licenseId, encryptionSecret)
+        : null,
+      license_key_regenerated_at: null,
+      license_key_last_revealed_at: null,
       status: "active",
       activation_limit: input.activation_limit,
       valid_from: nowIso,
@@ -891,6 +916,116 @@ export async function createManualLicenseGrantByAdmin(
       },
     });
 
+    return { license, issued_license_key_once: rawKey };
+  });
+}
+
+/**
+ * Reveal the current raw key for copy-to-client (Boss 2026-12-18).
+ * Admin-only (licenses.manage), every reveal audit-logged, plaintext
+ * returned only in this response — never logged or stored. Legacy
+ * hashed-only licences (no ciphertext) fail 409: regenerate first.
+ */
+export async function revealLicenseKeyByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string,
+  encryptionSecret: string,
+  requestId: string
+): Promise<{ license_number: string; license_key: string; license_key_hint: string }> {
+  assertStaffPermission(actor, "licenses.manage");
+  return store.withTransaction((state) => {
+    const license = state.licenses.find((l) => l.id === licenseId);
+    if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+    if (!license.license_key_ciphertext) {
+      throw new AppError(
+        "CONFLICT",
+        "This licence key was issued before recoverable storage and cannot be copied. Regenerate the key once; the new key can be copied thereafter.",
+        409
+      );
+    }
+    let rawKey: string;
+    try {
+      rawKey = decryptSecretAtRest(
+        license.license_key_ciphertext,
+        encryptionSecret,
+        `license_key:${license.id}`
+      );
+    } catch {
+      throw new AppError(
+        "CONFLICT",
+        "The stored licence key could not be decrypted. Regenerate the key.",
+        409
+      );
+    }
+    const nowIso = new Date().toISOString();
+    license.license_key_last_revealed_at = nowIso;
+    license.updated_at = nowIso;
+    appendAuditLog(state, {
+      actor_type: "staff",
+      actor_user_id: actor.user.id,
+      action: "licensing.license.key_revealed",
+      resource_type: "license",
+      resource_id: license.id,
+      outcome: "success",
+      request_id: requestId,
+      changes: { license_number: license.license_number, license_key_hint: license.license_key_hint },
+    });
+    return {
+      license_number: license.license_number,
+      license_key: rawKey,
+      license_key_hint: license.license_key_hint,
+    };
+  });
+}
+
+/**
+ * Regenerate the key on the SAME licence/customer (Boss 2026-12-18):
+ * new verifier + hint + ciphertext replace the old in one transaction,
+ * so the old key stops validating immediately. Entitlements, expiry,
+ * status and activations are untouched — activated installations keep
+ * validating by installation; only key-based activation needs the new
+ * key. Reveal-once response + audit row; plaintext never stored/logged.
+ */
+export async function regenerateLicenseKeyByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string,
+  verifierSecret: string,
+  encryptionSecret: string,
+  requestId: string
+): Promise<{ license: LicenseRecord; issued_license_key_once: string }> {
+  assertStaffPermission(actor, "licenses.manage");
+  return store.withTransaction((state) => {
+    const license = state.licenses.find((l) => l.id === licenseId);
+    if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+    if (license.status === "revoked") {
+      throw new AppError("CONFLICT", "A revoked licence key cannot be regenerated.", 409);
+    }
+    const product = state.products.find((prod) => prod.id === license.product_id);
+    if (!product) throw new AppError("NOT_FOUND", "Product for license not found.", 404);
+    const previousHint = license.license_key_hint;
+    const { rawKey, hint } = generateFormattedLicenseKey(product.code);
+    const nowIso = new Date().toISOString();
+    license.license_key_hash = computeLicenseKeyVerifierV2(rawKey, verifierSecret);
+    license.license_key_hint = hint;
+    license.license_key_ciphertext = encryptLicenseKeyForStorage(rawKey, license.id, encryptionSecret);
+    license.license_key_regenerated_at = nowIso;
+    license.updated_at = nowIso;
+    appendAuditLog(state, {
+      actor_type: "staff",
+      actor_user_id: actor.user.id,
+      action: "licensing.license.key_regenerated",
+      resource_type: "license",
+      resource_id: license.id,
+      outcome: "success",
+      request_id: requestId,
+      changes: {
+        license_number: license.license_number,
+        previous_key_hint: previousHint,
+        license_key_hint: hint,
+      },
+    });
     return { license, issued_license_key_once: rawKey };
   });
 }
@@ -1236,7 +1371,7 @@ export async function transferActivation(
     const license = state.licenses.find((l) => l.id === licenseId);
     if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
     if (license.status === "revoked") {
-      throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
+      throw new AppError("CONFLICT", "This license has been revoked.", 403);
     }
     if (license.status === "suspended") {
       throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);

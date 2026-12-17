@@ -90,8 +90,8 @@ function requirePermission(ctx: GraphQLContext, permission: string): void {
 }
 
 /** License row WITHOUT any key material (never expose hash / raw key). */
-function safeLicense(license: LicenseRecord): Omit<LicenseRecord, "license_key_hash" | "issued_raw_key_once"> {
-  const { license_key_hash: _hash, issued_raw_key_once: _raw, ...safe } = license;
+function safeLicense(license: LicenseRecord): Omit<LicenseRecord, "license_key_hash" | "issued_raw_key_once" | "license_key_ciphertext"> {
+  const { license_key_hash: _hash, issued_raw_key_once: _raw, license_key_ciphertext: _ct, ...safe } = license;
   return safe;
 }
 

@@ -41,7 +41,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearch } from "@tanstack/react-router";
 import type { ListTableColumnDef } from "../lib/section-kit";
-import { Eye, KeyRound } from "lucide-react";
+import { Copy, Eye, EyeOff, KeyRound, RefreshCw } from "lucide-react";
 import { apiRequest, ApiClientError } from "../lib/api-client";
 import { ddmmyyyyToIso, normalizeDateInput } from "../lib/dates";
 import { detailKey, listKey } from "../lib/query";
@@ -126,6 +126,9 @@ interface EntitlementSnapshot {
 
 interface LicenseDetail extends LicenseListItem {
   customer_email: string | null;
+  license_key_recoverable?: boolean;
+  license_key_regenerated_at?: string | null;
+  license_key_last_revealed_at?: string | null;
   current_entitlement_snapshot_id?: string;
   entitlement_snapshots: EntitlementSnapshot[];
 }
@@ -1052,6 +1055,8 @@ export function LicenseDetailSection({ id }: { id: string }) {
         ]}
       >
 
+        <LicenseKeyCard license={lic} onChanged={() => void query.refetch()} />
+
         <div className="sm-card">
           <h2 className="sm-card-title">Activations</h2>
           {activations.isPending ? (
@@ -1201,6 +1206,185 @@ export function LicenseDetailSection({ id }: { id: string }) {
         </div>
       </DetailLayout>
     </section>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Licence key card — masked, Show/Hide, Copy previous, Regenerate.   */
+/* Plaintext only from reveal/regenerate responses (audited server-   */
+/* side); legacy hashed-only keys are not copyable until regenerated. */
+/* ------------------------------------------------------------------ */
+function LicenseKeyCard({
+  license,
+  onChanged,
+}: {
+  license: LicenseDetail;
+  onChanged: () => void;
+}) {
+  const confirm = useConfirm();
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState<"reveal" | "copy" | "regenerate" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const recoverable = Boolean(license.license_key_recoverable) || revealedKey !== null;
+  const revoked = license.status === "revoked";
+
+  const reveal = async (): Promise<string> => {
+    if (revealedKey) return revealedKey;
+    const data = await apiRequest<{ license_key: string }>(
+      `/api/v1/admin/licenses/${license.id}/reveal-key`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    setRevealedKey(data.license_key);
+    return data.license_key;
+  };
+
+  const onShowHide = async () => {
+    setError(null);
+    setNotice(null);
+    if (shown) {
+      setShown(false);
+      return;
+    }
+    setBusy("reveal");
+    try {
+      await reveal();
+      setShown(true);
+      onChanged();
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onCopy = async () => {
+    setError(null);
+    setNotice(null);
+    setBusy("copy");
+    try {
+      const key = await reveal();
+      await navigator.clipboard.writeText(key);
+      setNotice("Licence key copied. Share it with the client through a secure channel.");
+      onChanged();
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onRegenerate = async () => {
+    const ok = await confirm({
+      title: "Regenerate licence key?",
+      body: "A new key is issued for this same licence and customer. The old key stops working immediately for new activations. Existing activations stay active and keep validating; only new activations need the new key. The new key can be shown and copied from here afterwards.",
+      confirmLabel: "Regenerate key",
+      danger: true,
+      warning: "The old key will stop working immediately. Make sure the client receives the new key.",
+    });
+    if (!ok) return;
+    setError(null);
+    setNotice(null);
+    setBusy("regenerate");
+    try {
+      const data = await apiRequest<{ issued_license_key_once: string }>(
+        `/api/v1/admin/licenses/${license.id}/regenerate-key`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setRevealedKey(data.issued_license_key_once);
+      setShown(true);
+      setNotice("New key generated. Copy it now and send it to the client; the old key no longer works.");
+      onChanged();
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="sm-card">
+      <h2 className="sm-card-title">Licence key</h2>
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "center",
+        }}
+      >
+        <span
+          className="sm-mono"
+          style={{ wordBreak: "break-all", flex: "1 1 220px", minWidth: 0 }}
+          aria-label={shown && revealedKey ? "Licence key shown" : "Licence key masked"}
+        >
+          {shown && revealedKey ? revealedKey : license.license_key_hint}
+        </span>
+        {shown && revealedKey ? (
+          <CopyButton value={revealedKey} label="Copy licence key" />
+        ) : null}
+      </div>
+      {!recoverable ? (
+        <Alert variant="warning">
+          This key was issued before recoverable storage, so it cannot be shown or
+          copied. Regenerate once — the new key stays copyable from here.
+        </Alert>
+      ) : null}
+      {error ? <Alert variant="danger">{error}</Alert> : null}
+      {notice ? <Alert variant="success">{notice}</Alert> : null}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!recoverable || busy !== null}
+          loading={busy === "reveal"}
+          onClick={() => void onShowHide()}
+        >
+          {shown ? <EyeOff size={16} /> : <Eye size={16} />}
+          {shown ? "Hide" : "Show"}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!recoverable || busy !== null}
+          loading={busy === "copy"}
+          onClick={() => void onCopy()}
+        >
+          <Copy size={16} />
+          Copy key
+        </Button>
+        <Button
+          variant="danger-ghost"
+          size="sm"
+          disabled={revoked || busy !== null}
+          loading={busy === "regenerate"}
+          onClick={() => void onRegenerate()}
+        >
+          <RefreshCw size={16} />
+          Regenerate
+        </Button>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 8 }}>
+        <span>
+          Last regenerated:{" "}
+          {license.license_key_regenerated_at ? (
+            <DateTimeCell value={license.license_key_regenerated_at} />
+          ) : (
+            "Never"
+          )}
+        </span>
+        <span>
+          Last revealed:{" "}
+          {license.license_key_last_revealed_at ? (
+            <DateTimeCell value={license.license_key_last_revealed_at} />
+          ) : (
+            "Never"
+          )}
+        </span>
+      </div>
+    </div>
   );
 }
 
