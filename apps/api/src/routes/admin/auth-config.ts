@@ -19,6 +19,7 @@ import { type StackMateBindings } from "../../env.ts";
 import { and } from "drizzle-orm";
 import { StackMateDataStore } from "../../platform/db/store.ts";
 import { buildTestEmail } from "../../modules/email/service.ts";
+import { resolveAppIdentity } from "../../modules/general-settings/service.ts";
 import { loadAuthConfig, resolveSmtpTestSettings, saveOAuthProvider, saveSmtpSettings, saveTwoFactorPolicy, toAuthConfigView, type ResolvedAuthConfig } from "../../modules/auth-config/service.ts";
 import { AppError } from "../../shared/errors.ts";
 import { assertStaffPermissionAudited, type StaffPrincipal } from "../../modules/identity/service.ts";
@@ -230,7 +231,7 @@ export function registerAdminAuthConfigRoutes(app: Hono<AppEnv>): void {
     );
     const result = await sendEmailViaSmtp(store, env, {
       to,
-      ...buildTestEmail(),
+      ...buildTestEmail(await resolveAppIdentity(store, env.APP_URL)),
     }, testSettings);
     await auditAuthConfigChange(store, principal, requestId, "auth.smtp.test", {
       host: testSettings.host, port: testSettings.port,

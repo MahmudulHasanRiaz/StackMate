@@ -3973,3 +3973,10 @@ a:hover {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Configured brand logo (Settings -> General): light logo in light
+   theme, dark logo in dark theme; single logo shows in both. */
+.sm-brand-mark-img img { display: block; width: auto; max-width: 160px; object-fit: contain; border-radius: 4px; }
+.sm-brand-logo-dark { display: none !important; }
+html[data-theme="dark"] .sm-brand-logo-dark { display: block !important; }
+html[data-theme="dark"] .sm-brand-mark-img:has(.sm-brand-logo-dark) .sm-brand-logo-light { display: none !important; }

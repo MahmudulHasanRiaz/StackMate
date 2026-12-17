@@ -20,7 +20,7 @@ import { sha256Hex } from "../../platform/crypto/index.ts";
 import { and, eq } from "drizzle-orm";
 import { passwordResetTokens as baPasswordResetTokens } from "../../../../../db/schema/auth-config.ts";
 import { buildPasswordResetEmail, isSmtpConfigured } from "../../modules/email/service.ts";
-import { resolvePublicBaseUrl } from "../../modules/general-settings/service.ts";
+import { resolveAppIdentity, resolvePublicBaseUrl } from "../../modules/general-settings/service.ts";
 import { loadAuthConfig } from "../../modules/auth-config/service.ts";
 import { AppError } from "../../shared/errors.ts";
 import { changeStaffPassword, createPasswordResetToken, resetStaffPasswordByToken, resolveStaffPrincipal, storePasswordResetToken, storeSupportsBetterAuth } from "../../modules/identity/service.ts";
@@ -127,7 +127,7 @@ export function registerAuthPasswordRoutes(app: Hono<AppEnv>): void {
               );
               await sendEmailViaSmtp(store, env, {
                 to: user.email,
-                ...buildPasswordResetEmail(await resolvePublicBaseUrl(store, env.APP_URL), token.rawToken),
+                ...buildPasswordResetEmail(await resolvePublicBaseUrl(store, env.APP_URL), token.rawToken, await resolveAppIdentity(store, env.APP_URL)),
               }).catch(() => {});
             }
           }

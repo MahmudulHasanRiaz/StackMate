@@ -7,6 +7,7 @@
  * website; this page links to it instead of duplicating it.
  */
 import { Link } from "@tanstack/react-router";
+import { useGeneralConfig } from "../lib/general-config";
 import { PageHeader } from "../lib/section-kit";
 import { Card } from "./primitives";
 
@@ -44,12 +45,14 @@ const STEPS: { title: string; to: string; linkLabel: string; body: string }[] = 
 ];
 
 export function GettingStartedPage() {
+  const { data: generalConfig } = useGeneralConfig();
+  const appName = generalConfig?.app_name ?? "StackMate";
   return (
     <section aria-labelledby="getting-started-heading">
       <PageHeader headingId="getting-started-heading"
         breadcrumb={[{ label: "Getting Started" }]}
         title="Getting Started"
-        help="Five steps from an empty StackMate to a first paid order"
+        help=`Five steps from an empty ${appName} to a first paid order`
       />
       <Card title="Five steps to your first order">
         <ol className="sm-stack">
@@ -61,7 +64,7 @@ export function GettingStartedPage() {
           ))}
         </ol>
         <p className="sm-hint">
-          Connecting your own website to StackMate — license checks,
+          Connecting your own website to {appName} — license checks,
           webhooks and push events — is covered by the{" "}
           {/* The `as never` casts below are the codebase's established
               pattern for route strings (see QuickNav's go()): this

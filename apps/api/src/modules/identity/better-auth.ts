@@ -73,6 +73,7 @@ import {
   buildVerificationEmail,
   sendStackMateEmail,
 } from "../email/service.ts";
+import { resolveAppIdentity } from "../general-settings/service.ts";
 
 export interface BetterAuthWorkerConfig {
   appName: string;
@@ -202,7 +203,7 @@ export function createBetterAuth(
             keyVersion: env.ACTIVE_ENCRYPTION_KEY_VERSION,
             appUrl: env.APP_URL,
           },
-          { to: user.email, ...buildVerificationEmail(url) }
+          { to: user.email, ...buildVerificationEmail(url, await resolveAppIdentity({ drizzleDb: db }, env.APP_URL)) }
         );
         if (!result.sent) {
           // Throw, do NOT swallow: the caller — requestVerificationEmail
