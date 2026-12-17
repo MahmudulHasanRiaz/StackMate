@@ -68,6 +68,7 @@ import {
   renderNotificationEmail,
   type EmailDeliverFn,
 } from "../notifications/service.ts";
+import { resolveAppIdentity } from "../general-settings/service.ts";
 
 export async function registerWebhookEndpointByAdmin(
   store: StackMateDataStore,
@@ -1316,7 +1317,8 @@ export async function processTransactionalOutboxBatch(
       });
       return "simulated";
     }
-    const result = await deliver(renderNotificationEmail(parsed));
+    const identity = await resolveAppIdentity(store, "");
+    const result = await deliver(renderNotificationEmail(parsed, identity.appName));
     if (!result.sent) {
       throw new Error(result.error ?? "EMAIL_DELIVERY_FAILED");
     }
