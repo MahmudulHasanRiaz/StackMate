@@ -3,6 +3,7 @@ node_modules/
 .pnpm-store/
 
 # Build outputs
+release/
 dist/
 build/
 coverage/
