@@ -295,7 +295,7 @@ export function buildTwoFactorRecoveryEmail(
 export function buildTestEmail(identity?: EmailIdentity): { subject: string; text: string; html: string } {
   return {
     subject: `${identity?.appName?.trim() || "StackMate"} test email`,
-    text: `This is a test email from ${identity?.appName?.trim() || "StackMate"}. Your SMTP settings work.",
-    html: `<p>This is a test email from ${identity?.appName?.trim() || "StackMate"}. Your SMTP settings work.</p>",
+    text: `This is a test email from ${identity?.appName?.trim() || "StackMate"}. Your SMTP settings work.`,
+    html: identityHeader(identity) + `<p>This is a test email from ${identity?.appName?.trim() || "StackMate"}. Your SMTP settings work.</p>` + identityFooter(identity),
   };
 }
