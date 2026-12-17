@@ -52,7 +52,7 @@ export function GettingStartedPage() {
       <PageHeader headingId="getting-started-heading"
         breadcrumb={[{ label: "Getting Started" }]}
         title="Getting Started"
-        help=`Five steps from an empty ${appName} to a first paid order`
+        help={`Five steps from an empty ${appName} to a first paid order`}
       />
       <Card title="Five steps to your first order">
         <ol className="sm-stack">

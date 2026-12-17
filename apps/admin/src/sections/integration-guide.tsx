@@ -50,7 +50,7 @@ export function IntegrationGuideSection() {
       <PageHeader headingId="integration-guide-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Integration Guide" }]}
         title="Integration Guide"
-        help=`What every product connected to ${appName} must implement`
+        help={`What every product connected to ${appName} must implement`}
       />
       <p className="sm-hint">
         This page is the contract between {appName} and the products it
