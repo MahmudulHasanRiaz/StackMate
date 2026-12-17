@@ -6042,6 +6042,138 @@
         ]
       }
     },
+    "/api/v1/admin/licenses/{licenseId}/regenerate-key": {
+      "post": {
+        "operationId": "post_v1_admin_licenses_licenseId_regenerate_key",
+        "summary": "POST /api/v1/admin/licenses/{licenseId}/regenerate-key",
+        "description": "Contract: see `packages/contracts/` (valibot schemas) and `docs/plan/API & Integration Specification.md`. List endpoints accept `?q=`, `?limit=` (1–100, default 25) and `?page=`; responses use the standard success/error envelopes.",
+        "tags": [
+          "Admin · licenses"
+        ],
+        "parameters": [
+          {
+            "name": "licenseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Path parameter `licenseId`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (envelope).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/licenses/{licenseId}/reveal-key": {
+      "post": {
+        "operationId": "post_v1_admin_licenses_licenseId_reveal_key",
+        "summary": "POST /api/v1/admin/licenses/{licenseId}/reveal-key",
+        "description": "Contract: see `packages/contracts/` (valibot schemas) and `docs/plan/API & Integration Specification.md`. List endpoints accept `?q=`, `?limit=` (1–100, default 25) and `?page=`; responses use the standard success/error envelopes.",
+        "tags": [
+          "Admin · licenses"
+        ],
+        "parameters": [
+          {
+            "name": "licenseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Path parameter `licenseId`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (envelope).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/licenses/manual-grants": {
       "post": {
         "operationId": "post_v1_admin_licenses_manual_grants",

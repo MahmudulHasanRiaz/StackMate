@@ -63,6 +63,11 @@ export const licenses = pgTable(
     }),
     licenseKeyHash: text("license_key_hash").notNull().unique(),
     licenseKeyHint: varchar("license_key_hint", { length: 24 }).notNull(),
+    // 0037: AES-256-GCM envelope of the current raw key (admin reveal/copy).
+    // NULL = legacy hashed-only key, not recoverable until regenerated.
+    licenseKeyCiphertext: text("license_key_ciphertext"),
+    licenseKeyRegeneratedAt: timestamp("license_key_regenerated_at", { withTimezone: true }),
+    licenseKeyLastRevealedAt: timestamp("license_key_last_revealed_at", { withTimezone: true }),
     status: text("status").notNull().default("pending"), // pending | active | expired | suspended | revoked
     activationLimit: integer("activation_limit").notNull().default(1),
     validFrom: timestamp("valid_from", { withTimezone: true }).notNull(),

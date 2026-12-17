@@ -12,6 +12,7 @@ const REDACTED_KEYS = new Set([
   "access_token_ciphertext",
   "license_key",
   "license_key_hash",
+  "license_key_ciphertext",
   "checkout_access_token",
   "token",
 ]);

@@ -763,6 +763,7 @@ export async function approvePaymentSubmissionByStaff(
   rawInput: unknown,
   config: {
     licenseVerifierSecret: string;
+    encryptionSecret?: string;
     requestId: string;
     /**
      * F-12: business timezone for the activation/suspension date
@@ -979,6 +980,7 @@ export async function approvePaymentSubmissionByStaff(
     // suspends/reactivates afterwards.
     const activation = evaluateActivationForOrderInTx(state, order, nowIso, {
       licenseVerifierSecret: config.licenseVerifierSecret,
+      encryptionSecret: config.encryptionSecret,
       paymentTransactionId: transaction.id,
       actorUserId: actor.user.id,
       requestId: config.requestId,

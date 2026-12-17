@@ -178,6 +178,7 @@ export async function runScheduledJobs(
     try {
       const sweep = await runRenewalExpirySweep(store, {
         licenseVerifierSecret: env.LICENSE_VERIFIER_SECRET,
+        encryptionSecret: env.ENCRYPTION_KEY_V1,
         requestId: `cron:sweep:${new Date().toISOString()}`,
         timeZone: env.DEFAULT_TIMEZONE,
       });

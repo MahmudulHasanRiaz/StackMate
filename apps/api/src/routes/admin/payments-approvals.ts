@@ -140,6 +140,7 @@ export function registerAdminPaymentApprovalsRoutes(app: Hono<AppEnv>): void {
           body,
           {
             licenseVerifierSecret: env.LICENSE_VERIFIER_SECRET,
+            encryptionSecret: env.ENCRYPTION_KEY_V1,
             requestId,
             timeZone: env.DEFAULT_TIMEZONE,
           }
@@ -148,6 +149,7 @@ export function registerAdminPaymentApprovalsRoutes(app: Hono<AppEnv>): void {
         ...result,
         issued_licenses: result.issued_licenses.map((il) => ({
           ...il,
+          license: { ...il.license, license_key_hash: undefined, license_key_ciphertext: undefined, issued_raw_key_once: undefined },
           issued_license_key_once: encryptSecretAtRest(
             il.issued_license_key_once,
             env.ENCRYPTION_KEY_V1,
@@ -179,7 +181,22 @@ export function registerAdminPaymentApprovalsRoutes(app: Hono<AppEnv>): void {
         } as Awaited<ReturnType<typeof approvePaymentSubmissionByStaff>>;
       },
     });
-    return ok(c, approved.body, 200);
+    return ok(
+      c,
+      {
+        ...approved.body,
+        issued_licenses: approved.body.issued_licenses.map((il) => ({
+          ...il,
+          license: {
+            ...il.license,
+            license_key_hash: undefined,
+            license_key_ciphertext: undefined,
+            issued_raw_key_once: undefined,
+          },
+        })),
+      },
+      200
+    );
   });
 
 

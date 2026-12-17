@@ -260,6 +260,13 @@
       "when": 1795621816000,
       "tag": "0036_general_settings_brand_logo",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "8",
+      "when": 1795621817000,
+      "tag": "0037_license_key_recoverable",
+      "breakpoints": true
     }
   ]
 }
