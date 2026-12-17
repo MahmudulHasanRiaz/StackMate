@@ -48,7 +48,7 @@ export interface ActivationOutcome {
 export interface ActivationConfig {
   licenseVerifierSecret: string;
   /** AES-GCM master secret for recoverable key storage (0037). */
-  encryptionSecret?: string;
+  encryptionSecret?: string | undefined;
   /** Payment transaction id to link new subscriptions to (approval path). */
   paymentTransactionId?: string | null;
   actorUserId?: string | null;

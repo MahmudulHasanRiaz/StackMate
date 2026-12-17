@@ -763,7 +763,7 @@ export async function approvePaymentSubmissionByStaff(
   rawInput: unknown,
   config: {
     licenseVerifierSecret: string;
-    encryptionSecret?: string;
+    encryptionSecret?: string | undefined;
     requestId: string;
     /**
      * F-12: business timezone for the activation/suspension date

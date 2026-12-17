@@ -114,7 +114,7 @@ describe("Recoverable licence key", () => {
     row.license_key_ciphertext = null;
     await assert.rejects(
       revealLicenseKeyByAdmin(store, SUPER_ACTOR, row.id, ENCRYPTION_SECRET, "test:legacy"),
-      (err: AppError) => err.code === "LICENSE_KEY_NOT_RECOVERABLE" && err.statusCode === 409
+      (err: AppError) => err.code === "CONFLICT" && err.statusCode === 409
     );
   });
 

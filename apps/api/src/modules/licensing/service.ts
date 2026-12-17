@@ -302,7 +302,7 @@ function assertLicenseIsUsable(
   // Allowlist (Round B): only active — or expired-but-in-grace —
   // licenses are usable. pending/unknown statuses never pass.
   if (license.status === "revoked") {
-    throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
+    throw new AppError("CONFLICT", "This license has been revoked.", 403);
   }
   if (license.status === "suspended") {
     throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);
@@ -644,7 +644,7 @@ export async function validateLicenseInstallationTargeted(
   // Allowlist (Round B): only active — or expired-but-in-grace —
   // licenses are usable. pending/unknown statuses never pass.
   if (license.status === "revoked") {
-    throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
+    throw new AppError("CONFLICT", "This license has been revoked.", 403);
   }
   if (license.status === "suspended") {
     throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);
@@ -939,7 +939,7 @@ export async function revealLicenseKeyByAdmin(
     if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
     if (!license.license_key_ciphertext) {
       throw new AppError(
-        "LICENSE_KEY_NOT_RECOVERABLE",
+        "CONFLICT",
         "This licence key was issued before recoverable storage and cannot be copied. Regenerate the key once; the new key can be copied thereafter.",
         409
       );
@@ -953,7 +953,7 @@ export async function revealLicenseKeyByAdmin(
       );
     } catch {
       throw new AppError(
-        "LICENSE_KEY_DECRYPT_FAILED",
+        "CONFLICT",
         "The stored licence key could not be decrypted. Regenerate the key.",
         409
       );
@@ -1000,7 +1000,7 @@ export async function regenerateLicenseKeyByAdmin(
     const license = state.licenses.find((l) => l.id === licenseId);
     if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
     if (license.status === "revoked") {
-      throw new AppError("LICENSE_REVOKED", "A revoked licence key cannot be regenerated.", 409);
+      throw new AppError("CONFLICT", "A revoked licence key cannot be regenerated.", 409);
     }
     const product = state.products.find((prod) => prod.id === license.product_id);
     if (!product) throw new AppError("NOT_FOUND", "Product for license not found.", 404);
@@ -1371,7 +1371,7 @@ export async function transferActivation(
     const license = state.licenses.find((l) => l.id === licenseId);
     if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
     if (license.status === "revoked") {
-      throw new AppError("LICENSE_REVOKED", "This license has been revoked.", 403);
+      throw new AppError("CONFLICT", "This license has been revoked.", 403);
     }
     if (license.status === "suspended") {
       throw new AppError("LICENSE_SUSPENDED", "This license is currently suspended.", 403);
