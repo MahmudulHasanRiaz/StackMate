@@ -17,6 +17,7 @@
  *    license.expired, delivered through the existing outbox)
  */
 import { PageHeader } from "../lib/section-kit";
+import { useGeneralConfig } from "../lib/general-config";
 
 function GuideCard({
   id,
@@ -42,15 +43,17 @@ function Code({ children }: { children: string }) {
 }
 
 export function IntegrationGuideSection() {
+  const { data: generalConfig } = useGeneralConfig();
+  const appName = generalConfig?.app_name ?? "StackMate";
   return (
     <section aria-labelledby="integration-guide-heading">
       <PageHeader headingId="integration-guide-heading"
         breadcrumb={[{ label: "Settings" }, { label: "Integration Guide" }]}
         title="Integration Guide"
-        help="What every product connected to StackMate must implement"
+        help={`What every product connected to ${appName} must implement`}
       />
       <p className="sm-hint">
-        This page is the contract between StackMate and the products it
+        This page is the contract between {appName} and the products it
         licenses. A product that follows it shows the right state at the
         right time — active, suspended, or expired — and prompts the
         customer to renew instead of failing silently.
@@ -58,17 +61,17 @@ export function IntegrationGuideSection() {
 
       <GuideCard id="overview" title="1. Overview">
         <p>
-          StackMate is the source of truth for who may use a product. The
-          product never decides entitlement itself: it asks StackMate
+          {appName} is the source of truth for who may use a product. The
+          product never decides entitlement itself: it asks {appName}
           (license validate), caches the signed answer for at most 12
           hours, and listens for push events (webhooks) in between. When a
-          license is suspended or expires, StackMate pushes an event; the
+          license is suspended or expires, {appName} pushes an event; the
           product must react to it even if nobody opens the product that
           day.
         </p>
         <ul>
           <li>
-            <strong>Base URL:</strong> the StackMate API this deployment
+            <strong>Base URL:</strong> the {appName} API this deployment
             serves — the same origin as this admin page:{" "}
             <span className="sm-mono">{window.location.origin}</span>.
           </li>
@@ -147,7 +150,7 @@ Content-Type: application/json
             <span className="sm-mono">expires_at</span> and past the
             grace window (<span className="sm-mono">grace_until</span>).
             Show the renewal prompt (§6). Note: validating an expired
-            license marks it expired in StackMate.
+            license marks it expired in {appName}.
           </li>
           <li>
             <strong>403 INSTALLATION_NOT_ACTIVE</strong> — this
@@ -198,7 +201,7 @@ Content-Type: application/json
             hours in) — never wait for expiry.
           </li>
           <li>
-            <strong>Verify the signature</strong> with StackMate’s public
+            <strong>Verify the signature</strong> with {appName}’s public
             signing key before trusting the claims. A token whose
             signature fails verification must be treated as no license.
           </li>
@@ -250,7 +253,7 @@ Content-Type: application/json
 
       <GuideCard id="webhooks" title="5. Webhook receiver spec">
         <p>
-          StackMate pushes license lifecycle events to every webhook
+          {appName} pushes license lifecycle events to every webhook
           endpoint registered for the site (Settings → Webhooks). The
           events are:{" "}
           <span className="sm-mono">license.activated</span>,{" "}
@@ -333,7 +336,7 @@ Content-Type: application/json
           <li>
             Link the customer to the renewal / contact channel the
             business provides (the renewal invoice is created by
-            StackMate; the product links to it, it never creates payment
+            {appName}; the product links to it, it never creates payment
             state itself).
           </li>
           <li>
@@ -347,7 +350,7 @@ Content-Type: application/json
             to avoid interruption”) and keep full access.
           </li>
           <li>
-            After a renewal payment is verified, StackMate reactivates
+            After a renewal payment is verified, {appName} reactivates
             the license and pushes{" "}
             <span className="sm-mono">license.reactivated</span> — the
             product restores access on that event (and on the next

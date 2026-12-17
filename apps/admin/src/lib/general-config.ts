@@ -22,6 +22,9 @@ export interface GeneralConfig {
   app_description: string;
   support_email: string;
   favicon_url: string | null;
+  logo_url: string | null;
+  logo_dark_url: string | null;
+  brand_color: string;
 }
 
 export const GENERAL_CONFIG_QUERY_KEY = ["public", "general-config"] as const;
@@ -32,6 +35,9 @@ export const DEFAULT_GENERAL_CONFIG: GeneralConfig = {
   app_description: "",
   support_email: "",
   favicon_url: null,
+  logo_url: null,
+  logo_dark_url: null,
+  brand_color: "",
 };
 
 async function fetchGeneralConfig(): Promise<GeneralConfig> {
@@ -57,6 +63,10 @@ async function fetchGeneralConfig(): Promise<GeneralConfig> {
         : DEFAULT_GENERAL_CONFIG.support_email,
     favicon_url:
       typeof data.favicon_url === "string" ? data.favicon_url : null,
+    logo_url: typeof data.logo_url === "string" ? data.logo_url : null,
+    logo_dark_url:
+      typeof data.logo_dark_url === "string" ? data.logo_dark_url : null,
+    brand_color: typeof data.brand_color === "string" ? data.brand_color : "",
   };
 }
 
@@ -89,6 +99,19 @@ export function applyGeneralConfig(config: GeneralConfig): void {
     // /favicon.ico and 404 on every load).
     const fallback = new URL("/favicon.svg", window.location.origin).href;
     if (icon.href !== fallback) icon.href = fallback;
+  }
+  // Brand color config -> accent token + theme-color meta.
+  if (/^#[0-9a-fA-F]{6}$/.test(config.brand_color)) {
+    document.documentElement.style.setProperty("--sm-accent", config.brand_color);
+    let themeMeta = head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!themeMeta) {
+      themeMeta = document.createElement("meta");
+      themeMeta.name = "theme-color";
+      head.appendChild(themeMeta);
+    }
+    themeMeta.content = config.brand_color;
+  } else {
+    document.documentElement.style.removeProperty("--sm-accent");
   }
   if (config.app_description) {
     let meta = head.querySelector<HTMLMetaElement>('meta[name="description"]');

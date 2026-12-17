@@ -106,7 +106,8 @@ export function formatMinorAmount(amountMinor: number, currencyCode: string): st
 }
 
 export function buildPaymentApprovedEmail(
-  data: Extract<NotificationEmailPayload, { template: "payment_approved" }>
+  data: Extract<NotificationEmailPayload, { template: "payment_approved" }>,
+  appName = "StackMate"
 ): NotificationEmail {
   const amount = formatMinorAmount(data.amount_minor, data.currency_code);
   const partialLine =
@@ -119,7 +120,7 @@ export function buildPaymentApprovedEmail(
     `Good news — your payment of ${amount} for order ${data.order_reference} has been approved.`,
   ];
   if (partialLine) textLines.push("", partialLine);
-  textLines.push("", "Thank you for your payment.", "", "— StackMate");
+  textLines.push("", "Thank you for your payment.", "", `— ${appName}`);
   return {
     to: data.to,
     subject: `Payment approved — order ${data.order_reference}`,
@@ -129,13 +130,14 @@ export function buildPaymentApprovedEmail(
       `<p>Good news — your payment of ${escapeHtml(amount)} for order ${escapeHtml(data.order_reference)} has been approved.</p>`,
       ...(partialLine ? [`<p>${escapeHtml(partialLine)}</p>`] : []),
       "<p>Thank you for your payment.</p>",
-      "<p>— StackMate</p>",
+      `<p>— ${escapeHtml(appName)}</p>`,
     ].join("\n"),
   };
 }
 
 export function buildPaymentRejectedEmail(
-  data: Extract<NotificationEmailPayload, { template: "payment_rejected" }>
+  data: Extract<NotificationEmailPayload, { template: "payment_rejected" }>,
+  appName = "StackMate"
 ): NotificationEmail {
   const text = [
     `Hi ${data.customer_name},`,
@@ -146,7 +148,7 @@ export function buildPaymentRejectedEmail(
     "",
     "Please review the details and submit a new payment, or contact support if you need help.",
     "",
-    "— StackMate",
+    `— ${appName}`,
   ].join("\n");
   return {
     to: data.to,
@@ -157,16 +159,16 @@ export function buildPaymentRejectedEmail(
       `<p>Your payment for order ${escapeHtml(data.order_reference)} could not be approved.</p>`,
       `<p>Reason (${escapeHtml(data.reason_code)}): ${escapeHtml(data.customer_message)}</p>`,
       "<p>Please review the details and submit a new payment, or contact support if you need help.</p>",
-      "<p>— StackMate</p>",
+      `<p>— ${escapeHtml(appName)}</p>`,
     ].join("\n"),
   };
 }
 
 /** Render a parsed notification payload with its code-defined template. */
-export function renderNotificationEmail(payload: NotificationEmailPayload): NotificationEmail {
+export function renderNotificationEmail(payload: NotificationEmailPayload, appName?: string): NotificationEmail {
   return payload.template === "payment_approved"
-    ? buildPaymentApprovedEmail(payload)
-    : buildPaymentRejectedEmail(payload);
+    ? buildPaymentApprovedEmail(payload, appName)
+    : buildPaymentRejectedEmail(payload, appName);
 }
 
 function isNonEmptyString(value: unknown): value is string {

@@ -164,44 +164,76 @@ export async function sendEmailsBounded(
   return results;
 }
 
+export interface EmailIdentity {
+  appName?: string;
+  logoUrl?: string | null;
+  brandColor?: string;
+  supportEmail?: string;
+}
+
+function esc(v: string): string {
+  return v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function identityHeader(id?: EmailIdentity): string {
+  const name = esc(id?.appName?.trim() || "StackMate");
+  const color = id?.brandColor && /^#[0-9a-fA-F]{6}$/.test(id.brandColor) ? id.brandColor : "#141414";
+  const logo = id?.logoUrl
+    ? `<img src="${esc(id.logoUrl)}" alt="${name}" height="32" style="display:block;height:32px;width:auto" />`
+    : `<span style="font-weight:700;font-size:18px;color:${color}">${name}</span>`;
+  return `<div style="margin-bottom:16px">${logo}</div>`;
+}
+
+function identityFooter(id?: EmailIdentity): string {
+  return id?.supportEmail
+    ? `<p style="color:#666;font-size:12px">Need help? Contact <a href="mailto:${esc(id.supportEmail)}">${esc(id.supportEmail)}</a>.</p>`
+    : "";
+}
+
 export function buildVerificationEmail(
-  url: string
+  url: string,
+  identity?: EmailIdentity
 ): { subject: string; text: string; html: string } {
   return {
-    subject: "Verify your StackMate email",
+    subject: `Verify your ${identity?.appName?.trim() || "StackMate"} email`,
     text: [
-      "You were given access to StackMate as a staff member.",
+      `You were given access to ${identity?.appName?.trim() || "StackMate"} as a staff member.`,
       "",
       `Verify your email here (valid for 1 hour): ${url}`,
       "",
       "If you were not expecting this, ignore this email — your account stays unverified and cannot sign in.",
     ].join("\n"),
     html: [
-      "<p>You were given access to StackMate as a staff member.</p>",
+      identityHeader(identity),
+      `<p>You were given access to ${identity?.appName?.trim() || "StackMate"} as a staff member.</p>`,
       `<p><a href="${url}">Verify your email</a> (valid for 1 hour).</p>`,
       "<p>If you were not expecting this, ignore this email — your account stays unverified and cannot sign in.</p>",
+      identityFooter(identity),
     ].join("\n"),
   };
 }
 
 export function buildPasswordResetEmail(
   appUrl: string,
-  token: string
+  token: string,
+  identity?: EmailIdentity
 ): { subject: string; text: string; html: string } {
   const url = `${appUrl.replace(/\/+$/, "")}/reset-password?token=${token}`;
   return {
-    subject: "Reset your StackMate password",
+    subject: `Reset your ${identity?.appName?.trim() || "StackMate"} password`,
     text: [
-      "You asked to reset your StackMate staff password.",
+      `You asked to reset your ${identity?.appName?.trim() || "StackMate"} staff password.`,
       "",
       `Reset it here (valid for 1 hour, single use): ${url}`,
       "",
       "If you did not ask for this, ignore this email — your password stays unchanged.",
     ].join("\n"),
     html: [
-      "<p>You asked to reset your StackMate staff password.</p>",
+      identityHeader(identity),
+      `<p>You asked to reset your ${identity?.appName?.trim() || "StackMate"} staff password.</p>`,
       `<p><a href="${url}">Reset your password</a> (valid for 1 hour, single use).</p>`,
       "<p>If you did not ask for this, ignore this email — your password stays unchanged.</p>",
+      identityFooter(identity),
     ].join("\n"),
   };
 }
@@ -209,36 +241,40 @@ export function buildPasswordResetEmail(
 export function buildInvitationEmail(
   appUrl: string,
   token: string,
-  roles: string[]
+  roles: string[],
+  identity?: EmailIdentity
 ): { subject: string; text: string; html: string } {
   const url = `${appUrl.replace(/\/+$/, "")}/accept-invitation?token=${token}`;
   const roleText = roles.length > 0 ? ` (roles: ${roles.join(", ")})` : "";
   return {
-    subject: "You are invited to StackMate",
+    subject: `You are invited to ${identity?.appName?.trim() || "StackMate"}`,
     text: [
-      `You have been invited to join StackMate as a staff member${roleText}.`,
+      `You have been invited to join ${identity?.appName?.trim() || "StackMate"} as a staff member${roleText}.`,
       "",
       `Accept the invitation here (valid for 7 days): ${url}`,
       "",
       "If you were not expecting this, ignore this email.",
     ].join("\n"),
     html: [
-      `<p>You have been invited to join StackMate as a staff member${roleText}.</p>`,
+      identityHeader(identity),
+      `<p>You have been invited to join ${identity?.appName?.trim() || "StackMate"} as a staff member${roleText}.</p>`,
       `<p><a href="${url}">Accept the invitation</a> (valid for 7 days).</p>`,
       "<p>If you were not expecting this, ignore this email.</p>",
+      identityFooter(identity),
     ].join("\n"),
   };
 }
 
 export function buildTwoFactorRecoveryEmail(
   appUrl: string,
-  token: string
+  token: string,
+  identity?: EmailIdentity
 ): { subject: string; text: string; html: string } {
   const url = `${appUrl.replace(/\/+$/, "")}/two-factor-recovery?token=${token}`;
   return {
-    subject: "Recover your StackMate two-factor authentication",
+    subject: `Recover your ${identity?.appName?.trim() || "StackMate"} two-factor authentication`,
     text: [
-      "You asked to recover access to your StackMate account because you lost your authenticator device.",
+      `You asked to recover access to your ${identity?.appName?.trim() || "StackMate"} account because you lost your authenticator device.`,
       "",
       `Continue here (valid for 1 hour, single use): ${url}`,
       "You will need to enter your password. This only disables two-factor authentication — it does not change your password.",
@@ -246,18 +282,20 @@ export function buildTwoFactorRecoveryEmail(
       "If you did not ask for this, ignore this email — your two-factor authentication stays on.",
     ].join("\n"),
     html: [
-      "<p>You asked to recover access to your StackMate account because you lost your authenticator device.</p>",
+      identityHeader(identity),
+      `<p>You asked to recover access to your ${identity?.appName?.trim() || "StackMate"} account because you lost your authenticator device.</p>`,
       `<p><a href="${url}">Recover two-factor authentication</a> (valid for 1 hour, single use).</p>`,
       "<p>You will need to enter your password. This only disables two-factor authentication — it does not change your password.</p>",
       "<p>If you did not ask for this, ignore this email — your two-factor authentication stays on.</p>",
+      identityFooter(identity),
     ].join("\n"),
   };
 }
 
-export function buildTestEmail(): { subject: string; text: string; html: string } {
+export function buildTestEmail(identity?: EmailIdentity): { subject: string; text: string; html: string } {
   return {
-    subject: "StackMate test email",
-    text: "This is a test email from StackMate. Your SMTP settings work.",
-    html: "<p>This is a test email from StackMate. Your SMTP settings work.</p>",
+    subject: `${identity?.appName?.trim() || "StackMate"} test email`,
+    text: `This is a test email from ${identity?.appName?.trim() || "StackMate"}. Your SMTP settings work.`,
+    html: identityHeader(identity) + `<p>This is a test email from ${identity?.appName?.trim() || "StackMate"}. Your SMTP settings work.</p>` + identityFooter(identity),
   };
 }

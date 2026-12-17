@@ -18,7 +18,7 @@
 import { formatDisplayDateDDMMYYYY } from "../../../../../packages/contracts/src/index.ts";
 import { and } from "drizzle-orm";
 import { buildInvitationEmail } from "../../modules/email/service.ts";
-import { resolvePublicBaseUrl } from "../../modules/general-settings/service.ts";
+import { resolveAppIdentity, resolvePublicBaseUrl } from "../../modules/general-settings/service.ts";
 import { appendAuditLog } from "../../modules/audit/service.ts";
 import type { StackMateBindings } from "../../env.ts";
 import { AppError } from "../../shared/errors.ts";
@@ -291,7 +291,7 @@ export function registerAdminUsersRoutes(app: Hono<AppEnv>): void {
     try {
       const result = await sendEmailViaSmtp(store, env, {
         to: created.invitation.email,
-        ...buildInvitationEmail(await resolvePublicBaseUrl(store, env.APP_URL), created.token_once, created.invitation.role_keys),
+        ...buildInvitationEmail(await resolvePublicBaseUrl(store, env.APP_URL), created.token_once, created.invitation.role_keys, await resolveAppIdentity(store, env.APP_URL)),
       });
       emailSent = result.sent;
       emailError = result.error;

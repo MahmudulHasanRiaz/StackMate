@@ -18,7 +18,7 @@
 import { loadAuthConfig } from "../modules/auth-config/service.ts";
 import { DEFAULT_GENERAL_SETTINGS, loadGeneralSettings, publicViewOf } from "../modules/general-settings/service.ts";
 import { isSuperAdminProvisioned } from "../modules/identity/service.ts";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AppEnv } from "../types/context.ts";
 import { jsonResponse, getClientIp } from "../shared/http.ts";
 
@@ -188,5 +188,71 @@ export function registerMetaRoutes(app: Hono<AppEnv>): void {
           : {}),
       },
     });
+  });
+
+  const serveBrandLogo = (dark: boolean) => async (c: Context<AppEnv>) => {
+    const store = c.var.store;
+    const env = c.var.env;
+    const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
+    if (!maybeDrizzle.drizzleDb) return new Response(null, { status: 404 });
+    const row = await loadGeneralSettings(
+      maybeDrizzle.drizzleDb as Parameters<typeof loadGeneralSettings>[0],
+      env.HYPERDRIVE_NO_CACHE.connectionString
+    ).catch(() => null);
+    const key = dark ? row?.logoDarkObjectKey : row?.logoObjectKey;
+    if (!key) return new Response(null, { status: 404 });
+    const bucket = (store as unknown as { r2Bucket?: unknown }).r2Bucket as
+      | { get: (key: string) => Promise<{ arrayBuffer: () => Promise<ArrayBuffer>; httpMetadata?: { contentType?: string } } | null> }
+      | undefined;
+    try {
+      const obj = await bucket?.get(key);
+      if (!obj) return new Response(null, { status: 404 });
+      const bytes = await obj.arrayBuffer();
+      const contentType = (dark ? row?.logoDarkContentType : row?.logoContentType) ?? "image/png";
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": contentType,
+          "Cache-Control": "public, max-age=86400",
+          "X-Content-Type-Options": "nosniff",
+          ...(contentType === "image/svg+xml" ? { "Content-Security-Policy": "sandbox" } : {}),
+        },
+      });
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+  };
+  app.get("/api/v1/logo", serveBrandLogo(false));
+  app.get("/api/v1/logo-dark", serveBrandLogo(true));
+  app.get("/manifest.webmanifest", async (c) => {
+    const store = c.var.store;
+    const env = c.var.env;
+    const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
+    const row = maybeDrizzle.drizzleDb
+      ? await loadGeneralSettings(
+          maybeDrizzle.drizzleDb as Parameters<typeof loadGeneralSettings>[0],
+          env.HYPERDRIVE_NO_CACHE.connectionString
+        ).catch(() => null)
+      : null;
+    const view = publicViewOf(row);
+    const icons = view.logo_url
+      ? [{ src: view.logo_url, sizes: "any", type: row?.logoContentType ?? "image/png", purpose: "any" }]
+      : view.favicon_url
+        ? [{ src: view.favicon_url, sizes: "any", type: row?.faviconContentType ?? "image/png", purpose: "any" }]
+        : [{ src: "/favicon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }];
+    return new Response(
+      JSON.stringify({
+        name: view.app_title,
+        short_name: view.app_name,
+        description: view.app_description || undefined,
+        start_url: "/",
+        scope: "/",
+        display: "standalone",
+        theme_color: view.brand_color || "#141414",
+        background_color: "#141414",
+        icons,
+      }),
+      { status: 200, headers: { "Content-Type": "application/manifest+json", "Cache-Control": "public, max-age=3600" } }
+    );
   });
 }

@@ -271,7 +271,7 @@ export function EmailSettingsSection() {
     has_password: false,
     tls_mode: "starttls",
     from_address: "",
-    from_name: "StackMate",
+    from_name: "",
     enabled: false,
     updated_at: null,
   };

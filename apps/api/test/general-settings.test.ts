@@ -320,6 +320,52 @@ describe.skipIf(!DATABASE_URL)("General Settings (Postgres)", () => {
     }
   });
 
+
+  it("brand logo + dark logo + brand color are config-sourced everywhere", async () => {
+    const up = await api("/api/v1/admin/general-settings/logo", {
+      method: "POST",
+      body: { filename: "logo.png", content_type: "image/png", content_base64: PNG_1X1_BASE64, kind: "logo" },
+      cookie: superCookie,
+    });
+    assert.equal(up.status, 201, JSON.stringify(up.body));
+    assert.equal(up.body.data.logo_url, "/api/v1/logo");
+    const upDark = await api("/api/v1/admin/general-settings/logo", {
+      method: "POST",
+      body: { filename: "logo-dark.png", content_type: "image/png", content_base64: PNG_1X1_BASE64, kind: "logo_dark" },
+      cookie: superCookie,
+    });
+    assert.equal(upDark.status, 201, JSON.stringify(upDark.body));
+    assert.equal(upDark.body.data.logo_url, "/api/v1/logo-dark");
+    const bad = await api("/api/v1/admin/general-settings/logo", {
+      method: "POST",
+      body: { filename: "logo.png", content_type: "image/png", content_base64: Buffer.from("not png").toString("base64"), kind: "logo" },
+      cookie: superCookie,
+    });
+    assert.equal(bad.status, 415, JSON.stringify(bad.body));
+    const saved = await api("/api/v1/admin/general-settings", {
+      method: "PUT", body: { brand_color: "#FF5500" }, cookie: superCookie,
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.data.brand_color, "#ff5500");
+    assert.equal(saved.body.data.logo_url, "/api/v1/logo");
+    const pub = await api("/api/v1/general-config");
+    assert.equal(pub.body.data.logo_url, "/api/v1/logo");
+    assert.equal(pub.body.data.logo_dark_url, "/api/v1/logo-dark");
+    assert.equal(pub.body.data.brand_color, "#ff5500");
+    const logo = await api("/api/v1/logo");
+    assert.equal(logo.status, 200);
+    const manifest = await api("/manifest.webmanifest");
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.body.theme_color, "#ff5500");
+    assert.equal(manifest.body.icons[0].src, "/api/v1/logo");
+    const cleared = await api("/api/v1/admin/general-settings", {
+      method: "PUT", body: { clear_logo: true, clear_logo_dark: true, brand_color: "" }, cookie: superCookie,
+    });
+    assert.equal(cleared.body.data.logo_url, null);
+    const gone = await api("/api/v1/logo");
+    assert.equal(gone.status, 404);
+  });
+
   it("PUT is audit-logged as general.settings.updated", async () => {
     const logs = await api(
       "/api/v1/admin/audit-logs?resource_type=general_settings",
