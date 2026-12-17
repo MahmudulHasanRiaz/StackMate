@@ -177,7 +177,7 @@ describe("Recoverable licence key", () => {
     const noPerm = {
       ...SUPER_ACTOR,
       permissions: [],
-      role: "viewer",
+      roles: [],
     } as never;
     await assert.rejects(
       revealLicenseKeyByAdmin(store, noPerm, granted.license.id, ENCRYPTION_SECRET, "t")
