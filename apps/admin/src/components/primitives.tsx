@@ -26,6 +26,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { gravatarUrl } from "../lib/gravatar";
+import { copyText } from "../lib/clipboard";
 import {
   AlertCircle,
   AlertTriangle,
@@ -1177,13 +1178,17 @@ export function Breadcrumb({
 /* ------------------------------------------------------------------ */
 export function CopyButton({ value, label }: { value: string; label?: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   const onCopy = async () => {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyText(value);
+      setFailed(false);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      /* clipboard unavailable — no silent failure elsewhere to fix */
+      setCopied(false);
+      setFailed(true);
+      window.setTimeout(() => setFailed(false), 3000);
     }
   };
   return (
@@ -1191,10 +1196,10 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
       type="button"
       className="sm-copy-btn"
       aria-label={label ?? "Copy to clipboard"}
-      title={copied ? "Copied" : "Copy"}
+      title={copied ? "Copied" : failed ? "Copy failed — copy manually" : "Copy"}
       onClick={onCopy}
     >
-      {copied ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={2} />}
+      {copied ? <Check size={16} strokeWidth={2} /> : failed ? <X size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={2} />}
     </button>
   );
 }

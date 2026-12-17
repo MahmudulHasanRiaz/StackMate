@@ -27,6 +27,7 @@ import {
   useAdminMutation,
 } from "../lib/section-kit";
 import { listKey } from "../lib/query";
+import { copyText } from "../lib/clipboard";
 import { ApiClientError, apiRequest } from "../lib/api-client";
 import {
   Alert,
@@ -239,7 +240,7 @@ export function ApiTokensSection() {
   const copyValue = async () => {
     if (!created) return;
     try {
-      await navigator.clipboard.writeText(created.value);
+      await copyText(created.value);
       setCopied(true);
     } catch {
       // Clipboard API unavailable (non-secure context) — the value
