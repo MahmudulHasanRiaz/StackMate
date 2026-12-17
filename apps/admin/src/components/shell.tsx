@@ -309,7 +309,7 @@ export const NAVIGATION_GROUPS: ReadonlyArray<{
 const NAV_COLLAPSED_KEY = "sm-nav-collapsed";
 
 function useNavCollapsed(
-  defaultCollapsed: boolean,
+  defaultCollapsed: boolean | (() => boolean),
 ): [
   boolean,
   () => void,
@@ -324,7 +324,9 @@ function useNavCollapsed(
     } catch {
       /* storage unavailable — fall through to the default */
     }
-    return defaultCollapsed;
+    return typeof defaultCollapsed === "function"
+      ? defaultCollapsed()
+      : defaultCollapsed;
   });
   const setCollapsed = useCallback((next: boolean) => {
     setCollapsedState(next);
@@ -1563,7 +1565,14 @@ function TopbarBrand() {
 
 export function MainShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [navCollapsed, toggleNavCollapsed] = useNavCollapsed(false);
+  const [navCollapsed, toggleNavCollapsed] = useNavCollapsed(
+    // 901–1280px defaults to the rail ONLY when the user has never
+    // pinned a state. A stored pin (expanded or collapsed) always
+    // wins over the breakpoint — the old CSS forced the rail at
+    // this width whatever the pin, so "Expand menu" could never
+    // keep the sidebar expanded (owner bug 2026-12-17).
+    () => window.innerWidth <= 1280,
+  );
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   useEffect(() => {
