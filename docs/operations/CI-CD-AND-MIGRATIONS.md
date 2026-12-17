@@ -2,6 +2,14 @@
 
 ## 0. Status — read this first
 
+**Build-once release (2026-12-18):** deploys now run through
+`release.yml` (build once from `main` → staging version →
+production promote, same artifact) and `rollback.yml`. The old
+`deploy-staging.yml` / `deploy-production.yml` double-build
+workflows and the `staging` branch flow are retired. Current
+runbook: [BUILD-ONCE-RELEASE.md](BUILD-ONCE-RELEASE.md). Sections
+below are historical setup detail where they conflict.
+
 **CI is green** (run #20, commit `16b5b59`, 2026-11-15 ~16:29 +06,
 1m 8s — all steps passed; runs #11–#20 all passed). The first
 smoke-check failure (run #7, Node 22.14.0 cannot import `.ts`) was

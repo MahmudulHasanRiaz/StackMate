@@ -1,0 +1,79 @@
+name: Rollback Worker version
+
+# Roll staging or production back to an exact previous Worker
+# version (the previous_version_id printed in the Release run
+# summary). Creates a new deployment at 100% for that version.
+# Database migrations are NOT rolled back — expand-contract keeps
+# previous code compatible; use a corrective forward migration.
+# Runbook: docs/operations/BUILD-ONCE-RELEASE.md
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to roll back"
+        required: true
+        type: choice
+        options: [staging, production]
+      version_id:
+        description: "Exact previous Worker version ID (UUID from release summary)"
+        required: true
+        type: string
+      confirm:
+        description: 'Type the environment name again to confirm (staging or production)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stackmate-release
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Rollback ${{ inputs.environment }} to previous version
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Confirm matches environment and runs from main
+        run: |
+          if [ "${{ inputs.confirm }}" != "${{ inputs.environment }}" ]; then
+            echo "Aborting: confirm must exactly match the chosen environment."
+            exit 1
+          fi
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Aborting: rollback runs from main only."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Rollback Worker version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: >-
+          node scripts/rollback-worker.mjs
+          --env "${{ inputs.environment }}"
+          --version-id "${{ inputs.version_id }}"
+          --confirm "${{ inputs.confirm }}"
+
+      - name: Smoke after rollback
+        env:
+          PROD_URL: ${{ vars.STACKMATE_API_URL }}
+          STAGING_URL: ${{ vars.STACKMATE_STAGING_API_URL }}
+        run: |
+          if [ "${{ inputs.environment }}" = "production" ]; then URL="$PROD_URL"; else URL="$STAGING_URL"; fi
+          test -n "$URL"
+          curl -fsS "$URL/api/v1/health"
+          curl -fsS "$URL/api/v1/ready"
+          curl -fsS "$URL/" | grep -qi "<!doctype html\|<html"

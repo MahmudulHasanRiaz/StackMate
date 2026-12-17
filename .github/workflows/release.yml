@@ -1,0 +1,262 @@
+name: Release (build once)
+
+# Build-once deploy-anywhere (Boss 2026-12-18). ONE long-lived
+# branch: main. Staging is an ENVIRONMENT, not a branch.
+#
+#   build (once, full gates) -> staging version -> production promote
+#
+# The same checksum-verified artifact (Worker bundle + admin SPA)
+# is uploaded as a Worker version to staging, smoke-tested, then
+# promoted to production with NO rebuild and NO re-test. Version
+# IDs differ per environment (a Cloudflare version captures
+# bindings; staging/production are different Workers) — the
+# code+assets bytes are identical. Plain vars + secrets come from
+# each GitHub environment and land inside that env's version.
+# Migrations run per environment before its version deploy
+# (expand-contract, forward-only). Rollback: rollback.yml.
+# Runbook: docs/operations/BUILD-ONCE-RELEASE.md
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "release" to build once and deploy to STAGING'
+        required: true
+        type: string
+      promote_production:
+        description: "After staging smoke passes, promote the SAME artifact to production (approval required)"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stackmate-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build once (full gates + release artifact)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: stackmate_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Confirm release was explicitly typed and runs from main
+        run: |
+          if [ "${{ inputs.confirm }}" != "release" ]; then
+            echo 'Aborting: the confirm input must be exactly "release".'
+            exit 1
+          fi
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Aborting: releases build from main only (got ${{ github.ref }})."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Full gates (validate, migrations, openapi, lint, typecheck, tests)
+        run: |
+          pnpm run validate:repo
+          pnpm run db:check
+          pnpm run check:openapi
+          pnpm run lint
+          pnpm run typecheck
+          pnpm test
+
+      - name: Postgres integration tests (not skipped)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/stackmate_test
+        run: pnpm exec vitest run apps/api/test/drizzle-store.integration.test.ts apps/api/test/backups.test.ts apps/api/test/tx-guard.test.ts
+
+      - name: Build the ONE release artifact
+        run: node scripts/build-release.mjs
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stackmate-release-${{ github.sha }}
+          path: release/
+          retention-days: 7
+          if-no-files-found: error
+
+  staging:
+    name: Deploy artifact to staging (version upload + 100%)
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    outputs:
+      version_id: ${{ steps.deploy.outputs.version_id }}
+      previous_version_id: ${{ steps.deploy.outputs.previous_version_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: stackmate-release-${{ github.sha }}
+          path: release
+
+      - name: Guard staging database URL (session-mode Supabase only)
+        env:
+          GUARD_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+          GUARD_LABEL: STAGING_DIRECT_DATABASE_URL
+          GUARD_EXPECTED_REF: wputqrlpwwxoiunnwves
+        run: node scripts/migration-url-guard.mjs --require-supabase
+
+      - name: Pre-deploy backup (blocks on failure)
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+          EXPECTED_SUPABASE_REF: wputqrlpwwxoiunnwves
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/pre-deploy-backup.mjs
+
+      - name: Migrate staging database
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.STAGING_DIRECT_DATABASE_URL }}
+          EXPECTED_SUPABASE_REF: wputqrlpwwxoiunnwves
+        run: pnpm run db:migrate:deploy
+
+      - name: Upload + promote staging Worker version (no rebuild)
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          STACKMATE_API_URL: ${{ vars.STACKMATE_STAGING_API_URL }}
+          CANONICAL_HOST: ${{ vars.CANONICAL_HOST }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+          REDIRECT_HOSTS: ${{ vars.REDIRECT_HOSTS }}
+          ENCRYPTION_KEY_V1: ${{ secrets.ENCRYPTION_KEY_V1 }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          LICENSE_VERIFIER_SECRET: ${{ secrets.LICENSE_VERIFIER_SECRET }}
+          CHECKOUT_TOKEN_SECRET: ${{ secrets.CHECKOUT_TOKEN_SECRET }}
+          SETUP_TOKEN: ${{ secrets.SETUP_TOKEN }}
+        run: node scripts/deploy-release-version.mjs --env staging
+
+      - name: Staging smoke (health, ready, admin, noindex)
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_STAGING_API_URL }}
+        run: |
+          test -n "$STACKMATE_API_URL"
+          curl -fsS "$STACKMATE_API_URL/api/v1/health"
+          curl -fsS "$STACKMATE_API_URL/api/v1/ready"
+          curl -fsS "$STACKMATE_API_URL/" | grep -qi "<!doctype html\|<html"
+          curl -fsS "$STACKMATE_API_URL/robots.txt" | grep -q "Disallow: /"
+
+  production:
+    name: Promote SAME artifact to production (no rebuild)
+    needs: staging
+    if: ${{ inputs.promote_production }}
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      version_id: ${{ steps.deploy.outputs.version_id }}
+      previous_version_id: ${{ steps.deploy.outputs.previous_version_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: stackmate-release-${{ github.sha }}
+          path: release
+
+      - name: Guard production database URL (session-mode Supabase only)
+        env:
+          GUARD_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          GUARD_LABEL: DIRECT_DATABASE_URL
+          GUARD_EXPECTED_REF: rwmcxqlcrarqzzbifxvh
+        run: node scripts/migration-url-guard.mjs --require-supabase
+
+      - name: Guard production config (before backup/migrations)
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/check-production-config.mjs
+
+      - name: Pre-deploy backup (blocks on failure)
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          EXPECTED_SUPABASE_REF: rwmcxqlcrarqzzbifxvh
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+        run: node scripts/pre-deploy-backup.mjs
+
+      - name: Migrate production database
+        env:
+          DATABASE_MIGRATION_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          EXPECTED_SUPABASE_REF: rwmcxqlcrarqzzbifxvh
+        run: pnpm run db:migrate:deploy
+
+      - name: Upload + promote production Worker version (same artifact)
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          CANONICAL_HOST: ${{ vars.CANONICAL_HOST }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+          REDIRECT_HOSTS: ${{ vars.REDIRECT_HOSTS }}
+          ENCRYPTION_KEY_V1: ${{ secrets.ENCRYPTION_KEY_V1 }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          LICENSE_VERIFIER_SECRET: ${{ secrets.LICENSE_VERIFIER_SECRET }}
+          CHECKOUT_TOKEN_SECRET: ${{ secrets.CHECKOUT_TOKEN_SECRET }}
+          SETUP_TOKEN: ${{ secrets.SETUP_TOKEN }}
+        run: node scripts/deploy-release-version.mjs --env production
+
+      - name: Production smoke (health, ready, admin, noindex, redirect)
+        env:
+          STACKMATE_API_URL: ${{ vars.STACKMATE_API_URL }}
+          REDIRECT_HOSTS: ${{ vars.REDIRECT_HOSTS }}
+        run: |
+          test -n "$STACKMATE_API_URL"
+          curl -fsS "$STACKMATE_API_URL/api/v1/health"
+          curl -fsS "$STACKMATE_API_URL/api/v1/ready"
+          curl -fsS "$STACKMATE_API_URL/" | grep -qi "<!doctype html\|<html"
+          curl -fsS "$STACKMATE_API_URL/robots.txt" | grep -q "Disallow: /"
+          curl -fsSI "$STACKMATE_API_URL/" | grep -qi "x-robots-tag: noindex"
+          first_redirect_host="$(echo "$REDIRECT_HOSTS" | cut -d, -f1 | tr -d ' ')"
+          if [ -n "$first_redirect_host" ]; then
+            redirect="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$first_redirect_host/orders?smoke=1")"
+            echo "redirect: $redirect"
+            [ "$redirect" = "308 $STACKMATE_API_URL/orders?smoke=1" ]
+          fi

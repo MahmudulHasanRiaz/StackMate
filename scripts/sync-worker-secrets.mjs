@@ -2,9 +2,10 @@
 //
 // Boss decision 2026-12-16: Worker secrets live in the GitHub
 // environment (production/staging), NOT typed into the Cloudflare
-// dashboard — dashboard entries can be wiped by a deploy. The deploy
-// workflows run this AFTER `wrangler deploy`, piping the values to
-// `wrangler secret bulk` over stdin. Values are never printed,
+// dashboard — dashboard entries can be wiped by a deploy. The
+// release workflow uploads them WITH the Worker version via a temp
+// --secrets-file (scripts/deploy-release-version.mjs); this module
+// is the shared collect/validate logic. Values are never printed,
 // logged, or written to a file; only secret NAMES are reported.
 // GitHub masks registered secret values in workflow logs.
 //
