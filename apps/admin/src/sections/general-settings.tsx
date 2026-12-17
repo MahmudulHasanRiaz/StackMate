@@ -362,7 +362,7 @@ function GeneralSettingsForm({ initial }: { initial: GeneralSettingsView }) {
             </div>
           </GroupField>
         ))}
-        <Field label="Brand color" htmlFor="general-brand-color" hint="Accent color for the dashboard, emails and PWA theme. Leave empty for the built-in accent.">
+        <Field label="Brand color" htmlFor="general-brand-color" hint="Full dashboard theme color — backgrounds, hover, borders, badges and charts derive from it. Leave empty for the built-in color.">
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input id="general-brand-color" type="color" value={brandColor || "#00e599"}
               onChange={(e) => setBrandColor(e.target.value)}

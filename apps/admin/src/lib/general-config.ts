@@ -102,7 +102,12 @@ export function applyGeneralConfig(config: GeneralConfig): void {
   }
   // Brand color config -> accent token + theme-color meta.
   if (/^#[0-9a-fA-F]{6}$/.test(config.brand_color)) {
-    document.documentElement.style.setProperty("--sm-accent", config.brand_color);
+    const root = document.documentElement;
+    root.style.setProperty("--sm-brand", config.brand_color);
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(config.brand_color.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    const luminance = 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    root.style.setProperty("--sm-on-brand", luminance > 0.35 ? "#000000" : "#ffffff");
     let themeMeta = head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!themeMeta) {
       themeMeta = document.createElement("meta");
@@ -111,7 +116,8 @@ export function applyGeneralConfig(config: GeneralConfig): void {
     }
     themeMeta.content = config.brand_color;
   } else {
-    document.documentElement.style.removeProperty("--sm-accent");
+    document.documentElement.style.removeProperty("--sm-brand");
+    document.documentElement.style.removeProperty("--sm-on-brand");
   }
   if (config.app_description) {
     let meta = head.querySelector<HTMLMetaElement>('meta[name="description"]');

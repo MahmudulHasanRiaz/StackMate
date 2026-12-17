@@ -262,7 +262,7 @@ export function ProfitLossSection() {
                                   width: 80,
                                   height: 8,
                                   borderRadius: 4,
-                                  backgroundColor: "#00e5991a",
+                                  backgroundColor: "var(--sm-accent-10)",
                                   overflow: "hidden",
                                   flexShrink: 0,
                                 }}
@@ -272,7 +272,7 @@ export function ProfitLossSection() {
                                     display: "block",
                                     height: "100%",
                                     width: `${Math.min(100, share)}%`,
-                                    backgroundColor: "#00E599",
+                                    backgroundColor: "var(--sm-accent)",
                                     borderRadius: 4,
                                   }}
                                 />
@@ -382,7 +382,7 @@ export function ProfitLossSection() {
                                   height: 8,
                                   borderRadius: 4,
                                   backgroundColor:
-                                    point.netMinor >= 0 ? "#00e5991a" : "#64748b33",
+                                    point.netMinor >= 0 ? "var(--sm-accent-10)" : "#64748b33",
                                   overflow: "hidden",
                                 }}
                               >
@@ -392,7 +392,7 @@ export function ProfitLossSection() {
                                     height: "100%",
                                     width: `${Math.min(100, width)}%`,
                                     backgroundColor:
-                                      point.netMinor >= 0 ? "#00E599" : "#64748B",
+                                      point.netMinor >= 0 ? "var(--sm-accent)" : "#64748B",
                                     borderRadius: 4,
                                   }}
                                 />

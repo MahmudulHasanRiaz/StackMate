@@ -54,11 +54,11 @@
      elevated panel reads lighter than the #000 page; metric cards
      stay #000) is for ELEVATED PANELS only — cards, menus, drawers,
      facts. Chrome (topbar/sidebar/inputs) keeps --sm-surface. */
-  --sm-bg: #000000;
-  --sm-surface: #101010;
-  --sm-surface-raised: #141414;
-  --sm-surface-muted: #1a1a1a;
-  --sm-surface-hover: #222222;
+  --sm-bg: color-mix(in srgb, var(--sm-brand) 3%, #000000);
+  --sm-surface: color-mix(in srgb, var(--sm-brand) 5%, #101010);
+  --sm-surface-raised: color-mix(in srgb, var(--sm-brand) 6%, #141414);
+  --sm-surface-muted: color-mix(in srgb, var(--sm-brand) 8%, #1a1a1a);
+  --sm-surface-hover: color-mix(in srgb, var(--sm-brand) 11%, #222222);
   /* Nav ladder (owner 2026-11-16 ~12:57 +06, image-105 dark, PIL):
      Neon's dark sidebar is ONE grey ladder — page (20,20,20) →
      hover (33,34,34) → active (43,44,45). Ours was INVERTED
@@ -67,9 +67,9 @@
      shared --sm-surface-* tokens (menus, rows, chips) stay untouched.
      Normal = transparent over the #101010 sidebar; hover #212222;
      active #2B2C2D — active is the strongest step, always. */
-  --sm-nav-hover-bg: #212222;
-  --sm-nav-active-bg: #2b2c2d;
-  --sm-dialog-bg: #0b0b0b;
+  --sm-nav-hover-bg: color-mix(in srgb, var(--sm-brand) 9%, #212222);
+  --sm-nav-active-bg: color-mix(in srgb, var(--sm-brand) 14%, #2b2c2d);
+  --sm-dialog-bg: color-mix(in srgb, var(--sm-brand) 4%, #0b0b0b);
   /* Two border tokens, by role (audit L-11, documented not collapsed):
      --sm-border is the divider/surface border; --sm-border-strong is
      the INTERACTIVE-control border (inputs, selects, buttons, chips,
@@ -78,14 +78,14 @@
      a third border token; dividers use --sm-border, controls use
      --sm-border-strong. Alert borders are separate semantic tokens
      (--sm-success-border etc., already tokenized). */
-  --sm-border: #232323;
-  --sm-border-strong: #333333;
+  --sm-border: color-mix(in srgb, var(--sm-brand) 12%, #232323);
+  --sm-border-strong: color-mix(in srgb, var(--sm-brand) 18%, #333333);
   --sm-text: #f5f5f5;
   --sm-text-muted: #B0B1B2;
 
   /* Tooltip (Neon images 85/95, dark): small dark box, white text —
      NOT a card. The light theme inverts it (see [data-theme="light"]). */
-  --sm-tooltip-bg: #141414;
+  --sm-tooltip-bg: color-mix(in srgb, var(--sm-brand) 6%, #141414);
   --sm-tooltip-text: #ffffff;
 
   /* The one accent — Neon green #00E599 (live neon.com CSS:          */
@@ -97,9 +97,11 @@
   /* mis-attribution — the 180deg class exists in Neon's CSS but is  */
   /* used NOWHERE in the marketing homepage HTML (count 0); the      */
   /* owner's image-85 hovered button is uniformly BRIGHT light green. */
-  --sm-accent: #00e599;
-  --sm-accent-hover: #00c987;
-  --sm-accent-soft: rgba(0, 229, 153, 0.1);
+  --sm-brand: #00e599;
+  --sm-on-brand: #000000;
+  --sm-accent: oklch(from var(--sm-brand) max(l, 0.68) c h);
+  --sm-accent-hover: oklch(from var(--sm-brand) max(calc(l - 0.07), 0.6) c h);
+  --sm-accent-soft: color-mix(in srgb, var(--sm-brand) 10%, transparent);
   /* Green "glow" tint ladder (owner 2026-11-16 ~12:59 +06, Neon saved
      CSS neon-a.css/neon-b.css — VERIFIED: ZERO green box-shadows in
      either file; the glow is translucent #00E599 tints layered, never
@@ -109,24 +111,24 @@
      60=#00e59999. 08 is rgba 8% (the light success wash,
      owner-approved images 86/88). --sm-accent-soft stays a literal
      (same value as --sm-accent-10) so token resolution stays flat. */
-  --sm-accent-04: rgba(0, 229, 153, 0.04);
-  --sm-accent-05: rgba(0, 229, 153, 0.05);
-  --sm-accent-08: rgba(0, 229, 153, 0.08);
-  --sm-accent-10: rgba(0, 229, 153, 0.1);
-  --sm-accent-15: rgba(0, 229, 153, 0.15);
-  --sm-accent-20: rgba(0, 229, 153, 0.2);
-  --sm-accent-30: rgba(0, 229, 153, 0.3);
-  --sm-accent-40: rgba(0, 229, 153, 0.4);
-  --sm-accent-50: rgba(0, 229, 153, 0.5);
-  --sm-accent-60: rgba(0, 229, 153, 0.6);
-  --sm-accent-gradient: linear-gradient(180deg, #6ff2c4 0%, #00e599 100%);
+  --sm-accent-04: color-mix(in srgb, var(--sm-brand) 4%, transparent);
+  --sm-accent-05: color-mix(in srgb, var(--sm-brand) 5%, transparent);
+  --sm-accent-08: color-mix(in srgb, var(--sm-brand) 8%, transparent);
+  --sm-accent-10: color-mix(in srgb, var(--sm-brand) 10%, transparent);
+  --sm-accent-15: color-mix(in srgb, var(--sm-brand) 15%, transparent);
+  --sm-accent-20: color-mix(in srgb, var(--sm-brand) 20%, transparent);
+  --sm-accent-30: color-mix(in srgb, var(--sm-brand) 30%, transparent);
+  --sm-accent-40: color-mix(in srgb, var(--sm-brand) 40%, transparent);
+  --sm-accent-50: color-mix(in srgb, var(--sm-brand) 50%, transparent);
+  --sm-accent-60: color-mix(in srgb, var(--sm-brand) 60%, transparent);
+  --sm-accent-gradient: linear-gradient(180deg, color-mix(in srgb, var(--sm-brand) 55%, #ffffff) 0%, var(--sm-brand) 100%);
   /* Accent button bg: transparent in dark (Neon image-85). Light gets
      the pale green tint — see the light block. */
   --sm-btn-accent-bg: transparent;
   --sm-btn-secondary-bg: transparent;
   /* Active tab: green in dark (established pattern); dark text + dark
      underline in light (Neon image-88) — see the light block. */
-  --sm-tab-active: #00e599;
+  --sm-tab-active: var(--sm-accent);
 
   /* Primary button — Neon (image-81 "Copy prompt"): solid WHITE bg +
      BLACK text in dark mode. Never a green fill. Hover is a SOLID
@@ -136,15 +138,15 @@
      different rule and is untouched. */
   --sm-btn-primary-bg: #ffffff;
   --sm-btn-primary-text: #000000;
-  --sm-btn-primary-hover: #44e48c;
-  --sm-btn-primary-hover-text: #000000;
+  --sm-btn-primary-hover: oklch(from var(--sm-brand) max(l, 0.72) c h);
+  --sm-btn-primary-hover-text: var(--sm-on-brand);
 
   /* Status — the dark success wash is the ladder 10% (was 12%,
      off-ladder, and never applied in dark). It IS applied now: see
      .sm-alert-success — the dark banner gets the same 10% wash Neon
      layers on dark surfaces, instead of a bare bordered panel. */
-  --sm-success-bg: rgba(0, 229, 153, 0.1);
-  --sm-success-text: #00e599;
+  --sm-success-bg: color-mix(in srgb, var(--sm-brand) 10%, transparent);
+  --sm-success-text: var(--sm-accent);
   --sm-warning-bg: rgba(251, 191, 36, 0.12);
   --sm-warning-text: #fcd34d;
   --sm-danger-bg: rgba(248, 113, 113, 0.12);
@@ -161,17 +163,17 @@
      badge reds — untouched, still used by badges and menu items. */
   --sm-danger-solid: #d42122;
   --sm-danger-solid-hover: #ef2e29;
-  --sm-danger-cancel-hover: #3cc87b;
+  --sm-danger-cancel-hover: var(--sm-accent);
   --sm-danger-warning-bg: #6d1a1a;
 
   /* Alert borders — Neon banners are bordered panels, not tinted fills */
-  --sm-success-border: rgba(0, 229, 153, 0.35);
+  --sm-success-border: color-mix(in srgb, var(--sm-brand) 35%, transparent);
   --sm-warning-border: rgba(251, 191, 36, 0.35);
   --sm-danger-border: rgba(248, 113, 113, 0.35);
   --sm-info-border: rgba(125, 211, 252, 0.35);
 
   --sm-overlay: rgba(0, 0, 0, 0.7);
-  --sm-focus-ring: 0 0 0 2px #000000, 0 0 0 4px #00e599;
+  --sm-focus-ring: 0 0 0 2px var(--sm-bg), 0 0 0 4px var(--sm-accent);
 
   /* Typography — Inter Variable (self-hosted via npm). The stack is
      exactly Neon's: "Inter Variable", sans-serif — no system
@@ -250,39 +252,39 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --sm-bg: #f8fafc;
-  --sm-surface: #ffffff;
-  --sm-surface-raised: #ffffff;
-  --sm-surface-muted: #f1f5f9;
-  --sm-surface-hover: #e2e8f0;
+  --sm-bg: color-mix(in srgb, var(--sm-brand) 4%, #f8fafc);
+  --sm-surface: color-mix(in srgb, var(--sm-brand) 2%, #ffffff);
+  --sm-surface-raised: color-mix(in srgb, var(--sm-brand) 2%, #ffffff);
+  --sm-surface-muted: color-mix(in srgb, var(--sm-brand) 7%, #f1f5f9);
+  --sm-surface-hover: color-mix(in srgb, var(--sm-brand) 12%, #e2e8f0);
   /* Nav ladder, light (owner 2026-11-16 ~12:57 +06, image-106): the
      same grey ladder, darkening instead of lightening — sidebar white
      → hover #f1f5f9 → active #e2e8f0. The old assignment was inverted
      here too (hover #e2e8f0 darker than active #f1f5f9). Reuses the
      existing light greys — no new color invented. */
-  --sm-nav-hover-bg: #f1f5f9;
-  --sm-nav-active-bg: #e2e8f0;
-  --sm-dialog-bg: #ffffff;
+  --sm-nav-hover-bg: color-mix(in srgb, var(--sm-brand) 7%, #f1f5f9);
+  --sm-nav-active-bg: color-mix(in srgb, var(--sm-brand) 13%, #e2e8f0);
+  --sm-dialog-bg: color-mix(in srgb, var(--sm-brand) 2%, #ffffff);
   /* Two border tokens, by role (audit L-11, documented not collapsed):
      --sm-border is the divider/surface border; --sm-border-strong is
      the INTERACTIVE-control border (inputs, selects, buttons, chips,
      kbd, scrollbars). See the dark-theme note above. */
-  --sm-border: #e2e8f0;
-  --sm-border-strong: #cbd5e1;
+  --sm-border: color-mix(in srgb, var(--sm-brand) 14%, #e2e8f0);
+  --sm-border-strong: color-mix(in srgb, var(--sm-brand) 22%, #cbd5e1);
   --sm-text: #0f172a;
   --sm-text-muted: #475569;
 
   /* Tooltip, light (Neon image c856b3f4): INVERTED — light-grey box,
      dark text. Never a dark surface in light theme. */
-  --sm-tooltip-bg: #d9d9d9;
+  --sm-tooltip-bg: color-mix(in srgb, var(--sm-brand) 8%, #d9d9d9);
   --sm-tooltip-text: #0f172a;
 
-  --sm-accent: #007f55;
-  --sm-accent-hover: #005f40;
-  --sm-accent-soft: rgba(0, 229, 153, 0.1);
+  --sm-accent: oklch(from var(--sm-brand) min(l, 0.52) c h);
+  --sm-accent-hover: oklch(from var(--sm-brand) min(calc(l - 0.07), 0.45) c h);
+  --sm-accent-soft: color-mix(in srgb, var(--sm-brand) 10%, transparent);
   /* Light accent button (Neon image-86/87 "Connect"): pale green tint
      fill, NOT transparent. Hover is the same gradient as dark. */
-  --sm-btn-accent-bg: rgba(0, 229, 153, 0.12);
+  --sm-btn-accent-bg: color-mix(in srgb, var(--sm-brand) 12%, transparent);
   /* Light outline buttons ("Share", "Create child branch", image-86):
      WHITE bg, not transparent (the page bg is #f8fafc). */
   --sm-btn-secondary-bg: #ffffff;
@@ -293,15 +295,15 @@
      rule as dark, different sampled value. */
   --sm-btn-primary-bg: #0f172a;
   --sm-btn-primary-text: #ffffff;
-  --sm-btn-primary-hover: #257b4c;
-  --sm-btn-primary-hover-text: #ffffff;
+  --sm-btn-primary-hover: oklch(from var(--sm-brand) min(l, 0.52) c h);
+  --sm-btn-primary-hover-text: var(--sm-on-brand);
 
   /* Light success (Neon image-86 "Onboard your agent" banner, image-87
      "Active" pill): pale green tint bg + #007f55 text + soft green
      border. The banner bg (0.08) and the badge/button tint (0.12)
      share this token — both read as the same pale tint. */
-  --sm-success-bg: rgba(0, 229, 153, 0.08);
-  --sm-success-text: #007f55;
+  --sm-success-bg: color-mix(in srgb, var(--sm-brand) 8%, transparent);
+  --sm-success-text: var(--sm-accent);
   --sm-warning-bg: #fef3c7;
   --sm-warning-text: #92400e;
   --sm-danger-bg: #fee2e2;
@@ -313,17 +315,17 @@
   /* Danger CONFIRM solids — same sampled values in both themes. */
   --sm-danger-solid: #d42122;
   --sm-danger-solid-hover: #ef2e29;
-  --sm-danger-cancel-hover: #3cc87b;
+  --sm-danger-cancel-hover: var(--sm-accent);
   --sm-danger-warning-bg: #fef7f6;
 
   /* Alert borders (light) */
-  --sm-success-border: rgba(0, 229, 153, 0.35);
+  --sm-success-border: color-mix(in srgb, var(--sm-brand) 35%, transparent);
   --sm-warning-border: rgba(146, 64, 14, 0.35);
   --sm-danger-border: rgba(153, 27, 27, 0.35);
   --sm-info-border: rgba(30, 64, 175, 0.35);
 
   --sm-overlay: rgba(15, 23, 42, 0.45);
-  --sm-focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #007f55;
+  --sm-focus-ring: 0 0 0 2px var(--sm-surface), 0 0 0 4px var(--sm-accent);
 
   --sm-shadow-sm: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
   --sm-shadow-md: 0 4px 12px -2px rgba(15, 23, 42, 0.08);
@@ -2641,7 +2643,7 @@ a:hover {
 .sm-btn-accent:hover:not(:disabled),
 .sm-btn-accent:focus-visible:not(:disabled) {
   background-image: var(--sm-accent-gradient);
-  color: #000000;
+  color: var(--sm-on-brand);
   border-color: transparent;
 }
 .sm-btn-danger {
