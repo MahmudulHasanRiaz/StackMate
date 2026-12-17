@@ -86,18 +86,20 @@ export async function runScheduledJobs(
   env: StackMateBindings,
   event?: { cron?: string; scheduledTime?: number }
 ): Promise<ScheduledJobResult> {
-  // Hyperdrive quota fix (2026-12-17): staging+prod every-minute
-  // cron burned ~62 queries/min idle (~91% of the 100k/day free
-  // limit). Outbox + backup-schedule check stay every tick;
-  // renewal sweep runs every 15 min, retention hourly. No cron
+  // Idle budget (2026-12-17 incident: every-minute cron x2 envs
+  // burned ~89k idle queries/day). Prod ticks every 5 min (outbox
+  // latency <=5 min), staging hourly. Backup-schedule check every
+  // 15 min (default 03:00 slot aligns; custom HH:MM may run up to
+  // 14 min late), renewal sweep + retention hourly (date-level
+  // work). Model + CI budget: scripts/resource-budget.mjs. No cron
   // expression (tests/manual) runs everything, as before.
   const tickMinute = event?.scheduledTime
     ? new Date(event.scheduledTime).getUTCMinutes()
     : new Date().getUTCMinutes();
   const gated = Boolean(event?.cron);
   const dueJobs: string[] = [CRON_JOB_OUTBOX_DRAIN];
-  if (!gated || tickMinute % 15 === 0) dueJobs.push(CRON_JOB_RENEWAL_SWEEP);
-  dueJobs.push(CRON_JOB_BACKUP);
+  if (!gated || tickMinute === 0) dueJobs.push(CRON_JOB_RENEWAL_SWEEP);
+  if (!gated || tickMinute % 15 === 0) dueJobs.push(CRON_JOB_BACKUP);
   if (!gated || tickMinute === 0) dueJobs.push(CRON_JOB_RETENTION);
   const leaseDb = (store as unknown as { drizzleDb?: unknown }).drizzleDb as
     | Parameters<typeof acquireCronLeases>[0]
@@ -252,7 +254,7 @@ export async function runScheduledJobs(
   // cron checks the admin-configured schedule (daily/weekly, HH:MM
   // Asia/Dhaka) and runs at most one backup per slot. Independent
   // lease, never blocks the drain/sweep, never throws into the tick.
-  const backupLease = leaseFor(CRON_JOB_BACKUP);
+  const backupLease = dueJobs.includes(CRON_JOB_BACKUP) ? leaseFor(CRON_JOB_BACKUP) : null;
   if (backupLease !== null) {
     let backupSummary: Record<string, unknown> = { skipped: false };
     try {

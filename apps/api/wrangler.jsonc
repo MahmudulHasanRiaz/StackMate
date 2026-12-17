@@ -139,10 +139,10 @@
       // staging deploy would reassign the production Custom
       // Domains to the staging Worker. Never remove.
       "routes": [],
-      // Staging cron every 15 min (triggers are inheritable: without
+      // Staging cron hourly (idle budget: scripts/resource-budget.mjs) (triggers are inheritable: without
       // this override staging inherits prod's every-minute cron and
       // both burn the shared account Hyperdrive daily query quota).
-      "triggers": { "crons": ["*/15 * * * *"] },
+      "triggers": { "crons": ["0 * * * *"] },
       "vars": {
         "APP_ENV": "staging",
         "DEFAULT_TIMEZONE": "Asia/Dhaka",
@@ -182,6 +182,6 @@
     }
   },
   "triggers": {
-    "crons": ["* * * * *"]
+    "crons": ["*/5 * * * *"]
   }
 }

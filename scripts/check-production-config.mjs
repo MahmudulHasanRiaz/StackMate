@@ -9,6 +9,7 @@
  * Env: STACKMATE_API_URL, BACKUP_R2_BUCKET (from workflow vars).
  */
 import { readFile } from "node:fs/promises";
+import { evaluateResourceBudget } from "./resource-budget.mjs";
 
 const path = process.argv[2] ?? "apps/api/wrangler.jsonc";
 const raw = await readFile(path, "utf8");
@@ -172,6 +173,10 @@ if (!backupBucket) {
 } else if (backupBucket === "stackmate-private-assets") {
   errors.push("vars.BACKUP_R2_BUCKET must not be the staging bucket stackmate-private-assets.");
 }
+
+// Idle resource budget: fail deploy if cron config would burn the
+// shared Hyperdrive daily quota idle (2026-12-17 incident).
+for (const e of evaluateResourceBudget(config).errors) errors.push(e);
 
 if (errors.length > 0) {
   console.error("Production config guard FAILED — production is not provisioned yet:");
