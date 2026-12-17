@@ -45,6 +45,7 @@ import { Copy, Eye, EyeOff, KeyRound, RefreshCw } from "lucide-react";
 import { apiRequest, ApiClientError } from "../lib/api-client";
 import { ddmmyyyyToIso, normalizeDateInput } from "../lib/dates";
 import { detailKey, listKey } from "../lib/query";
+import { copyText, ClipboardUnavailableError } from "../lib/clipboard";
 import {
   DetailLayout,
   ListTable,
@@ -1266,8 +1267,16 @@ function LicenseKeyCard({
     setBusy("copy");
     try {
       const key = await reveal();
-      await navigator.clipboard.writeText(key);
-      setNotice("Licence key copied. Share it with the client through a secure channel.");
+      try {
+        await copyText(key);
+        setNotice("Licence key copied. Share it with the client through a secure channel.");
+      } catch (clipErr) {
+        if (!(clipErr instanceof ClipboardUnavailableError)) throw clipErr;
+        // Clipboard hung/denied (live 2026-12-18): never spin — show
+        // the key so it can be copied manually.
+        setShown(true);
+        setNotice("Clipboard unavailable in this browser — the key is shown above, copy it manually.");
+      }
       onChanged();
     } catch (e) {
       setError(apiErrorMessage(e));
