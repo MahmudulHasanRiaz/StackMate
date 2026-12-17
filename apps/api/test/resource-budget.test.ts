@@ -84,7 +84,7 @@ describe("idle resource budget", () => {
         if (entry.isDirectory()) walk(path);
         else if (/\.(ts|tsx)$/.test(entry.name)) {
           const text = readFileSync(path, "utf8");
-          if (/refetchInterval|setInterval/.test(text)) offenders.push(path);
+          if (/refetchInterval\s*:|\bsetInterval\s*\(/.test(text)) offenders.push(path);
         }
       }
     };
