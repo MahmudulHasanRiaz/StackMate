@@ -182,7 +182,7 @@ function computeOverview(
       .sort((a, b) => (a.expires_at ?? "") < (b.expires_at ?? "") ? -1 : 1)
       .slice(0, 5)
       .map((l) => {
-        const { license_key_hash: _h, issued_raw_key_once: _r, ...safe } = l;
+        const { license_key_hash: _h, issued_raw_key_once: _r, license_key_ciphertext: _ct, ...safe } = l;
         const customer = customerById.get(l.customer_id);
         const product = state.products.find((p) => p.id === l.product_id);
         return {

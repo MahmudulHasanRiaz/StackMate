@@ -47,6 +47,8 @@ export interface ActivationOutcome {
 
 export interface ActivationConfig {
   licenseVerifierSecret: string;
+  /** AES-GCM master secret for recoverable key storage (0037). */
+  encryptionSecret?: string | undefined;
   /** Payment transaction id to link new subscriptions to (approval path). */
   paymentTransactionId?: string | null;
   actorUserId?: string | null;
@@ -117,7 +119,8 @@ export function fulfillOrderItemsInTx(
   order: OrderRecord,
   nowIso: string,
   licenseVerifierSecret: string,
-  paymentTransactionId?: string | null
+  paymentTransactionId?: string | null,
+  encryptionSecret?: string
 ): {
   subscriptions: SubscriptionRecord[];
   issued_licenses: Array<{ license: LicenseRecord; issued_license_key_once: string }>;
@@ -192,7 +195,8 @@ export function fulfillOrderItemsInTx(
       order,
       item,
       sub,
-      licenseVerifierSecret
+      licenseVerifierSecret,
+      encryptionSecret
     );
     issued_licenses.push({ license, issued_license_key_once: rawKeyOnce });
   }
@@ -303,7 +307,8 @@ export function evaluateActivationForOrderInTx(
     order,
     nowIso,
     config.licenseVerifierSecret,
-    config.paymentTransactionId ?? null
+    config.paymentTransactionId ?? null,
+    config.encryptionSecret
   );
 
   // Activation events fire only for licenses created by this call — never

@@ -643,7 +643,10 @@ export interface LicenseRecord {
   subscription_id: string | null;
   license_key_hash: string;
   license_key_hint: string;
-  issued_raw_key_once?: string; // Available only in issuance transaction response, never persisted in DB table
+  issued_raw_key_once?: string; // Issuance-tx response only, never persisted
+  license_key_ciphertext: string | null; // AES-GCM envelope, admin reveal only; null = legacy hashed-only
+  license_key_regenerated_at: string | null;
+  license_key_last_revealed_at: string | null;
   status: "pending" | "active" | "expired" | "suspended" | "revoked";
   activation_limit: number;
   valid_from: string;

@@ -31,6 +31,8 @@ import {
   appendLicenseEntitlementSnapshotByAdmin,
   createManualLicenseGrantByAdmin,
   deactivateLicenseActivationByAdmin,
+  regenerateLicenseKeyByAdmin,
+  revealLicenseKeyByAdmin,
   transferActivation,
   transitionLicenseStatusByAdmin,
 } from "../../modules/licensing/service.ts";
@@ -155,7 +157,10 @@ function applyPage<T>(items: T[], limit: number, page: number): T[] {
   return items.slice((page - 1) * limit, page * limit);
 }
 
-export type SafeLicenseRecord = Omit<LicenseRecord, "license_key_hash" | "issued_raw_key_once">;
+export type SafeLicenseRecord = Omit<
+  LicenseRecord,
+  "license_key_hash" | "issued_raw_key_once" | "license_key_ciphertext"
+> & { license_key_recoverable: boolean };
 
 export interface LicenseListRef {
   customer_name: string | null;
@@ -212,6 +217,9 @@ function safeLicenseOf(
     source_order_item_id: row.sourceOrderItemId,
     subscription_id: row.subscriptionId,
     license_key_hint: row.licenseKeyHint,
+    license_key_recoverable: Boolean(row.licenseKeyCiphertext),
+    license_key_regenerated_at: isoOrNull(row.licenseKeyRegeneratedAt),
+    license_key_last_revealed_at: isoOrNull(row.licenseKeyLastRevealedAt),
     status: row.status as SafeLicenseRecord["status"],
     activation_limit: row.activationLimit,
     valid_from: row.validFrom.toISOString(),
@@ -292,16 +300,17 @@ function listLicensesInMemory(
   const pageItems = applyPage(sorted, limit, page);
   const refs = new Map<string, LicenseListRef>();
   const items = pageItems.map((l) => {
-    const { license_key_hash: _h, issued_raw_key_once: _r, ...safe } = l;
+    const { license_key_hash: _h, issued_raw_key_once: _r, license_key_ciphertext: _ct, ...safe } = l;
     const customer = state.customers.find((cu) => cu.id === l.customer_id);
     const product = state.products.find((p) => p.id === l.product_id);
+    (safe as SafeLicenseRecord).license_key_recoverable = Boolean(l.license_key_ciphertext);
     refs.set(l.id, {
       customer_name: customer?.name ?? null,
       product_code: product?.code ?? null,
       product_name: product?.name ?? null,
       active_activations_count: l.activations.filter((a) => a.status === "active").length,
     });
-    return safe;
+    return safe as SafeLicenseRecord;
   });
   return { items, total: filtered.length, refs };
 }
@@ -775,9 +784,19 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
       principal,
       body,
       env.LICENSE_VERIFIER_SECRET,
-      requestId
+      requestId,
+      env.ENCRYPTION_KEY_V1
     );
-    return ok(c, granted, 201);
+    const { license_key_hash: _gh, issued_raw_key_once: _gr, license_key_ciphertext: _gct, ...safeGranted } =
+      granted.license;
+    return ok(
+      c,
+      {
+        license: { ...safeGranted, license_key_recoverable: Boolean(granted.license.license_key_ciphertext) },
+        issued_license_key_once: granted.issued_license_key_once,
+      },
+      201
+    );
   });
 
   // E-05: signing-key lifecycle admin API (PRD §13.5; API spec
@@ -887,11 +906,12 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
       (l) => l.id === c.req.param("licenseId")
     );
     if (!lic) throw new AppError("NOT_FOUND", "License not found.", 404);
-    const { license_key_hash: _h, issued_raw_key_once: _r, ...safe } = lic;
+    const { license_key_hash: _h, issued_raw_key_once: _r, license_key_ciphertext: _ct, ...safe } = lic;
     const customer = store.state.customers.find((cu) => cu.id === lic.customer_id);
     const product = store.state.products.find((p) => p.id === lic.product_id);
     return ok(c, {
       ...safe,
+      license_key_recoverable: Boolean(lic.license_key_ciphertext),
       customer_name: customer?.name ?? null,
       customer_email: customer?.email ?? null,
       product_code: product?.code ?? null,
@@ -985,6 +1005,44 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     return ok(c, snap, 201);
   });
 
+  // Key reveal/copy + regenerate (Boss 2026-12-18). Static sub-routes
+  // BEFORE generic :action (same shadowing lesson as entitlement-snapshots).
+  app.post("/api/v1/admin/licenses/:licenseId/reveal-key", async (c) => {
+    const store = c.var.store;
+    const principal = requirePrincipal(c);
+    const requestId = c.var.requestId;
+    await assertStaffPermissionAudited(store, principal, "licenses.manage", requestId);
+    const revealed = await revealLicenseKeyByAdmin(
+      store,
+      principal,
+      c.req.param("licenseId"),
+      c.var.env.ENCRYPTION_KEY_V1,
+      requestId
+    );
+    return ok(c, revealed);
+  });
+
+  app.post("/api/v1/admin/licenses/:licenseId/regenerate-key", async (c) => {
+    const store = c.var.store;
+    const principal = requirePrincipal(c);
+    const requestId = c.var.requestId;
+    await assertStaffPermissionAudited(store, principal, "licenses.manage", requestId);
+    const regenerated = await regenerateLicenseKeyByAdmin(
+      store,
+      principal,
+      c.req.param("licenseId"),
+      c.var.env.LICENSE_VERIFIER_SECRET,
+      c.var.env.ENCRYPTION_KEY_V1,
+      requestId
+    );
+    const { license_key_hash: _rh, issued_raw_key_once: _rr, license_key_ciphertext: _rct, ...safeRegenerated } =
+      regenerated.license;
+    return ok(c, {
+      license: { ...safeRegenerated, license_key_recoverable: true },
+      issued_license_key_once: regenerated.issued_license_key_once,
+    });
+  });
+
   app.post("/api/v1/admin/licenses/:licenseId/:action", async (c) => {
     const store = c.var.store;
     const principal = requirePrincipal(c);
@@ -1016,7 +1074,7 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
       body.reason ?? "Admin lifecycle command",
       requestId
     );
-    const { license_key_hash: _h, issued_raw_key_once: _r, ...safe } = updated;
+    const { license_key_hash: _h, issued_raw_key_once: _r, license_key_ciphertext: _ct, ...safe } = updated;
     return ok(c, safe);
   });
 }

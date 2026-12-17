@@ -236,7 +236,8 @@ export function planSweepInTx(
    * moves: at 01:00 Dhaka the UTC date is still yesterday, so a
    * UTC `today` would activate/suspend a day late.
    */
-  timeZone = "Asia/Dhaka"
+  timeZone = "Asia/Dhaka",
+  encryptionSecret?: string | undefined
 ): SweepReport {
   const nowIso = now.toISOString();
   const today = businessTodayIso(now, timeZone);
@@ -298,6 +299,7 @@ export function planSweepInTx(
     try {
       const outcome = evaluateActivationForOrderInTx(state, order, nowIso, {
         licenseVerifierSecret,
+        encryptionSecret,
         actorUserId: null,
         requestId,
         timeZone,
@@ -489,6 +491,7 @@ export async function runRenewalExpirySweep(
   options: {
     now?: Date;
     licenseVerifierSecret: string;
+    encryptionSecret?: string | undefined;
     requestId?: string;
     /** Business timezone for date-only boundaries (F-12). Defaults to Asia/Dhaka. */
     timeZone?: string | undefined;
@@ -503,7 +506,8 @@ export async function runRenewalExpirySweep(
         now,
         options.licenseVerifierSecret,
         requestId,
-        options.timeZone ?? "Asia/Dhaka"
+        options.timeZone ?? "Asia/Dhaka",
+        options.encryptionSecret
       )
     );
   } catch (err) {
