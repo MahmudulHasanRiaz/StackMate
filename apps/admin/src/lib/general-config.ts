@@ -106,7 +106,7 @@ export function applyGeneralConfig(config: GeneralConfig): void {
     root.style.setProperty("--sm-brand", config.brand_color);
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(config.brand_color.slice(i, i + 2), 16) / 255)
       .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const luminance = 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
     root.style.setProperty("--sm-on-brand", luminance > 0.35 ? "#000000" : "#ffffff");
     let themeMeta = head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!themeMeta) {
