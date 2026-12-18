@@ -70,6 +70,10 @@ export const licenses = pgTable(
     licenseKeyLastRevealedAt: timestamp("license_key_last_revealed_at", { withTimezone: true }),
     status: text("status").notNull().default("pending"), // pending | active | expired | suspended | revoked
     activationLimit: integer("activation_limit").notNull().default(1),
+    // 0038: max distinct domains this licence may run on. Existing
+    // rows backfilled to activation_limit; new licences default the
+    // same way in the service (manual grant may override).
+    maxDomains: integer("max_domains").notNull().default(1),
     validFrom: timestamp("valid_from", { withTimezone: true }).notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     graceUntil: timestamp("grace_until", { withTimezone: true }),
@@ -94,6 +98,7 @@ export const licenses = pgTable(
     index("idx_licenses_subscription_id").on(table.subscriptionId).where(sql`"subscription_id" IS NOT NULL`),
     check("licenses_status_check", sql`"status" IN ('pending', 'active', 'expired', 'suspended', 'revoked')`),
     check("licenses_activation_limit_check", sql`"activation_limit" >= 1`),
+    check("licenses_max_domains_check", sql`"max_domains" >= 1 AND "max_domains" <= 10000`),
   ]
 );
 
@@ -192,3 +197,35 @@ export const licenseEvents = pgTable("license_events", {
   index("idx_license_events_license_created").on(table.licenseId, table.createdAt.desc()),
   check("license_events_actor_type_check", sql`"actor_type" IN ('system', 'staff', 'client')`),
 ]);
+
+/**
+ * 0038: registered domains for a licence. source=pre_registered rows
+ * (manual grant / admin add) lock the licence to exactly the
+ * registered set — nothing auto-registers. With no pre_registered
+ * row, the first max_domains activation domains auto-register
+ * (source=auto) and the next domain is blocked. Unique
+ * (license_id, domain_normalized) is the race backstop under the
+ * writer advisory lock. Development hosts are never stored here.
+ */
+export const licenseDomains = pgTable(
+  "license_domains",
+  {
+    id: uuid("id").primaryKey(),
+    licenseId: uuid("license_id")
+      .notNull()
+      .references(() => licenses.id, { onDelete: "restrict" }),
+    domainNormalized: varchar("domain_normalized", { length: 253 }).notNull(),
+    source: text("source").notNull().default("auto"), // pre_registered | auto
+    createdByUserId: text("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("uq_license_domains_license_domain").on(table.licenseId, table.domainNormalized),
+    index("idx_license_domains_license_created").on(table.licenseId, table.createdAt),
+    check("license_domains_source_check", sql`"source" IN ('pre_registered', 'auto')`),
+  ]
+);

@@ -1,6 +1,17 @@
 # StackMate Implementation Status — HONEST RECORD
 
 
+> **Licence domain restriction (2026-12-19, Boss spec):** migration
+> 0038 — `licenses.max_domains` (default = activation_limit, existing
+> licences backfilled the same, LIC-40001 → 1) + `license_domains`
+> (pre_registered locks the licence; otherwise first-N activation
+> domains auto-register, next blocked; www == apex, staging subdomain
+> own domain, dev hosts free). Activate + validate (legacy and
+> targeted) enforce; admin add/remove/change/reset/limit + manual
+> grant `max_domains`/`domains[]`, all audit-logged. ADR-0015.
+> Merged to main CI-green; build-once release NOT deployed in this
+> round (release workflow dispatch is the deploy step).
+>
 > **Amendment 2026-12-08 (owner decision):** the database provider is
 > **Supabase** PostgreSQL. Neon was only the initial provider, was dropped
 > for its small limits, and must not be used again (later possibly another

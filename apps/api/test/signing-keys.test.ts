@@ -92,6 +92,8 @@ function makeClaims(overrides: Partial<EntitlementTokenClaims> = {}): Entitlemen
     license_status: "active",
     grace_until: null,
     activation_usage: { active_count: 0, activation_limit: 1 },
+    domain: null,
+    domain_usage: { registered_count: 0, max_domains: 1, mode: "auto" as const },
     entitlements: {},
     ...overrides,
   };

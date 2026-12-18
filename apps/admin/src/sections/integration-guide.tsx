@@ -112,6 +112,8 @@ Content-Type: application/json
   "license_number": "LIC-000123",
   "license_status": "active",
   "entitlement_version": 3,
+  "domain": "example.com",
+  "domain_usage": { "registered_count": 1, "max_domains": 1, "mode": "auto" },
   "entitlement_token": "<EdDSA JWS, 12h TTL>",
   "entitlement_expires_at": "2026-11-17T18:00:00.000Z",
   "next_validation_after": "2026-11-17T12:00:00.000Z"
@@ -157,6 +159,21 @@ Content-Type: application/json
             installation was never activated. Call activate first.
           </li>
           <li>
+            <strong>403 DOMAIN_NOT_REGISTERED</strong> — this domain is
+            not registered for the licence (locked to pre-registered
+            domains, or validate from a moved site). Activate from
+            this domain first, or the admin adds/resets domains.
+            Always send <span className="sm-mono">site_url</span>:
+            www.example.com counts as example.com, other subdomains
+            are their own domain, localhost/.local/.test dev hosts
+            are always free.
+          </li>
+          <li>
+            <strong>409 DOMAIN_LIMIT_REACHED</strong> — all domain
+            slots are registered; the next domain is blocked until
+            the admin removes/resets domains or raises max domains.
+          </li>
+          <li>
             <strong>403 SUBSCRIPTION_NOT_ACTIVE</strong> — the underlying
             subscription is cancelled or expired and the grace window has
             passed.
@@ -188,10 +205,14 @@ Content-Type: application/json
   "iat": 1763366400, "nbf": 1763366400, "exp": 1763409600,
   "jti": "ent_<uuid>",
   "entitlement_version": 3,
+  "domain": "example.com",
+  "domain_usage": { "registered_count": 1, "max_domains": 1, "mode": "auto" },
   "product_code": "MY-PRODUCT",
   "license_status": "active",
   "grace_until": "2026-11-20T00:00:00.000Z",
   "activation_usage": { "active_count": 1, "activation_limit": 3 },
+  "domain": "example.com",
+  "domain_usage": { "registered_count": 1, "max_domains": 1, "mode": "auto" },
   "entitlements": { "projects": 10, "team_seats": true }
 }`}</Code>
         <ul>

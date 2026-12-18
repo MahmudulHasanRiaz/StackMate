@@ -406,6 +406,8 @@ export function seedLicense(
     license_key_last_revealed_at: null,
     status: "active",
     activation_limit: 3,
+    max_domains: 3,
+    domains: [],
     valid_from: now,
     expires_at: null,
     grace_until: null,

@@ -10,6 +10,7 @@ Accepted and proposed architecture decisions are recorded here.
 - [ADR-0006: Authentication, Granular RBAC, Cryptographic Signing, and Specification Conflict Resolutions](ADR-0006-authentication-rbac-and-cryptography.md)
 - [ADR-0007: Durable License Signing Keys and Unified Better Auth Sessions](ADR-0007-durable-signing-keys-and-unified-better-auth-sessions.md)
 - [ADR-0014: Money Calculation Rules](ADR-0014-money-calculation-rules.md)
+- [ADR-0015: Licence Domain Restriction](ADR-0015-license-domain-restriction.md)
 - [ADR template](ADR-TEMPLATE.md)
 
 Each ADR includes:

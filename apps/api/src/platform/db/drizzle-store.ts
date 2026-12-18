@@ -209,6 +209,7 @@ import {
   type InvoiceRecord,
   type LeadRecord,
   type LicenseActivationRecord,
+  type LicenseDomainRecord,
   type LicenseEntitlementSnapshotRecord,
   type LicenseEventRecord,
   type LicenseRecord,
@@ -662,6 +663,9 @@ const REQUIRED_TABLES: readonly string[] = [
   "license_entitlement_snapshots",
   "license_entitlement_snapshot_items",
   "license_activations",
+  // Migration 0038 (licence domain restriction): fail closed at boot
+  // when missing — migrations deploy before code.
+  "license_domains",
   "tracking_configurations",
   "tracking_events",
   "webhook_endpoints",
@@ -2335,7 +2339,7 @@ export class DrizzleStore extends StackMateDataStore {
       `SELECT l.id, l.license_number, l.product_id, l.customer_id, l.source_order_item_id,
               l.subscription_id, l.license_key_hash, l.license_key_hint, l.license_key_ciphertext,
               l.license_key_regenerated_at, l.license_key_last_revealed_at, l.status,
-              l.activation_limit, l.valid_from, l.expires_at, l.grace_until,
+              l.activation_limit, l.max_domains, l.valid_from, l.expires_at, l.grace_until,
               l.current_entitlement_snapshot_id, l.issued_at, l.created_at, l.updated_at,
               p.code AS product_code,
               s.status AS subscription_status,
@@ -2349,7 +2353,10 @@ export class DrizzleStore extends StackMateDataStore {
               ) sn), '[]'::json) AS snapshots,
               COALESCE((SELECT json_agg(a ORDER BY a.activated_at ASC, a.id ASC)
                           FROM license_activations a
-                         WHERE a.license_id = l.id), '[]'::json) AS activations${
+                         WHERE a.license_id = l.id), '[]'::json) AS activations,
+              COALESCE((SELECT json_agg(d ORDER BY d.created_at ASC, d.id ASC)
+                          FROM license_domains d
+                         WHERE d.license_id = l.id), '[]'::json) AS domains${
         opts?.includeSigningKeyFingerprint
           ? `,
               COALESCE((SELECT string_agg(k.key_id || ':' || k.status || ':' || k.ct_hash, '|' ORDER BY k.key_id ASC)
@@ -2370,6 +2377,7 @@ export class DrizzleStore extends StackMateDataStore {
     const licenseId = reqStr(licenseRow, "id", "licenses");
     const snapshotRows = asJsonArray<Row>(licenseRow, "snapshots");
     const activationRows = asJsonArray<Row>(licenseRow, "activations");
+    const domainRows = asJsonArray<Row>(licenseRow, "domains");
 
     const snapshots: LicenseEntitlementSnapshotRecord[] = snapshotRows.map((s) => {
       const snapId = reqStr(s, "id", "license_entitlement_snapshots");
@@ -2424,6 +2432,16 @@ export class DrizzleStore extends StackMateDataStore {
       metadata: asJsonObject(a, "metadata"),
       created_at: reqIso(a, "created_at", "license_activations"),
     }));
+    const domains: LicenseDomainRecord[] = domainRows.map((d) => ({
+      id: reqStr(d, "id", "license_domains"),
+      license_id: licenseId,
+      domain_normalized: reqStr(d, "domain_normalized", "license_domains"),
+      source: asEnum(str(d, "source"), ["pre_registered", "auto"] as const, "auto"),
+      created_by_user_id: str(d, "created_by_user_id"),
+      last_seen_at: iso(d, "last_seen_at"),
+      created_at: reqIso(d, "created_at", "license_domains"),
+      updated_at: reqIso(d, "updated_at", "license_domains"),
+    }));
     const license: LicenseRecord = {
       id: licenseId,
       license_number: reqStr(licenseRow, "license_number", "licenses"),
@@ -2442,6 +2460,8 @@ export class DrizzleStore extends StackMateDataStore {
         "pending"
       ),
       activation_limit: reqNum(licenseRow, "activation_limit", "licenses"),
+      max_domains: reqNum(licenseRow, "max_domains", "licenses"),
+      domains,
       valid_from: reqIso(licenseRow, "valid_from", "licenses"),
       expires_at: iso(licenseRow, "expires_at"),
       grace_until: iso(licenseRow, "grace_until"),
@@ -3406,10 +3426,13 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             environment, status, activated_at, last_seen_at, deactivated_at,
             metadata, created_at
        FROM license_activations` },
+    { key: "licenseDomains", orderBy: "t.license_id, t.created_at ASC, t.id ASC", sql: `SELECT id, license_id, domain_normalized, source,
+            created_by_user_id, last_seen_at, created_at, updated_at
+       FROM license_domains` },
     { key: "licenses", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, license_number, product_id, customer_id, source_order_item_id,
             subscription_id, license_key_hash, license_key_hint, license_key_ciphertext,
             license_key_regenerated_at, license_key_last_revealed_at, status,
-            activation_limit, valid_from, expires_at, grace_until,
+            activation_limit, max_domains, valid_from, expires_at, grace_until,
             current_entitlement_snapshot_id, issued_at, created_at, updated_at
        FROM licenses` },
     { key: "trackingConfigs", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, integrated_site_id, provider, label, pixel_id,
@@ -4488,6 +4511,8 @@ async function loadStateInternalImpl(
   );
   const activationRows = loadRows(combined, "activations");
   const activationsByLicense = groupBy(activationRows, (r) => String(r["license_id"]));
+  const licenseDomainRows = loadRows(combined, "licenseDomains");
+  const domainsByLicense = groupBy(licenseDomainRows, (r) => String(r["license_id"]));
   const licenseRows = loadRows(combined, "licenses");
   const licenses: LicenseRecord[] = licenseRows.map((row) => {
     const id = reqStr(row, "id", "licenses");
@@ -4567,6 +4592,17 @@ async function loadStateInternalImpl(
         "pending"
       ),
       activation_limit: reqNum(row, "activation_limit", "licenses"),
+      max_domains: reqNum(row, "max_domains", "licenses"),
+      domains: (domainsByLicense.get(id) ?? []).map((d) => ({
+        id: reqStr(d, "id", "license_domains"),
+        license_id: id,
+        domain_normalized: reqStr(d, "domain_normalized", "license_domains"),
+        source: asEnum(str(d, "source"), ["pre_registered", "auto"] as const, "auto"),
+        created_by_user_id: str(d, "created_by_user_id"),
+        last_seen_at: iso(d, "last_seen_at"),
+        created_at: reqIso(d, "created_at", "license_domains"),
+        updated_at: reqIso(d, "updated_at", "license_domains"),
+      })),
       valid_from: reqIso(row, "valid_from", "licenses"),
       expires_at: iso(row, "expires_at"),
       grace_until: iso(row, "grace_until"),
@@ -5189,6 +5225,7 @@ function flattenState(s: DatabaseState): {
   licenseSnapshots: LicenseEntitlementSnapshotRecord[];
   licenseSnapshotItems: LicenseSnapshotItemRow[];
   licenseActivations: LicenseActivationRecord[];
+  licenseDomains: LicenseDomainRecord[];
 } {
   return {
     orderItems: s.orders.flatMap((o) => o.items),
@@ -5218,6 +5255,7 @@ function flattenState(s: DatabaseState): {
       )
     ),
     licenseActivations: s.licenses.flatMap((l) => l.activations),
+    licenseDomains: s.licenses.flatMap((l) => l.domains),
   };
 }
 
@@ -7963,7 +8001,7 @@ async function persistStateDiff(
 
   const licenseSpec: SyncSpec<LicenseRecord> = {
     keyOf: (r) => r.id,
-    scalarOf: (r) => ({ ...r, snapshots: [], activations: [] }),
+    scalarOf: (r) => ({ ...r, snapshots: [], activations: [], domains: [] }),
     insert: async (c, r) => {
       if (!caps.licensesIntegrationProfileNullable) {
         throw new Error(
@@ -7986,6 +8024,7 @@ async function persistStateDiff(
           "license_key_last_revealed_at",
           "status",
           "activation_limit",
+          "max_domains",
           "valid_from",
           "expires_at",
           "grace_until",
@@ -8008,6 +8047,7 @@ async function persistStateDiff(
           r.license_key_last_revealed_at,
           r.status,
           r.activation_limit,
+          r.max_domains,
           r.valid_from,
           r.expires_at,
           r.grace_until,
@@ -8032,6 +8072,7 @@ async function persistStateDiff(
         "license_key_last_revealed_at",
         "status",
         "activation_limit",
+        "max_domains",
         "valid_from",
         "expires_at",
         "grace_until",
@@ -8055,6 +8096,7 @@ async function persistStateDiff(
           r.license_key_last_revealed_at,
           r.status,
           r.activation_limit,
+          r.max_domains,
           r.valid_from,
           r.expires_at,
           r.grace_until,
@@ -8201,6 +8243,55 @@ async function persistStateDiff(
     },
     remove: async (c, r) => {
       await del("license_activations", idWhere(1), [r.id]);
+    },
+  };
+
+  const licenseDomainSpec: SyncSpec<LicenseDomainRecord> = {
+    keyOf: (r) => r.id,
+    scalarOf: (r) => r,
+    insert: async (c, r) => {
+      await ins(
+        "license_domains",
+        [
+          "id",
+          "license_id",
+          "domain_normalized",
+          "source",
+          "created_by_user_id",
+          "last_seen_at",
+          "created_at",
+          "updated_at",
+        ],
+        [
+          r.id,
+          r.license_id,
+          r.domain_normalized,
+          r.source,
+          r.created_by_user_id,
+          r.last_seen_at,
+          r.created_at,
+          r.updated_at,
+        ]
+      );
+    },
+    update: async (c, _b, r) => {
+      const cols = [
+        "domain_normalized",
+        "source",
+        "created_by_user_id",
+        "last_seen_at",
+        "updated_at",
+      ];
+      await upd(
+        "license_domains",
+        cols,
+        [r.domain_normalized, r.source, r.created_by_user_id, r.last_seen_at, r.updated_at, r.id],
+        idWhere(cols.length + 1),
+        false
+      );
+    },
+    remove: async (c, r) => {
+      await del("license_domains", idWhere(1), [r.id]);
     },
   };
 
@@ -8873,6 +8964,7 @@ async function persistStateDiff(
   await syncDeletes(client, fb.licenseSnapshotItems, fa.licenseSnapshotItems, licenseSnapshotItemSpec, "license_entitlement_snapshot_items");
   await syncDeletes(client, fb.licenseSnapshots, fa.licenseSnapshots, licenseSnapshotSpec, "license_entitlement_snapshots");
   await syncDeletes(client, fb.licenseActivations, fa.licenseActivations, licenseActivationSpec, "license_activations");
+  await syncDeletes(client, fb.licenseDomains, fa.licenseDomains, licenseDomainSpec, "license_domains");
   await syncDeletes(client, before.license_events, after.license_events, licenseEventSpec, "license_events");
   await syncDeletes(client, fb.invoiceItems, fa.invoiceItems, invoiceItemSpec, "invoice_items");
   await syncDeletes(client, before.invoices, after.invoices, invoiceSpec, "invoices");
@@ -8970,6 +9062,7 @@ async function persistStateDiff(
   await syncUpserts(client, fb.licenseSnapshots, fa.licenseSnapshots, licenseSnapshotSpec, "license_entitlement_snapshots");
   await syncUpserts(client, fb.licenseSnapshotItems, fa.licenseSnapshotItems, licenseSnapshotItemSpec, "license_entitlement_snapshot_items");
   await syncUpserts(client, fb.licenseActivations, fa.licenseActivations, licenseActivationSpec, "license_activations");
+  await syncUpserts(client, fb.licenseDomains, fa.licenseDomains, licenseDomainSpec, "license_domains");
   await syncUpserts(client, before.license_events, after.license_events, licenseEventSpec, "license_events");
   await syncUpserts(client, before.support_tickets, after.support_tickets, supportTicketSpec, "support_tickets");
   await syncUpserts(client, before.ticket_comments, after.ticket_comments, ticketCommentSpec, "ticket_comments");

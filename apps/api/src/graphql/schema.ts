@@ -149,6 +149,16 @@ export const typeDefs = /* GraphQL */ `
     metadata: JSON
     created_at: String!
   }
+  type LicenseDomain {
+    id: ID!
+    license_id: ID!
+    domain_normalized: String!
+    source: String!
+    created_by_user_id: ID
+    last_seen_at: String
+    created_at: String!
+    updated_at: String!
+  }
   """License WITHOUT any key material (no license_key_hash, no raw key)."""
   type License {
     id: ID!
@@ -160,6 +170,8 @@ export const typeDefs = /* GraphQL */ `
     license_key_hint: String!
     status: String!
     activation_limit: Int!
+    max_domains: Int!
+    domains: [LicenseDomain!]!
     valid_from: String!
     expires_at: String
     grace_until: String

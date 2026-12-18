@@ -28,14 +28,20 @@ import {
 } from "../../modules/identity/service.ts";
 import { appendAuditLog } from "../../modules/audit/service.ts";
 import {
+  addLicenseDomainByAdmin,
   appendLicenseEntitlementSnapshotByAdmin,
   createManualLicenseGrantByAdmin,
   deactivateLicenseActivationByAdmin,
   ensureStoreSigningKeys,
+  listLicenseDomainsByAdmin,
   regenerateLicenseKeyByAdmin,
+  removeLicenseDomainByAdmin,
+  resetLicenseDomainsByAdmin,
   revealLicenseKeyByAdmin,
   transferActivation,
   transitionLicenseStatusByAdmin,
+  updateLicenseDomainByAdmin,
+  updateLicenseDomainLimitByAdmin,
 } from "../../modules/licensing/service.ts";
 
 // --- HTTP plumbing copied from app.ts handleRequest (closures there) ---
@@ -99,6 +105,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "../../../../../db/schema/index.ts";
 import {
   licenseActivations,
+  licenseDomains,
   licenseEntitlementSnapshotItems,
   licenseEntitlementSnapshots,
   licenses,
@@ -108,6 +115,7 @@ import { products } from "../../../../../db/schema/catalog.ts";
 import type {
   DatabaseState,
   LicenseActivationRecord,
+  LicenseDomainRecord,
   LicenseEntitlementSnapshotRecord,
   LicenseRecord,
   StackMateDataStore,
@@ -205,10 +213,26 @@ function licenseActivationOf(
   };
 }
 
+function licenseDomainOf(
+  row: typeof licenseDomains.$inferSelect,
+): LicenseDomainRecord {
+  return {
+    id: row.id,
+    license_id: row.licenseId,
+    domain_normalized: row.domainNormalized,
+    source: row.source as LicenseDomainRecord["source"],
+    created_by_user_id: row.createdByUserId,
+    last_seen_at: isoOrNull(row.lastSeenAt),
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
 function safeLicenseOf(
   row: typeof licenses.$inferSelect,
   snapshots: LicenseEntitlementSnapshotRecord[],
   activations: LicenseActivationRecord[],
+  domains: LicenseDomainRecord[] = [],
 ): SafeLicenseRecord {
   return {
     id: row.id,
@@ -223,6 +247,8 @@ function safeLicenseOf(
     license_key_last_revealed_at: isoOrNull(row.licenseKeyLastRevealedAt),
     status: row.status as SafeLicenseRecord["status"],
     activation_limit: row.activationLimit,
+    max_domains: row.maxDomains,
+    domains,
     valid_from: row.validFrom.toISOString(),
     expires_at: isoOrNull(row.expiresAt),
     grace_until: isoOrNull(row.graceUntil),
@@ -367,6 +393,7 @@ async function listLicensesTargeted(
   const ids = rows.map((r) => r.id);
   const snapshotsByLicense = new Map<string, LicenseEntitlementSnapshotRecord[]>();
   const activationsByLicense = new Map<string, LicenseActivationRecord[]>();
+  const domainsByLicense = new Map<string, LicenseDomainRecord[]>();
   const refs = new Map<string, LicenseListRef>();
   if (ids.length > 0) {
     const snapshotRows = await db
@@ -433,6 +460,20 @@ async function listLicensesTargeted(
       list.push(licenseActivationOf(a));
       activationsByLicense.set(a.licenseId, list);
     }
+    const domainRows = await db
+      .select()
+      .from(licenseDomains)
+      .where(inArray(licenseDomains.licenseId, ids))
+      .orderBy(
+        asc(licenseDomains.licenseId),
+        asc(licenseDomains.createdAt),
+        asc(licenseDomains.id),
+      );
+    for (const d of domainRows) {
+      const list = domainsByLicense.get(d.licenseId) ?? [];
+      list.push(licenseDomainOf(d));
+      domainsByLicense.set(d.licenseId, list);
+    }
     const customerRows = await db
       .select()
       .from(customers)
@@ -472,6 +513,7 @@ async function listLicensesTargeted(
         row,
         snapshotsByLicense.get(row.id) ?? [],
         activationsByLicense.get(row.id) ?? [],
+        domainsByLicense.get(row.id) ?? [],
       ),
     ),
     total,
@@ -1045,6 +1087,69 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
       license: { ...safeRegenerated, license_key_recoverable: true },
       issued_license_key_once: regenerated.issued_license_key_once,
     });
+  });
+
+
+  // Licence domain restriction (0038): registered domains + limit.
+  // Static "domains"/"domain-limit" segments are registered before
+  // the generic POST :action route below.
+  app.get("/api/v1/admin/licenses/:licenseId/domains", async (c) => {
+    const principal = requirePrincipal(c);
+    await assertStaffPermissionAudited(c.var.store, principal, "licenses.read", c.var.requestId);
+    return ok(c, await listLicenseDomainsByAdmin(c.var.store, principal, c.req.param("licenseId")));
+  });
+
+  app.post("/api/v1/admin/licenses/:licenseId/domains", async (c) => {
+    const principal = requirePrincipal(c);
+    await assertStaffPermissionAudited(c.var.store, principal, "licenses.manage", c.var.requestId);
+    const body = await readJsonBody(c);
+    return ok(
+      c,
+      await addLicenseDomainByAdmin(c.var.store, principal, c.req.param("licenseId"), body, c.var.requestId),
+      201
+    );
+  });
+
+  app.post("/api/v1/admin/licenses/:licenseId/domains/reset", async (c) => {
+    const principal = requirePrincipal(c);
+    await assertStaffPermissionAudited(c.var.store, principal, "licenses.manage", c.var.requestId);
+    return ok(
+      c,
+      await resetLicenseDomainsByAdmin(c.var.store, principal, c.req.param("licenseId"), c.var.requestId)
+    );
+  });
+
+  app.patch("/api/v1/admin/licenses/:licenseId/domains/:domainId", async (c) => {
+    const principal = requirePrincipal(c);
+    await assertStaffPermissionAudited(c.var.store, principal, "licenses.manage", c.var.requestId);
+    const body = await readJsonBody(c);
+    return ok(
+      c,
+      await updateLicenseDomainByAdmin(
+        c.var.store, principal, c.req.param("licenseId"), c.req.param("domainId"), body, c.var.requestId
+      )
+    );
+  });
+
+  app.delete("/api/v1/admin/licenses/:licenseId/domains/:domainId", async (c) => {
+    const principal = requirePrincipal(c);
+    await assertStaffPermissionAudited(c.var.store, principal, "licenses.manage", c.var.requestId);
+    return ok(
+      c,
+      await removeLicenseDomainByAdmin(
+        c.var.store, principal, c.req.param("licenseId"), c.req.param("domainId"), c.var.requestId
+      )
+    );
+  });
+
+  app.patch("/api/v1/admin/licenses/:licenseId/domain-limit", async (c) => {
+    const principal = requirePrincipal(c);
+    await assertStaffPermissionAudited(c.var.store, principal, "licenses.manage", c.var.requestId);
+    const body = await readJsonBody(c);
+    return ok(
+      c,
+      await updateLicenseDomainLimitByAdmin(c.var.store, principal, c.req.param("licenseId"), body, c.var.requestId)
+    );
   });
 
   app.post("/api/v1/admin/licenses/:licenseId/:action", async (c) => {

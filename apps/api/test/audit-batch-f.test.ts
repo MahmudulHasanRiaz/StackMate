@@ -324,6 +324,8 @@ describe("A-15 — verifyEntitlementJws malformed JSON is LICENSE_INVALID, not 5
       license_status: "active",
       grace_until: null,
       activation_usage: { active_count: 1, activation_limit: 5 },
+    domain: null,
+    domain_usage: { registered_count: 0, max_domains: 1, mode: "auto" as const },
       entitlements: {},
     },
     material

@@ -70,8 +70,10 @@ const HONO_APP_SPECIFIER = "../src/hono-app.ts";
  * (see the integration note in the migration plan §4). Any future
  * change to these numbers must be a deliberate, reviewed API change.
  */
-const BASELINE_PATHS = 200;
-const BASELINE_OPERATIONS = 252;
+// 0038 licence domain restriction: +4 paths / +6 operations
+// (admin licence domains list/add/reset/change/remove + domain-limit).
+const BASELINE_PATHS = 204;
+const BASELINE_OPERATIONS = 258;
 
 /**
  * The ONE allowed extra Hono route: the additive GraphQL endpoint
@@ -245,7 +247,7 @@ beforeAll(async () => {
 });
 
 describe("Hono route conformance (OpenAPI gate, migration plan §4)", () => {
-  it("OpenAPI baseline is intact: 200 paths / 252 operations", () => {
+  it("OpenAPI baseline is intact: 204 paths / 258 operations", () => {
     const paths = Object.keys(openApi.paths).length;
     const operations = Object.values(openApi.paths).reduce(
       (n, ops) => n + Object.keys(ops).length,

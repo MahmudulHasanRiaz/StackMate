@@ -87,7 +87,7 @@ jobs:
       - name: Postgres integration tests (not skipped)
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/stackmate_test
-        run: pnpm exec vitest run apps/api/test/drizzle-store.integration.test.ts apps/api/test/backups.test.ts apps/api/test/tx-guard.test.ts
+        run: pnpm exec vitest run apps/api/test/drizzle-store.integration.test.ts apps/api/test/backups.test.ts apps/api/test/tx-guard.test.ts apps/api/test/license-domain-restriction.test.ts
 
       - name: Build the ONE release artifact
         run: node scripts/build-release.mjs

@@ -267,6 +267,13 @@
       "when": 1795621817000,
       "tag": "0037_license_key_recoverable",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "8",
+      "when": 1795621818000,
+      "tag": "0038_license_domain_restriction",
+      "breakpoints": true
     }
   ]
 }

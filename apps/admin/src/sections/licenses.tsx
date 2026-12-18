@@ -100,6 +100,8 @@ interface LicenseListItem {
   customer_id: string;
   status: string;
   activation_limit: number;
+  max_domains?: number;
+  domains?: LicenseDomain[];
   valid_from: string;
   expires_at: string | null;
   grace_until: string | null;
@@ -134,6 +136,15 @@ interface LicenseDetail extends LicenseListItem {
   entitlement_snapshots: EntitlementSnapshot[];
 }
 
+interface LicenseDomain {
+  id: string;
+  license_id: string;
+  domain_normalized: string;
+  source: "pre_registered" | "auto";
+  last_seen_at: string | null;
+  created_at: string;
+}
+
 interface LicenseActivation {
   id: string;
   license_id: string;
@@ -149,6 +160,8 @@ interface ValidateResult {
   valid: boolean;
   license_number: string;
   license_status: string;
+  domain?: string | null;
+  domain_usage?: { registered_count: number; max_domains: number; mode: string };
   entitlement_version: number;
   entitlement_expires_at: string;
   next_validation_after: string;
@@ -261,6 +274,15 @@ export function LicensesSection() {
         cell: ({ row }) => (
           <span className="sm-tabular">
             {row.original.active_activations_count} / {row.original.activation_limit}
+          </span>
+        ),
+      },
+      {
+        id: "domains",
+        header: "Domains",
+        cell: ({ row }) => (
+          <span className="sm-tabular">
+            {(row.original.domains ?? []).length} / {row.original.max_domains ?? row.original.activation_limit}
           </span>
         ),
       },
@@ -504,6 +526,8 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
   const [customerId, setCustomerId] = useState("");
   const [productId, setProductId] = useState("");
   const [activationLimit, setActivationLimit] = useState("1");
+  const [maxDomains, setMaxDomains] = useState("");
+  const [domainsText, setDomainsText] = useState("");
   const [expiresDisplay, setExpiresDisplay] = useState("");
   const [reason, setReason] = useState("");
   const [entValues, setEntValues] = useState<Record<string, string>>({});
@@ -534,6 +558,12 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
     const limit = Number(activationLimit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 10000)
       next.activation_limit = "Activation limit must be a whole number from 1 to 10000.";
+    const maxDomainsValue = maxDomains.trim() === "" ? limit : Number(maxDomains);
+    if (!Number.isInteger(maxDomainsValue) || maxDomainsValue < 1 || maxDomainsValue > 10000)
+      next.max_domains = "Max domains must be a whole number from 1 to 10000.";
+    const preRegistered = domainsText.split(/[\n,]/).map((d) => d.trim()).filter(Boolean);
+    if (preRegistered.length > maxDomainsValue)
+      next.domains = `${preRegistered.length} domains exceed max domains (${maxDomainsValue}).`;
     const expiresIso = expiresDisplay.trim()
       ? ddmmyyyyToIso(expiresDisplay.trim())
       : null;
@@ -561,6 +591,8 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
         customer_id: customerId,
         product_id: productId,
         activation_limit: limit,
+        ...(maxDomains.trim() !== "" ? { max_domains: maxDomainsValue } : {}),
+        ...(preRegistered.length > 0 ? { domains: preRegistered } : {}),
         ...(expiresIso ? { expires_at: expiresIso } : { expires_at: null }),
         reason: reason.trim(),
         entitlements,
@@ -600,7 +632,7 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
             submit();
           }}
         >
-          {formError ? <Alert variant="danger">{formError}</Alert> : null}
+{formError ? <Alert variant="danger">{formError}</Alert> : null}
           <div className="sm-form-grid" style={{ marginTop: 16 }}>
             <Field label="Customer" required htmlFor="grant-customer" error={errors.customer_id ?? ""}>
               <SearchableSelect
@@ -660,6 +692,17 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
                 aria-invalid={Boolean(errors.activation_limit) || undefined}
               />
             </Field>
+            <Field label="Max domains" htmlFor="grant-max-domains" hint="Empty = same as activation limit." error={errors.max_domains ?? ""}>
+              <Input
+                id="grant-max-domains"
+                name="max_domains"
+                inputMode="numeric"
+                value={maxDomains}
+                onChange={(e) => setMaxDomains(e.target.value)}
+                placeholder={activationLimit || "1"}
+                aria-invalid={Boolean(errors.max_domains) || undefined}
+              />
+            </Field>
             <Field label="Expires (DD/MM/YYYY)" htmlFor="grant-expires" hint="Leave empty for no expiry." error={errors.expires_at ?? ""}>
               <Input
                 id="grant-expires"
@@ -668,6 +711,24 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
                 onChange={(e) => setExpiresDisplay(normalizeDateInput(e.target.value))}
                 placeholder="DD/MM/YYYY"
                 aria-invalid={Boolean(errors.expires_at) || undefined}
+              />
+            </Field>
+          </div>
+          <div style={{ marginTop: 16 }}>
+            <Field
+              label="Pre-registered domains (optional)"
+              htmlFor="grant-domains"
+              hint="One per line. If set, only these domains can use the licence. If empty, the first max-domains activation domains auto-register. www.example.com counts as example.com; localhost/staging dev hosts are always free."
+              error={errors.domains ?? ""}
+            >
+              <Textarea
+                id="grant-domains"
+                name="domains"
+                value={domainsText}
+                onChange={(e) => setDomainsText(e.target.value)}
+                rows={3}
+                placeholder={"example.com\nshop.example.com"}
+                aria-invalid={Boolean(errors.domains) || undefined}
               />
             </Field>
           </div>
@@ -730,6 +791,7 @@ function ValidateKeyCard() {
   const [licenseKey, setLicenseKey] = useState("");
   const [productCode, setProductCode] = useState("");
   const [installationId, setInstallationId] = useState("");
+  const [siteUrl, setSiteUrl] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{
     licenseKey?: string;
     productCode?: string;
@@ -763,6 +825,7 @@ function ValidateKeyCard() {
           license_key: licenseKey.trim(),
           product_code: productCode.trim(),
           installation_id: installationId.trim(),
+          ...(siteUrl.trim() ? { site_url: siteUrl.trim() } : {}),
         }),
       });
       setResult(res);
@@ -842,13 +905,34 @@ function ValidateKeyCard() {
             disabled={checking}
           />
         </Field>
+        <Field
+          label="Site URL (optional)"
+          hint="Required when the licence is locked to pre-registered domains."
+          htmlFor="validate-site-url"
+        >
+          <Input
+            id="validate-site-url"
+            name="validate-site-url"
+            type="text"
+            autoComplete="off"
+            placeholder="https://example.com"
+            value={siteUrl}
+            onChange={(e) => setSiteUrl(e.target.value)}
+            disabled={checking}
+          />
+        </Field>
         {formError ? <Alert variant="danger">{formError}</Alert> : null}
         {result ? (
           <Alert variant="success">
             <span>
               Key is valid for license {result.license_number} (
               <StatusBadge status={result.license_status} />). Entitlement
-              version {result.entitlement_version}; token expires{" "}
+              version {result.entitlement_version}
+              {result.domain ? `; domain ${result.domain}` : ""}
+              {result.domain_usage
+                ? ` (${result.domain_usage.registered_count}/${result.domain_usage.max_domains} domains)`
+                : ""}
+              ; token expires{" "}
               <DateTimeCell value={result.entitlement_expires_at} />; validate
               again after <DateTimeCell value={result.next_validation_after} />.
             </span>
@@ -1049,6 +1133,10 @@ export function LicenseDetailSection({ id }: { id: string }) {
             label: "Activations",
             value: `${lic.active_activations_count} / ${lic.activation_limit}`,
           },
+          {
+            label: "Domains",
+            value: `${(lic.domains ?? []).length} / ${lic.max_domains ?? lic.activation_limit}`,
+          },
           { label: "Valid from", value: <DateCell value={lic.valid_from} /> },
           { label: "Expires", value: lic.expires_date_display },
           { label: "Grace until", value: <DateCell value={lic.grace_until} /> },
@@ -1057,6 +1145,12 @@ export function LicenseDetailSection({ id }: { id: string }) {
       >
 
         <LicenseKeyCard license={lic} onChanged={() => void query.refetch()} />
+
+        <LicenseDomainsCard
+          key={`${lic.id}-${lic.max_domains ?? lic.activation_limit}`}
+          license={lic}
+          onChanged={() => void query.refetch()}
+        />
 
         <div className="sm-card">
           <h2 className="sm-card-title">Activations</h2>
@@ -1210,6 +1304,325 @@ export function LicenseDetailSection({ id }: { id: string }) {
   );
 }
 
+
+
+/* ------------------------------------------------------------------ */
+/* Domains card — licence domain restriction (0038). Pre-registered  */
+/* domains lock the licence; otherwise first activations             */
+/* auto-register up to max_domains. Compact, brand tokens (4px       */
+/* radius via primitives), wraps on small screens.                   */
+/* ------------------------------------------------------------------ */
+function LicenseDomainsCard({
+  license,
+  onChanged,
+}: {
+  license: LicenseDetail;
+  onChanged: () => void;
+}) {
+  const confirm = useConfirm();
+  const domains = license.domains ?? [];
+  const maxDomains = license.max_domains ?? license.activation_limit;
+  const locked = domains.some((d) => d.source === "pre_registered");
+  const autoCount = domains.filter((d) => d.source === "auto").length;
+  const [newDomain, setNewDomain] = useState("");
+  const [maxInput, setMaxInput] = useState(String(maxDomains));
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const run = async (key: string, fn: () => Promise<unknown>, done: string) => {
+    setBusy(key);
+    setError(null);
+    setNotice(null);
+    try {
+      await fn();
+      setNotice(done);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const add = () =>
+    run(
+      "add",
+      async () => {
+        await apiRequest(`/api/v1/admin/licenses/${license.id}/domains`, {
+          method: "POST",
+          body: JSON.stringify({ domain: newDomain.trim() }),
+        });
+        setNewDomain("");
+      },
+      "Domain added. The licence is now locked to its registered domains.",
+    );
+
+  const saveEdit = (domain: LicenseDomain) =>
+    run(
+      `edit-${domain.id}`,
+      async () => {
+        await apiRequest(`/api/v1/admin/licenses/${license.id}/domains/${domain.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ domain: editValue.trim() }),
+        });
+        setEditingId(null);
+      },
+      "Domain changed.",
+    );
+
+  const remove = async (domain: LicenseDomain) => {
+    const ok = await confirm({
+      title: "Remove domain?",
+      body: `${domain.domain_normalized} will no longer be allowed to activate or validate with this licence. The slot is freed.`,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
+    await run(
+      `remove-${domain.id}`,
+      () =>
+        apiRequest(`/api/v1/admin/licenses/${license.id}/domains/${domain.id}`, {
+          method: "DELETE",
+        }),
+      "Domain removed.",
+    );
+  };
+
+  const reset = async () => {
+    const ok = await confirm({
+      title: "Reset auto-registered domains?",
+      body: `${autoCount} auto-registered domain(s) will be cleared so the next activations can register fresh domains. Pre-registered domains are kept.`,
+      confirmLabel: "Reset",
+      danger: true,
+    });
+    if (!ok) return;
+    await run(
+      "reset",
+      () =>
+        apiRequest(`/api/v1/admin/licenses/${license.id}/domains/reset`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        }),
+      "Auto-registered domains cleared.",
+    );
+  };
+
+  const saveMax = () => {
+    const value = Number(maxInput);
+    if (!Number.isInteger(value) || value < 1 || value > 10000) {
+      setError("Max domains must be a whole number from 1 to 10000.");
+      return;
+    }
+    void run(
+      "max",
+      () =>
+        apiRequest(`/api/v1/admin/licenses/${license.id}/domain-limit`, {
+          method: "PATCH",
+          body: JSON.stringify({ max_domains: value }),
+        }),
+      "Max domains updated.",
+    );
+  };
+
+  return (
+    <div className="sm-card">
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <h2 className="sm-card-title">
+          Domains{" "}
+          <span className="sm-tabular">
+            {domains.length} / {maxDomains}
+          </span>
+        </h2>
+        <span className={`sm-badge ${locked ? "sm-badge-warning" : "sm-badge-neutral"}`}>
+          {locked ? "Locked to registered domains" : "Auto-register on activation"}
+        </span>
+      </div>
+      <p className="sm-hint" style={{ marginTop: 4 }}>
+        {locked
+          ? "Only the domains below can activate or validate. Nothing auto-registers."
+          : `The first ${maxDomains} activation domain(s) auto-register; the next domain is blocked.`}{" "}
+        www.example.com counts as example.com. Localhost and .local/.test dev hosts are always
+        free. Other subdomains (e.g. staging) count as their own domain.
+      </p>
+      {error ? (
+        <div style={{ marginTop: 8 }}>
+          <Alert variant="danger">{error}</Alert>
+        </div>
+      ) : null}
+      {notice ? (
+        <div style={{ marginTop: 8 }}>
+          <Alert variant="success">{notice}</Alert>
+        </div>
+      ) : null}
+      {domains.length === 0 ? (
+        <p className="sm-hint" style={{ marginTop: 8 }}>
+          No domains registered yet.
+        </p>
+      ) : (
+        <div className="sm-table-wrap" style={{ marginTop: 8 }}>
+          <table className="sm-table">
+            <thead>
+              <tr>
+                <th scope="col">Domain</th>
+                <th scope="col">Source</th>
+                <th scope="col">Last seen</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {domains.map((d) => (
+                <tr key={d.id}>
+                  <td>
+                    {editingId === d.id ? (
+                      <Input
+                        aria-label={`New domain for ${d.domain_normalized}`}
+                        value={editValue}
+                        onChange={(e) => setEditValue(e.target.value)}
+                        placeholder="example.com"
+                      />
+                    ) : (
+                      <span className="sm-mono">
+                        {d.domain_normalized}
+                        <CopyButton value={d.domain_normalized} label="Copy domain" />
+                      </span>
+                    )}
+                  </td>
+                  <td>{d.source === "pre_registered" ? "Pre-registered" : "Auto-registered"}</td>
+                  <td>
+                    <DateTimeCell value={d.last_seen_at} />
+                  </td>
+                  <td>
+                    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 8 }}>
+                      {editingId === d.id ? (
+                        <>
+                          <Button
+                            variant="accent"
+                            size="sm"
+                            disabled={busy !== null || editValue.trim() === ""}
+                            loading={busy === `edit-${d.id}`}
+                            onClick={() => void saveEdit(d)}
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={busy !== null}
+                            onClick={() => setEditingId(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={busy !== null}
+                            onClick={() => {
+                              setEditingId(d.id);
+                              setEditValue(d.domain_normalized);
+                            }}
+                          >
+                            Change
+                          </Button>
+                          <Button
+                            variant="danger-ghost"
+                            size="sm"
+                            disabled={busy !== null}
+                            loading={busy === `remove-${d.id}`}
+                            onClick={() => void remove(d)}
+                          >
+                            Remove
+                          </Button>
+                        </>
+                      )}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "end",
+          marginTop: 12,
+        }}
+      >
+        <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+          <Field label="Add domain (locks licence)" htmlFor="license-domain-add">
+            <Input
+              id="license-domain-add"
+              value={newDomain}
+              onChange={(e) => setNewDomain(e.target.value)}
+              placeholder="example.com"
+            />
+          </Field>
+        </div>
+        <Button
+          variant="accent"
+          disabled={busy !== null || newDomain.trim() === ""}
+          loading={busy === "add"}
+          onClick={() => void add()}
+        >
+          Add domain
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={busy !== null || autoCount === 0}
+          loading={busy === "reset"}
+          onClick={() => void reset()}
+        >
+          Reset auto-registered
+        </Button>
+      </div>
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "end",
+          marginTop: 8,
+        }}
+      >
+        <div style={{ flex: "0 1 160px", minWidth: 0 }}>
+          <Field label="Max domains" htmlFor="license-domain-max">
+            <Input
+              id="license-domain-max"
+              inputMode="numeric"
+              value={maxInput}
+              onChange={(e) => setMaxInput(e.target.value)}
+            />
+          </Field>
+        </div>
+        <Button
+          variant="secondary"
+          disabled={busy !== null || maxInput.trim() === String(maxDomains)}
+          loading={busy === "max"}
+          onClick={saveMax}
+        >
+          Save max
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* Licence key card — masked, Show/Hide, Copy previous, Regenerate.   */

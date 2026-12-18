@@ -761,8 +761,15 @@ describe("StackMate End-to-End Domain, Security, Concurrency & Hyperdrive Test S
     );
     const actResults = await Promise.all(concurrentActivations);
     const actSuccess = actResults.filter((r) => r.status === 200);
+    // 0038: max_domains defaults to the 3-seat activation limit and
+    // each activation is a distinct domain, so the 2 blocked calls
+    // may hit DOMAIN_LIMIT_REACHED instead of ACTIVATION_LIMIT_REACHED
+    // depending on transaction order — either 409 limit is correct.
     const actExceeded = actResults.filter(
-      (r) => r.status === 409 && r.body.error.code === "ACTIVATION_LIMIT_REACHED"
+      (r) =>
+        r.status === 409 &&
+        (r.body.error.code === "ACTIVATION_LIMIT_REACHED" ||
+          r.body.error.code === "DOMAIN_LIMIT_REACHED")
     );
     assert.equal(actSuccess.length, 3, "Exactly 3 concurrent activations must succeed");
     assert.equal(actExceeded.length, 2, "Remaining 2 concurrent activations must be blocked");

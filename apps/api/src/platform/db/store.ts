@@ -634,6 +634,18 @@ export interface LicenseActivationRecord {
   created_at: string;
 }
 
+export interface LicenseDomainRecord {
+  id: string;
+  license_id: string;
+  domain_normalized: string;
+  /** pre_registered = admin-set (locks the licence); auto = first-N activation. */
+  source: "pre_registered" | "auto";
+  created_by_user_id: string | null;
+  last_seen_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LicenseRecord {
   id: string;
   license_number: string;
@@ -649,6 +661,9 @@ export interface LicenseRecord {
   license_key_last_revealed_at: string | null;
   status: "pending" | "active" | "expired" | "suspended" | "revoked";
   activation_limit: number;
+  /** Max distinct domains (0038); defaults to activation_limit. */
+  max_domains: number;
+  domains: LicenseDomainRecord[];
   valid_from: string;
   expires_at: string | null;
   grace_until: string | null;

@@ -12,10 +12,14 @@
 import { randomUUID } from "node:crypto";
 import {
   ActivateLicenseRequestSchema,
+  AdminLicenseDomainLimitSchema,
+  AdminLicenseDomainSchema,
   AdminManualGrantLicenseSchema,
   computeCanonicalSnapshotHash,
   DeactivateLicenseRequestSchema,
   type EntitlementTokenClaims,
+  isDevelopmentDomain,
+  type LicenseDomainMode,
   normalizeInstallationDomain,
   type TypedEntitlementValue,
   ValidateLicenseRequestSchema,
@@ -35,6 +39,7 @@ import type { Client as PgClient } from "pg";
 import type {
   DatabaseState,
   LicenseActivationRecord,
+  LicenseDomainRecord,
   LicenseEntitlementSnapshotRecord,
   LicenseEventRecord,
   LicenseRecord,
@@ -84,6 +89,154 @@ export function recordLicenseEventInTx(
   };
   state.license_events.push(row);
   return row;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Licence domain restriction (0038, Boss 2026-12-19)                 */
+/*                                                                    */
+/* Per licence: max_domains distinct domains (default =              */
+/* activation_limit). Any pre_registered domain locks the licence    */
+/* to exactly the registered set (nothing auto-registers); with      */
+/* none pre-registered, the first max_domains activation domains     */
+/* auto-register and the next domain is blocked. www.example.com ==  */
+/* example.com; other subdomains are own domains; development hosts  */
+/* (localhost, *.localhost, 127.0.0.0/8, ::1, *.local, *.test) never */
+/* consume a slot and are always allowed. Auto-register runs inside  */
+/* the writer-serialized transaction (advisory lock) with the         */
+/* (license_id, domain_normalized) unique constraint as backstop,    */
+/* so concurrent first activations cannot overshoot max_domains.     */
+/* Validate never auto-registers: an unregistered domain must        */
+/* activate first (or an admin adds/resets domains). Deactivating    */
+/* an installation does NOT free its domain slot — admin remove/     */
+/* reset does. A request with no site_url makes no domain claim: it   */
+/* passes in auto mode (no slot consumed) but FAILS on a locked      */
+/* (pre-registered) licence, which must prove its domain. Clients    */
+/* must always send site_url; see the licensing guide.               */
+/* ------------------------------------------------------------------ */
+
+export function licenseDomainMode(license: LicenseRecord): LicenseDomainMode {
+  return license.domains.some((d) => d.source === "pre_registered")
+    ? "pre_registered"
+    : "auto";
+}
+
+export function licenseDomainUsage(license: LicenseRecord): {
+  registered_count: number;
+  max_domains: number;
+  mode: LicenseDomainMode;
+} {
+  return {
+    registered_count: license.domains.length,
+    max_domains: license.max_domains,
+    mode: licenseDomainMode(license),
+  };
+}
+
+function normalizeDomainClaim(siteUrl: string | undefined): string | null {
+  if (!siteUrl) return null;
+  try {
+    return normalizeInstallationDomain(siteUrl);
+  } catch (err) {
+    throw new AppError("DOMAIN_NOT_ALLOWED", (err as Error).message, 422);
+  }
+}
+
+/** Stored activation domain as fallback claim; legacy values that no
+ * longer normalize are ignored rather than failing a heartbeat. */
+function storedDomainClaim(domainNormalized: string | null): string | null {
+  if (!domainNormalized) return null;
+  try {
+    return normalizeInstallationDomain(domainNormalized);
+  } catch {
+    return null;
+  }
+}
+
+interface DomainEnforcement {
+  /** Domain the token/response is issued for (null = no claim). */
+  domain: string | null;
+  matched: LicenseDomainRecord | null;
+  autoRegistered: LicenseDomainRecord | null;
+}
+
+function enforceLicenseDomain(
+  state: DatabaseState | null,
+  license: LicenseRecord,
+  claim: string | null,
+  opts: { autoRegister: boolean; actorUserId: string | null; requestId: string }
+): DomainEnforcement {
+  const usage = licenseDomainUsage(license);
+  if (claim === null) {
+    if (usage.mode === "pre_registered") {
+      throw new AppError(
+        "DOMAIN_NOT_REGISTERED",
+        "This licence is locked to pre-registered domains. Send site_url so the domain can be verified.",
+        403,
+        { ...usage }
+      );
+    }
+    return { domain: null, matched: null, autoRegistered: null };
+  }
+  if (isDevelopmentDomain(claim)) {
+    return { domain: claim, matched: null, autoRegistered: null };
+  }
+  const matched = license.domains.find((d) => d.domain_normalized === claim);
+  if (matched) return { domain: claim, matched, autoRegistered: null };
+  if (usage.mode === "pre_registered") {
+    throw new AppError(
+      "DOMAIN_NOT_REGISTERED",
+      `Domain '${claim}' is not registered for this licence. Only pre-registered domains may use it.`,
+      403,
+      { domain: claim, ...usage }
+    );
+  }
+  if (!opts.autoRegister) {
+    throw new AppError(
+      "DOMAIN_NOT_REGISTERED",
+      `Domain '${claim}' is not registered for this licence. Activate from this domain first, or ask the licence admin to add or reset domains.`,
+      403,
+      { domain: claim, ...usage }
+    );
+  }
+  if (license.domains.length >= license.max_domains) {
+    throw new AppError(
+      "DOMAIN_LIMIT_REACHED",
+      `This licence allows ${license.max_domains} domain(s) and all slots are registered. Domain '${claim}' is blocked; the licence admin can remove or reset domains.`,
+      409,
+      { domain: claim, ...usage }
+    );
+  }
+  const nowIso = new Date().toISOString();
+  const row: LicenseDomainRecord = {
+    id: randomUUID(),
+    license_id: license.id,
+    domain_normalized: claim,
+    source: "auto",
+    created_by_user_id: opts.actorUserId,
+    last_seen_at: nowIso,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  license.domains.push(row);
+  if (state) {
+    appendAuditLog(state, {
+      actor_type: opts.actorUserId ? "staff" : "system",
+      actor_user_id: opts.actorUserId,
+      action: "licensing.domain.auto_registered",
+      resource_type: "license",
+      resource_id: license.id,
+      outcome: "success",
+      request_id: opts.requestId,
+      changes: {
+        license_number: license.license_number,
+        domain: claim,
+        registered_count: license.domains.length,
+        max_domains: license.max_domains,
+      },
+    });
+  }
+  return { domain: claim, matched: row, autoRegistered: row };
 }
 
 export function encryptLicenseKeyForStorage(
@@ -163,6 +316,15 @@ export function issueLicenseForOrderItemInTx(
       orderItem.activation_limit_snapshot >= 10000
         ? orderItem.activation_limit_snapshot
         : orderItem.activation_limit_snapshot * Math.max(1, orderItem.quantity),
+    // 0038: domain slots default to the activation limit; domains
+    // auto-register on first activations (admin can lock/reset).
+    max_domains: Math.min(
+      orderItem.activation_limit_snapshot >= 10000
+        ? orderItem.activation_limit_snapshot
+        : orderItem.activation_limit_snapshot * Math.max(1, orderItem.quantity),
+      10000
+    ),
+    domains: [],
     valid_from: nowIso,
     expires_at: expiresAt,
     grace_until: graceUntil,
@@ -221,7 +383,8 @@ function buildSignedEntitlementToken(
   license: LicenseRecord,
   productCode: string,
   issuerUrl: string,
-  ttlSeconds = 12 * 3600
+  ttlSeconds = 12 * 3600,
+  domain: string | null = null
 ): {
   entitlement_token: string;
   entitlement_expires_at: string;
@@ -269,6 +432,8 @@ function buildSignedEntitlementToken(
       active_count: activeCount,
       activation_limit: license.activation_limit,
     },
+    domain,
+    domain_usage: licenseDomainUsage(license),
     entitlements: entitlementsMap,
   };
 
@@ -372,6 +537,8 @@ export async function activateLicenseInstallation(
     active_count: number;
     activation_limit: number;
   };
+  domain: string | null;
+  domain_usage: { registered_count: number; max_domains: number; mode: LicenseDomainMode };
   entitlement_token: string;
   entitlement_expires_at: string;
   next_validation_after: string;
@@ -387,28 +554,35 @@ export async function activateLicenseInstallation(
 
     const { productCode } = assertLicenseIsUsable(state, license, input.product_code);
     const installHash = computeInstallationIdHash(license.id, input.installation_id);
-    let normalizedDomain: string | null = null;
-    if (input.site_url) {
-      try {
-        normalizedDomain = normalizeInstallationDomain(input.site_url);
-      } catch (err) {
-        throw new AppError("DOMAIN_NOT_ALLOWED", (err as Error).message, 422);
-      }
-    }
+    const normalizedDomain = normalizeDomainClaim(input.site_url);
 
     const nowIso = new Date().toISOString();
     let activation = license.activations.find(
       (a) => a.installation_id_hash === installHash
     );
+    if (activation?.status === "blocked") {
+      throw new AppError("INSTALLATION_NOT_ACTIVE", "This installation has been blocked.", 403);
+    }
+    // 0038: enforce/auto-register the domain BEFORE consuming a seat;
+    // a later seat-limit throw rolls the auto-registration back with
+    // the transaction. No site_url on a known installation falls
+    // back to its recorded domain as the claim.
+    const domainResult = enforceLicenseDomain(
+      state,
+      license,
+      normalizedDomain ?? storedDomainClaim(activation?.domain_normalized ?? null),
+      { autoRegister: true, actorUserId: null, requestId: config.requestId }
+    );
+    if (domainResult.matched && !domainResult.autoRegistered) {
+      domainResult.matched.last_seen_at = nowIso;
+      domainResult.matched.updated_at = nowIso;
+    }
     // M-14: audit only real transitions (a new activation row, or a
     // non-active one flipped back to active) — not heartbeat
     // re-activations of an already-active installation.
     let changed = false;
 
     if (activation) {
-      if (activation.status === "blocked") {
-        throw new AppError("INSTALLATION_NOT_ACTIVE", "This installation has been blocked.", 403);
-      }
       if (activation.status !== "active") {
         const activeCount = license.activations.filter((a) => a.status === "active").length;
         if (activeCount >= license.activation_limit) {
@@ -455,7 +629,9 @@ export async function activateLicenseInstallation(
       changed = true;
     }
 
-    const signed = buildSignedEntitlementToken(store, license, productCode, config.issuerUrl);
+    const signed = buildSignedEntitlementToken(
+      store, license, productCode, config.issuerUrl, 12 * 3600, domainResult.domain
+    );
     const activeCountAfter = license.activations.filter((a) => a.status === "active").length;
 
     // M-14: a license activation is a mutation (a seat is consumed) —
@@ -492,6 +668,8 @@ export async function activateLicenseInstallation(
         active_count: activeCountAfter,
         activation_limit: license.activation_limit,
       },
+      domain: domainResult.domain,
+      domain_usage: licenseDomainUsage(license),
       entitlement_token: signed.entitlement_token,
       entitlement_expires_at: signed.entitlement_expires_at,
       next_validation_after: signed.next_validation_after,
@@ -502,11 +680,13 @@ export async function activateLicenseInstallation(
 export async function validateLicenseInstallation(
   store: StackMateDataStore,
   rawInput: unknown,
-  config: { verifierSecret: string; issuerUrl: string }
+  config: { verifierSecret: string; issuerUrl: string; requestId?: string }
 ): Promise<{
   valid: true;
   license_number: string;
   license_status: string;
+  domain: string | null;
+  domain_usage: { registered_count: number; max_domains: number; mode: LicenseDomainMode };
   entitlement_version: number;
   entitlement_token: string;
   entitlement_expires_at: string;
@@ -534,13 +714,29 @@ export async function validateLicenseInstallation(
       );
     }
 
-    activation.last_seen_at = new Date().toISOString();
-    const signed = buildSignedEntitlementToken(store, license, productCode, config.issuerUrl);
+    // 0038: validate enforces the registered set, never auto-registers.
+    const domainResult = enforceLicenseDomain(
+      state,
+      license,
+      normalizeDomainClaim(input.site_url) ?? storedDomainClaim(activation.domain_normalized),
+      { autoRegister: false, actorUserId: null, requestId: config.requestId ?? "validate" }
+    );
+    const nowIso = new Date().toISOString();
+    activation.last_seen_at = nowIso;
+    if (domainResult.matched) {
+      domainResult.matched.last_seen_at = nowIso;
+      domainResult.matched.updated_at = nowIso;
+    }
+    const signed = buildSignedEntitlementToken(
+      store, license, productCode, config.issuerUrl, 12 * 3600, domainResult.domain
+    );
 
     return {
       valid: true,
       license_number: license.license_number,
       license_status: license.status,
+      domain: domainResult.domain,
+      domain_usage: licenseDomainUsage(license),
       entitlement_version: signed.claims.entitlement_version,
       entitlement_token: signed.entitlement_token,
       entitlement_expires_at: signed.entitlement_expires_at,
@@ -587,11 +783,13 @@ export async function validateLicenseInstallation(
 export async function validateLicenseInstallationTargeted(
   store: StackMateDataStore,
   rawInput: unknown,
-  config: { verifierSecret: string; issuerUrl: string }
+  config: { verifierSecret: string; issuerUrl: string; requestId?: string }
 ): Promise<{
   valid: true;
   license_number: string;
   license_status: string;
+  domain: string | null;
+  domain_usage: { registered_count: number; max_domains: number; mode: LicenseDomainMode };
   entitlement_version: number;
   entitlement_token: string;
   entitlement_expires_at: string;
@@ -710,9 +908,27 @@ export async function validateLicenseInstallationTargeted(
   // is display/ops data with no sub-hour consumer, so the UPDATE
   // runs at most hourly per activation instead of on every validate
   // (demo licence sync validates far more often than hourly).
+  // 0038: validate enforces the registered set, never auto-registers.
+  // Domains arrive on the same targeted lookup statement (no extra
+  // query on the hot path); only a stale domain last_seen_at writes,
+  // throttled hourly like the activation heartbeat.
+  const domainResult = enforceLicenseDomain(
+    null,
+    license,
+    normalizeDomainClaim(input.site_url) ?? storedDomainClaim(activation.domain_normalized),
+    { autoRegister: false, actorUserId: null, requestId: config.requestId ?? "validate" }
+  );
   const lastSeenMs = new Date(activation.last_seen_at).getTime();
   if (!Number.isFinite(lastSeenMs) || nowMs - lastSeenMs >= 3_600_000) {
     await touchActivationLastSeen(store, activation, nowIso);
+  }
+  if (domainResult.matched) {
+    const domainSeenMs = domainResult.matched.last_seen_at
+      ? new Date(domainResult.matched.last_seen_at).getTime()
+      : NaN;
+    if (!Number.isFinite(domainSeenMs) || nowMs - domainSeenMs >= 3_600_000) {
+      await touchLicenseDomainLastSeen(store, domainResult.matched, nowIso);
+    }
   }
   // B-01 Track A: resolve the signing keys NOW, against the
   // fingerprint the lookup statement computed — warm path costs no
@@ -723,12 +939,16 @@ export async function validateLicenseInstallationTargeted(
   if (mergedLookup) {
     await drizzle.ensureSigningKeys!(signingKeyFingerprint);
   }
-  const signed = buildSignedEntitlementToken(store, license, productCode, config.issuerUrl);
+  const signed = buildSignedEntitlementToken(
+    store, license, productCode, config.issuerUrl, 12 * 3600, domainResult.domain
+  );
 
   return {
     valid: true,
     license_number: license.license_number,
     license_status: license.status,
+    domain: domainResult.domain,
+    domain_usage: licenseDomainUsage(license),
     entitlement_version: signed.claims.entitlement_version,
     entitlement_token: signed.entitlement_token,
     entitlement_expires_at: signed.entitlement_expires_at,
@@ -763,6 +983,25 @@ async function touchActivationLastSeen(
     return;
   }
   activation.last_seen_at = nowIso;
+}
+
+/** Single-row domain heartbeat for the targeted validate path. */
+async function touchLicenseDomainLastSeen(
+  store: StackMateDataStore,
+  domain: LicenseDomainRecord,
+  nowIso: string
+): Promise<void> {
+  const withDb = store as unknown as { drizzleDb?: { $client: PgClient } };
+  const client = withDb.drizzleDb?.$client;
+  if (client && typeof client.query === "function") {
+    await client.query(
+      `UPDATE license_domains SET last_seen_at = $1, updated_at = $1 WHERE id = $2`,
+      [nowIso, domain.id]
+    );
+    return;
+  }
+  domain.last_seen_at = nowIso;
+  domain.updated_at = nowIso;
 }
 
 export async function deactivateLicenseInstallation(
@@ -844,6 +1083,36 @@ export async function createManualLicenseGrantByAdmin(
     const product = state.products.find((p) => p.id === input.product_id);
     if (!product) throw new AppError("NOT_FOUND", "Product not found.", 404);
 
+    // 0038: max_domains defaults to the activation limit; optional
+    // pre-registered domains lock the licence to exactly that set.
+    const maxDomains = input.max_domains ?? Math.min(input.activation_limit, 10000);
+    const preRegistered: string[] = [];
+    for (const rawDomain of input.domains ?? []) {
+      if (!rawDomain.trim()) continue;
+      let normalized: string;
+      try {
+        normalized = normalizeInstallationDomain(rawDomain);
+      } catch (err) {
+        throw new AppError("DOMAIN_NOT_ALLOWED", (err as Error).message, 422);
+      }
+      if (isDevelopmentDomain(normalized)) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          `'${normalized}' is a development host: always allowed, never consumes a domain slot, so it cannot be pre-registered.`,
+          422
+        );
+      }
+      if (!preRegistered.includes(normalized)) preRegistered.push(normalized);
+    }
+    if (preRegistered.length > maxDomains) {
+      throw new AppError(
+        "DOMAIN_LIMIT_REACHED",
+        `${preRegistered.length} pre-registered domains exceed max_domains (${maxDomains}). Raise max_domains or remove domains.`,
+        422,
+        { max_domains: maxDomains, registered_count: preRegistered.length }
+      );
+    }
+
     const snapshotItems = [];
     for (const [featureKey, rawVal] of Object.entries(input.entitlements)) {
       const featureDef = state.product_features.find(
@@ -914,6 +1183,17 @@ export async function createManualLicenseGrantByAdmin(
       license_key_last_revealed_at: null,
       status: "active",
       activation_limit: input.activation_limit,
+      max_domains: maxDomains,
+      domains: preRegistered.map((domain) => ({
+        id: randomUUID(),
+        license_id: licenseId,
+        domain_normalized: domain,
+        source: "pre_registered" as const,
+        created_by_user_id: actor.user.id,
+        last_seen_at: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      })),
       valid_from: nowIso,
       expires_at: input.expires_at ?? null,
       grace_until: input.expires_at ?? null,
@@ -938,6 +1218,8 @@ export async function createManualLicenseGrantByAdmin(
         license_number: license.license_number,
         product_code: product.code,
         reason: input.reason,
+        max_domains: maxDomains,
+        pre_registered_domains: preRegistered,
       },
     });
 
@@ -1441,6 +1723,17 @@ export async function transferActivation(
         throw new AppError("DOMAIN_NOT_ALLOWED", (err as Error).message, 422);
       }
     }
+    // 0038: a staff transfer obeys the same domain restriction —
+    // auto-registers when a slot is free, blocked when locked/full
+    // (add/remove/reset domains first). The source domain stays
+    // registered until an admin removes it.
+    if (normalizedDomain) {
+      enforceLicenseDomain(state, license, normalizedDomain, {
+        autoRegister: true,
+        actorUserId: actor.user.id,
+        requestId,
+      });
+    }
 
     const nowIso = new Date().toISOString();
     // Free the source seat first: the transfer can never exceed the
@@ -1500,6 +1793,285 @@ export async function transferActivation(
     });
 
     return { license, from_activation: source, to_activation: target };
+  });
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Admin domain management (0038): add/remove/change/reset/limit.    */
+/* Every mutation is licenses.manage + audit-logged in the same      */
+/* writer-serialized transaction. Removing the last pre-registered   */
+/* domain returns the licence to auto mode; reset clears only        */
+/* auto-registered rows, never pre-registered ones.                  */
+/* ------------------------------------------------------------------ */
+
+export interface LicenseDomainsView {
+  license_id: string;
+  license_number: string;
+  max_domains: number;
+  registered_count: number;
+  mode: LicenseDomainMode;
+  domains: LicenseDomainRecord[];
+}
+
+function licenseDomainsView(license: LicenseRecord): LicenseDomainsView {
+  return {
+    license_id: license.id,
+    license_number: license.license_number,
+    ...licenseDomainUsage(license),
+    domains: [...license.domains].sort((a, b) =>
+      a.created_at === b.created_at
+        ? a.domain_normalized.localeCompare(b.domain_normalized)
+        : a.created_at < b.created_at ? -1 : 1
+    ),
+  };
+}
+
+function normalizeAdminDomain(raw: string): string {
+  let normalized: string;
+  try {
+    normalized = normalizeInstallationDomain(raw);
+  } catch (err) {
+    throw new AppError("DOMAIN_NOT_ALLOWED", (err as Error).message, 422);
+  }
+  if (isDevelopmentDomain(normalized)) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      `'${normalized}' is a development host: always allowed, never consumes a domain slot, so it cannot be registered.`,
+      422
+    );
+  }
+  return normalized;
+}
+
+export async function listLicenseDomainsByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string
+): Promise<LicenseDomainsView> {
+  assertStaffPermission(actor, "licenses.read");
+  const license = store.state.licenses.find((l) => l.id === licenseId);
+  if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+  return licenseDomainsView(license);
+}
+
+export async function addLicenseDomainByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string,
+  rawInput: unknown,
+  requestId: string
+): Promise<LicenseDomainsView> {
+  assertStaffPermission(actor, "licenses.manage");
+  const input = AdminLicenseDomainSchema.parse(rawInput);
+  const domain = normalizeAdminDomain(input.domain);
+  return store.withTransaction((state) => {
+    const license = state.licenses.find((l) => l.id === licenseId);
+    if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+    if (license.domains.some((d) => d.domain_normalized === domain)) {
+      throw new AppError("CONFLICT", `Domain '${domain}' is already registered for this licence.`, 409);
+    }
+    if (license.domains.length >= license.max_domains) {
+      throw new AppError(
+        "DOMAIN_LIMIT_REACHED",
+        `This licence already has ${license.domains.length} of ${license.max_domains} domain(s) registered. Raise max_domains or remove a domain first.`,
+        409,
+        { domain, ...licenseDomainUsage(license) }
+      );
+    }
+    const nowIso = new Date().toISOString();
+    license.domains.push({
+      id: randomUUID(),
+      license_id: license.id,
+      domain_normalized: domain,
+      source: "pre_registered",
+      created_by_user_id: actor.user.id,
+      last_seen_at: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
+    license.updated_at = nowIso;
+    appendAuditLog(state, {
+      actor_type: "staff",
+      actor_user_id: actor.user.id,
+      action: "licensing.domain.added",
+      resource_type: "license",
+      resource_id: license.id,
+      outcome: "success",
+      request_id: requestId,
+      changes: {
+        license_number: license.license_number,
+        domain,
+        ...licenseDomainUsage(license),
+      },
+    });
+    return licenseDomainsView(license);
+  });
+}
+
+export async function updateLicenseDomainByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string,
+  domainId: string,
+  rawInput: unknown,
+  requestId: string
+): Promise<LicenseDomainsView> {
+  assertStaffPermission(actor, "licenses.manage");
+  const input = AdminLicenseDomainSchema.parse(rawInput);
+  const domain = normalizeAdminDomain(input.domain);
+  return store.withTransaction((state) => {
+    const license = state.licenses.find((l) => l.id === licenseId);
+    if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+    const row = license.domains.find((d) => d.id === domainId);
+    if (!row) throw new AppError("NOT_FOUND", "License domain not found.", 404);
+    if (license.domains.some((d) => d.id !== domainId && d.domain_normalized === domain)) {
+      throw new AppError("CONFLICT", `Domain '${domain}' is already registered for this licence.`, 409);
+    }
+    const previous = row.domain_normalized;
+    const nowIso = new Date().toISOString();
+    row.domain_normalized = domain;
+    // An admin-set domain is pre-registered by definition (locks mode).
+    row.source = "pre_registered";
+    row.created_by_user_id = actor.user.id;
+    row.updated_at = nowIso;
+    // Keep activation records pointing at the renamed domain so the
+    // validate fallback claim stays registered.
+    for (const activation of license.activations) {
+      if (activation.domain_normalized === previous) {
+        activation.domain_normalized = domain;
+      }
+    }
+    license.updated_at = nowIso;
+    appendAuditLog(state, {
+      actor_type: "staff",
+      actor_user_id: actor.user.id,
+      action: "licensing.domain.changed",
+      resource_type: "license",
+      resource_id: license.id,
+      outcome: "success",
+      request_id: requestId,
+      changes: {
+        license_number: license.license_number,
+        from_domain: previous,
+        to_domain: domain,
+        ...licenseDomainUsage(license),
+      },
+    });
+    return licenseDomainsView(license);
+  });
+}
+
+export async function removeLicenseDomainByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string,
+  domainId: string,
+  requestId: string
+): Promise<LicenseDomainsView> {
+  assertStaffPermission(actor, "licenses.manage");
+  return store.withTransaction((state) => {
+    const license = state.licenses.find((l) => l.id === licenseId);
+    if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+    const row = license.domains.find((d) => d.id === domainId);
+    if (!row) throw new AppError("NOT_FOUND", "License domain not found.", 404);
+    license.domains = license.domains.filter((d) => d.id !== domainId);
+    license.updated_at = new Date().toISOString();
+    appendAuditLog(state, {
+      actor_type: "staff",
+      actor_user_id: actor.user.id,
+      action: "licensing.domain.removed",
+      resource_type: "license",
+      resource_id: license.id,
+      outcome: "success",
+      request_id: requestId,
+      changes: {
+        license_number: license.license_number,
+        domain: row.domain_normalized,
+        source: row.source,
+        ...licenseDomainUsage(license),
+      },
+    });
+    return licenseDomainsView(license);
+  });
+}
+
+export async function resetLicenseDomainsByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string,
+  requestId: string
+): Promise<LicenseDomainsView & { removed_count: number; removed_domains: string[] }> {
+  assertStaffPermission(actor, "licenses.manage");
+  return store.withTransaction((state) => {
+    const license = state.licenses.find((l) => l.id === licenseId);
+    if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+    const removed = license.domains.filter((d) => d.source === "auto");
+    license.domains = license.domains.filter((d) => d.source !== "auto");
+    license.updated_at = new Date().toISOString();
+    appendAuditLog(state, {
+      actor_type: "staff",
+      actor_user_id: actor.user.id,
+      action: "licensing.domain.reset",
+      resource_type: "license",
+      resource_id: license.id,
+      outcome: "success",
+      request_id: requestId,
+      changes: {
+        license_number: license.license_number,
+        removed_domains: removed.map((d) => d.domain_normalized),
+        ...licenseDomainUsage(license),
+      },
+    });
+    return {
+      ...licenseDomainsView(license),
+      removed_count: removed.length,
+      removed_domains: removed.map((d) => d.domain_normalized),
+    };
+  });
+}
+
+export async function updateLicenseDomainLimitByAdmin(
+  store: StackMateDataStore,
+  actor: StaffPrincipal,
+  licenseId: string,
+  rawInput: unknown,
+  requestId: string
+): Promise<LicenseDomainsView> {
+  assertStaffPermission(actor, "licenses.manage");
+  const input = AdminLicenseDomainLimitSchema.parse(rawInput);
+  return store.withTransaction((state) => {
+    const license = state.licenses.find((l) => l.id === licenseId);
+    if (!license) throw new AppError("NOT_FOUND", "License not found.", 404);
+    if (input.max_domains < license.domains.length) {
+      throw new AppError(
+        "CONFLICT",
+        `max_domains (${input.max_domains}) is below the ${license.domains.length} domain(s) already registered. Remove domains first.`,
+        409,
+        { ...licenseDomainUsage(license) }
+      );
+    }
+    const previous = license.max_domains;
+    license.max_domains = input.max_domains;
+    license.updated_at = new Date().toISOString();
+    if (previous !== input.max_domains) {
+      appendAuditLog(state, {
+        actor_type: "staff",
+        actor_user_id: actor.user.id,
+        action: "licensing.domain.limit_changed",
+        resource_type: "license",
+        resource_id: license.id,
+        outcome: "success",
+        request_id: requestId,
+        changes: {
+          license_number: license.license_number,
+          from_max_domains: previous,
+          to_max_domains: input.max_domains,
+          ...licenseDomainUsage(license),
+        },
+      });
+    }
+    return licenseDomainsView(license);
   });
 }
 
