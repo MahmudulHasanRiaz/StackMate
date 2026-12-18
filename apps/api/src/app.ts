@@ -40,6 +40,16 @@ import { isSuperAdminProvisioned } from "./modules/identity/service.ts";
 import { buildStandardHeaders } from "./middleware/shared.ts";
 import { createHonoApp } from "./hono-app.ts";
 import { runScheduledJobs, type ScheduledJobResult } from "./scheduled.ts";
+import migrationJournal from "../../../db/migrations/meta/_journal.json";
+
+/**
+ * Latest migration tag the deployed code expects the DB to have applied,
+ * derived from the migration journal (single source of truth) — never
+ * hardcode a tag here: a new migration must move /ready's expectation
+ * automatically (0038 shipped while a hardcoded 0037 made /ready fail).
+ */
+export const EXPECTED_MIGRATION: string =
+  migrationJournal.entries[migrationJournal.entries.length - 1]!.tag;
 
 /**
  * Per-request store factory: builds (or returns) the store for one request
@@ -195,7 +205,7 @@ export function createStackMateApp(
     // P0-6: /ready is DB-BACKED readiness (SELECT 1 + migrations
     // table at the expected latest tag); /health stays cheap liveness.
     if (earlyMethod === "GET" && earlyPathname === "/api/v1/ready") {
-      const expectedMigration = "0037_license_key_recoverable";
+      const expectedMigration = EXPECTED_MIGRATION;
       try {
         const { Client } = await import("pg");
         const probe = new Client({
