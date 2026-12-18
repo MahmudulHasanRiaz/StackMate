@@ -152,6 +152,16 @@ export const TARGETED_ONLY_ROUTES: TargetedRouteEntry[] = [
   { path: "/api/v1/admin/media/folders" },
   { path: "/api/v1/admin/media/:id" },
   { path: "/api/v1/admin/media/:id/content" },
+  // Hyperdrive quota fix (2026-12-18): brand assets + manifest read
+  // only general settings (30s cached) + R2; avatar reads the
+  // principal's avatar_url + storage driver; public signing-keys
+  // resolves deferred keys (1 fingerprint query warm) — none read
+  // store.state, yet each paid a full ~65-table load before.
+  { path: "/api/v1/logo" },
+  { path: "/api/v1/logo-dark" },
+  { path: "/manifest.webmanifest" },
+  { path: "/api/v1/admin/me/avatar" },
+  { path: "/api/v1/licenses/signing-keys", loadSigningKey: true },
 ];
 
 function normalizePath(path: string): string {

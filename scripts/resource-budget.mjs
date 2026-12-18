@@ -6,27 +6,30 @@
  * Hyperdrive queries/day and exhausted the 100k/day free quota with
  * zero users. CI must fail BEFORE that class of change ships again.
  *
- * Model: idle tick query cost, counted from scheduled.ts code paths.
+ * Model: idle tick query cost, counted from scheduled.ts code paths
+ * (updated 2026-12-18 quota fix: cron store is targeted — no full
+ * load, no signing fingerprint when idle; close-path ROLLBACK only
+ * when a transaction is open; retention cleanup is one statement).
  * Every remaining query, justified:
- *   base tick = 7
- *     1 lease-probe ROLLBACK on cached client (poisoned-client guard)
- *     1 full store load (cron jobs read/write through the store)
- *     1 signing-key fingerprint check (licence signing integrity)
+ *   base tick = 4
+ *     1 lease-probe ROLLBACK on cached client (poisoned-client guard;
+ *       targeted creation runs no other creation query when warm)
  *     1 batched lease acquire (all due jobs, one statement)
- *     1 outbox claim SELECT (the actual work check)
+ *     1 outbox claim UPDATE (the actual work check; full state loads
+ *       lazily ONLY when this claims events)
  *     1 batched lease release (run summaries, one statement)
- *     1 close-path ROLLBACK probe (never park a dirty client)
  *   backup-due tick (minute % 15 == 0) = +1 settings SELECT
  *     (is a backup due? schedule is admin-configured HH:MM)
- *   hourly tick (minute == 0) = +9
+ *   hourly tick (minute == 0) = +6
  *     renewal sweep tx = 5 (BEGIN, SET LOCAL, advisory lock,
  *       full load, COMMIT — expiry/reminders are date-level, hourly
  *       is ample)
- *     retention deletes = 4 (terminal-row pruning, hourly)
+ *     retention/expiry cleanup = 1 (one CTE statement, all tables;
+ *       config-gated retention deletes add only when enabled)
  * SMTP settings load only when reminders are due (not idle cost).
  *
  * Budget: total idle estimate (prod + staging, shared account quota)
- * must stay <= 5000 queries/day. Current config estimates ~2.7k.
+ * must stay <= 5000 queries/day. Current config estimates ~1.7k.
  * Raising cron frequency or per-tick cost past the budget fails CI;
  * raise the budget only with a written justification here.
  *
@@ -36,9 +39,9 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 export const IDLE_DAILY_BUDGET = 5000;
-export const BASE_TICK_QUERIES = 7;
+export const BASE_TICK_QUERIES = 4;
 export const BACKUP_TICK_QUERIES = 1;
-export const HOURLY_TICK_QUERIES = 9;
+export const HOURLY_TICK_QUERIES = 6;
 
 /** Idle queries for one tick firing at the given UTC minute. */
 export function tickQueries(minute) {

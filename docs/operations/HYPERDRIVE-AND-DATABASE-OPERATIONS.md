@@ -66,3 +66,43 @@ Hyperdrive pools connections in **transaction mode**:
 - **Workers Free Plan**: Hyperdrive allows **100,000 queries per day** (resets daily at `00:00 UTC`), counting both cached and uncached `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and `DDL` statements.
 - **Workers Paid Plan ($5/month)**: Hyperdrive includes **unlimited queries** at no additional per-query cost.
 - **Production Recommendation**: Use Workers Paid plan before onboarding high-frequency WordPress plugin license heartbeat traffic.
+
+## 6. Query Accounting & Free-Quota Budget (2026-12-18)
+
+Owner rule: **free plan only — never paid**. The 100k/day quota is
+shared by production + staging (one account). Observed burn:
+2026-12-17 full day 37.93k (prod 33.12k, staging 4.81k) with
+near-zero real users; at 01:34 UTC that day the total was only
+3,909, so ~34k burned after the cron fix deployed — per-request
+overhead, not idle cron, dominated. 2026-12-18 partial: 6,467 by
+06:13 UTC. Idle cron model: 2,736/day before this fix, 1,656/day
+after (`scripts/resource-budget.mjs`, CI-guarded ≤5,000/day).
+
+Per-path statement counts (warm isolate, leased connection;
+`getSession` = Better Auth session lookup, 1–2):
+
+| Path | Before | After | What changed |
+| :--- | ---: | ---: | :--- |
+| `GET /health` | 0 | 0 | already store-free |
+| `GET /ready`, `/setup-status` | 1 | 1 | single probe |
+| Cron idle base tick | 7 | 4 | targeted store, no full load/fingerprint, no close ROLLBACK |
+| Cron hourly tick | 17 | 11 | retention cleanup 4 DELETEs → 1 CTE statement |
+| Licence validate | 5 | 3 | heartbeat UPDATE throttled to hourly; close probe dropped |
+| Public signing-keys | 5 | 3 | targeted + deferred key resolution |
+| Logo / logo-dark / manifest | 4 | 1 | targeted (was full ~65-table load) |
+| Admin avatar | ~10 | ~5 | principal avatar_url, targeted |
+| Admin targeted list | ~8–12 | ~5–8 | principal 3→1, auth-config miss 3→1, close probe dropped |
+| Dashboard / detail (full load) | ~9–13 | ~5–7 | deferred signing fingerprint, principal 3→1 |
+| Mutation (`withTransaction`) | +~6 | +~6 | BEGIN/SET LOCAL/lock/load/persist/COMMIT, unchanged |
+
+Remaining per-authenticated-request floor: lease ROLLBACK probe
+(socket validation + inherited-transaction clear), Better Auth
+session lookup, 1 principal statement, 1 rate-limit upsert, plus
+handler queries. Removing the rate-limit upsert or session lookup
+would weaken security and was deliberately not done.
+
+Expected daily at 2026-12-17 traffic levels: ~35k usage queries
+at ~40% lower per-request cost ≈ 21k + 1.7k idle ≈ **~23k/day**,
+well inside the 100k free quota. This is an estimate from
+statement counts, not a measurement — verify against the
+Hyperdrive dashboard after deploy (staging first, build-once).

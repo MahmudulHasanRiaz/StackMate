@@ -31,6 +31,7 @@ import {
   appendLicenseEntitlementSnapshotByAdmin,
   createManualLicenseGrantByAdmin,
   deactivateLicenseActivationByAdmin,
+  ensureStoreSigningKeys,
   regenerateLicenseKeyByAdmin,
   revealLicenseKeyByAdmin,
   transferActivation,
@@ -813,6 +814,7 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     const principal = requirePrincipal(c);
     const requestId = c.var.requestId;
     await assertStaffPermissionAudited(store, principal, "licenses.read", requestId);
+    await ensureStoreSigningKeys(store);
     const keys = store.listPublicSigningKeys();
     return ok(c, {
       active_key_id: store.activeSigningKeyId,
@@ -843,6 +845,7 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     const nextKeyId =
       requestedId ??
       `key-${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 8)}`;
+    await ensureStoreSigningKeys(store);
     const rotated = await store.rotateSigningKey(nextKeyId);
     await store.withTransaction((state) => {
       appendAuditLog(state, {
@@ -876,6 +879,7 @@ export function registerAdminLicensesRoutes(app: Hono<AppEnv>): void {
     // revoked (rotate first); the store enforces it with 409.
     await assertStaffPermissionAudited(store, principal, "licenses.revoke", requestId);
     const keyId = c.req.param("keyId");
+    await ensureStoreSigningKeys(store);
     await store.revokeSigningKey(keyId);
     await store.withTransaction((state) => {
       appendAuditLog(state, {

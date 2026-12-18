@@ -1067,9 +1067,13 @@ export class DrizzleStore extends StackMateDataStore {
     store.leasedConnection = leasedClient !== null;
     store.cacheConnectionString = opts.connectionString;
     try {
-      // Tx leak guard: clear any transaction inherited from a
-      // previous lease (harmless no-op when none is open).
-      if (leasedClient) await probeQuery(pgClient, "ROLLBACK");
+      // No lease ROLLBACK probe here (Hyperdrive quota, 2026-12-18):
+      // the full-state load below runs inside this same protected
+      // try, so a dead leased socket fails there and takes the
+      // discard-and-retry-fresh path — and an inherited open
+      // transaction is cleared by the load's own statements failing
+      // or by close()/next-lease ROLLBACK. createTargeted keeps its
+      // probe: it runs zero creation queries on a warm isolate.
       store.capabilities = await detectCapabilitiesCached(
         opts.connectionString,
         pgClient
@@ -1178,6 +1182,12 @@ export class DrizzleStore extends StackMateDataStore {
         pgClient
       );
       await assertRequiredTablesCached(opts.connectionString, pgClient);
+      // Always keep the opts: ensureSigningKeys must be callable on
+      // ANY targeted store (activate / signing-keys list sign or list
+      // keys without a loadSigningKey allowlist entry — 2026-12-18
+      // quota fix defers signing-key resolution on every Worker
+      // request, not just license validate).
+      store.deferredSigningKeyOpts = opts;
       if (opts.loadSigningKey) {
         // B-01 Track A: DEFER — do NOT resolve the signing keys here.
         // Eager resolution pays a fingerprint round trip on EVERY
@@ -1196,7 +1206,6 @@ export class DrizzleStore extends StackMateDataStore {
         // of creation time). Only the license-validate route passes
         // loadSigningKey (targeted-routes.ts), so no other route is
         // affected; create() still resolves eagerly.
-        store.deferredSigningKeyOpts = opts;
       }
       if (opts.r2Bucket !== undefined && opts.r2Bucket !== null) {
         store.r2Bucket = opts.r2Bucket;
@@ -1482,7 +1491,7 @@ export class DrizzleStore extends StackMateDataStore {
     const opts = this.deferredSigningKeyOpts;
     if (!opts) {
       throw new Error(
-        "DrizzleStore: ensureSigningKeys called on a store that never deferred signing-key resolution (no loadSigningKey). Use a create() store or createTargeted({ loadSigningKey: true }) instead."
+        "DrizzleStore: ensureSigningKeys called on a store with no deferred signing-key options. Use a create() or createTargeted() store instead."
       );
     }
     const secret = this.resolveEncryptionSecret(opts);
@@ -2018,6 +2027,12 @@ export class DrizzleStore extends StackMateDataStore {
     try {
       this.queryMetrics.uncachedQueries += 1;
       await this.loadStateInternal(this.pgClient);
+      // State is now fully loaded: targetedOnly means exactly
+      // "state holds seed rows only", so it clears here. The Worker
+      // factory builds non-allowlisted requests as targeted+loadState
+      // (deferred signing keys, no fingerprint query) and cron loads
+      // lazily only when work exists.
+      this.targetedOnly = false;
       return this.state;
     } finally {
       release();
@@ -2198,7 +2213,7 @@ export class DrizzleStore extends StackMateDataStore {
 
   /**
    * Staff principal data for one email: the user row + role keys +
-   * permission keys + the 2FA policy rows (3 queries). This is what
+   * permission keys + the 2FA policy rows (ONE statement). This is what
    * resolveStaffPrincipal needs after Better Auth has already verified
    * the session — it replaces the create-load + principal reload pair
    * on every admin request (A-11). The policy rows are NOT optional:
@@ -2216,39 +2231,61 @@ export class DrizzleStore extends StackMateDataStore {
     permissions: string[];
     twoFactorPolicy: TwoFactorPolicyRecord[];
   } | null> {
-    const user = await this.findUserByEmail(email);
-    if (!user) return null;
+    // ONE statement (Hyperdrive quota, 2026-12-18: was user +
+    // roles/permissions + policy = 3 queries on EVERY authenticated
+    // request, the dominant per-request cost at ~34k queries on
+    // 2026-12-17 with near-zero real users). json_agg columns carry
+    // the role/permission pairs and policy rows beside the user row.
     const rows = await this.targetedRows(
-      `SELECT r."key" AS role_key, p."key" AS permission_key
-         FROM user_roles ur
-         JOIN roles r ON r.id = ur.role_id
-         LEFT JOIN role_permissions rp ON rp.role_id = r.id
-         LEFT JOIN permissions p ON p.id = rp.permission_id
-        WHERE ur.user_id = $1`,
-      [user.id]
+      `SELECT ${DrizzleStore.USER_COLUMNS}
+            ${this.capabilities.usersPasswordHash ? ", u.password_hash" : ""}
+            ${this.capabilities.usersTwoFactorEnabled ? ", u.two_factor_enabled" : ""}
+            ${this.capabilities.usersAvatarUrl ? ", u.avatar_url" : ""},
+            COALESCE((SELECT json_agg(json_build_object(
+                        'role_key', r."key", 'permission_key', p."key"))
+                        FROM user_roles ur
+                        JOIN roles r ON r.id = ur.role_id
+                        LEFT JOIN role_permissions rp ON rp.role_id = r.id
+                        LEFT JOIN permissions p ON p.id = rp.permission_id
+                       WHERE ur.user_id = u.id), '[]'::json) AS role_permissions,
+            ${
+              this.capabilities.authEmailTables
+                ? `COALESCE((SELECT json_agg(json_build_object(
+                        'id', pol.id, 'scope', pol.scope, 'mode', pol.mode,
+                        'updated_at', pol.updated_at) ORDER BY pol.scope ASC)
+                        FROM auth_two_factor_policy pol), '[]'::json)`
+                : `'[]'::json`
+            } AS two_factor_policy
+         FROM users u
+         LEFT JOIN staff_profiles sp ON sp.user_id = u.id
+        WHERE lower(u.email) = lower($1)
+        LIMIT 1`,
+      [email.trim()]
     );
-    const roles = [...new Set(rows.map((r) => String(r["role_key"])))];
+    const row = rows[0];
+    if (!row) return null;
+    const user = this.mapUserRow(row);
+    const pairRows = asJsonArray<Row>(row, "role_permissions");
+    const roles = [...new Set(pairRows.map((r) => String(r["role_key"])))];
     const permissions = [
       ...new Set(
-        rows
+        pairRows
           .map((r) => r["permission_key"])
           .filter((k): k is string => typeof k === "string")
       ),
     ];
-    const policyRows = this.capabilities.authEmailTables
-      ? await this.targetedRows(
-          `SELECT id, scope, mode, updated_at FROM auth_two_factor_policy ORDER BY scope ASC`
-        )
-      : [];
-    const twoFactorPolicy: TwoFactorPolicyRecord[] = policyRows.map((row) => ({
-      id: reqStr(row, "id", "auth_two_factor_policy"),
-      scope: reqStr(row, "scope", "auth_two_factor_policy"),
+    const twoFactorPolicy: TwoFactorPolicyRecord[] = asJsonArray<Row>(
+      row,
+      "two_factor_policy"
+    ).map((policyRow) => ({
+      id: reqStr(policyRow, "id", "auth_two_factor_policy"),
+      scope: reqStr(policyRow, "scope", "auth_two_factor_policy"),
       mode: asEnum(
-        str(row, "mode"),
+        str(policyRow, "mode"),
         ["off", "optional", "required"] as const,
         "off"
       ),
-      updated_at: reqIso(row, "updated_at", "auth_two_factor_policy"),
+      updated_at: reqIso(policyRow, "updated_at", "auth_two_factor_policy"),
     }));
     return { user, roles, permissions, twoFactorPolicy };
   }
@@ -2799,55 +2836,46 @@ export class DrizzleStore extends StackMateDataStore {
     this.assertOpen();
     const release = await this.acquireStoreLock();
     try {
-      const counts: Record<string, number> = {};
-      const prune = async (table: string, where: string): Promise<number> => {
-        const res = await this.pgClient.query(
-          `DELETE FROM "${table}" WHERE id IN (
-             SELECT id FROM "${table}" WHERE ${where} LIMIT $1
-           )`,
-          [limitPerTable]
-        );
-        this.queryMetrics.uncachedQueries += 1;
-        return res.rowCount ?? 0;
-      };
-      // rate_limit_buckets has no `id` column — delete by its natural
-      // key instead.
-      const pruneByKey = async (
-        table: string,
-        keyColumn: string,
-        where: string
-      ): Promise<number> => {
-        const res = await this.pgClient.query(
-          `DELETE FROM "${table}" WHERE "${keyColumn}" IN (
-             SELECT "${keyColumn}" FROM "${table}" WHERE ${where} LIMIT $1
-           )`,
-          [limitPerTable]
-        );
-        this.queryMetrics.uncachedQueries += 1;
-        return res.rowCount ?? 0;
-      };
-      counts["idempotency_records"] = await prune(
-        "idempotency_records",
-        "expires_at < NOW()"
-      );
-      counts["rate_limit_buckets"] = await pruneByKey(
-        "rate_limit_buckets",
-        "key",
-        "reset_at <= NOW()"
-      );
-      counts["sessions"] = await prune("sessions", "expires_at < NOW()");
-      // request_nonces: `nonce` alone is not unique across
-      // credentials — delete by the composite key.
-      const nonceRes = await this.pgClient.query(
-        `DELETE FROM "request_nonces" WHERE (credential_id, nonce) IN (
-           SELECT credential_id, nonce FROM "request_nonces"
-            WHERE expires_at < NOW() LIMIT $1
-         )`,
+      // ONE statement (Hyperdrive quota, 2026-12-18: was 4 DELETEs
+      // every hourly tick in both envs). Same tables, same expiry
+      // predicates, same per-table bound; counts via RETURNING CTEs.
+      const res = await this.pgClient.query(
+        `WITH idem AS (
+           DELETE FROM "idempotency_records" WHERE id IN (
+             SELECT id FROM "idempotency_records"
+              WHERE expires_at < NOW() LIMIT $1
+           ) RETURNING id
+         ), buckets AS (
+           DELETE FROM "rate_limit_buckets" WHERE "key" IN (
+             SELECT "key" FROM "rate_limit_buckets"
+              WHERE reset_at <= NOW() LIMIT $1
+           ) RETURNING "key"
+         ), sess AS (
+           DELETE FROM "sessions" WHERE id IN (
+             SELECT id FROM "sessions"
+              WHERE expires_at < NOW() LIMIT $1
+           ) RETURNING id
+         ), nonces AS (
+           DELETE FROM "request_nonces"
+            WHERE (credential_id, nonce) IN (
+             SELECT credential_id, nonce FROM "request_nonces"
+              WHERE expires_at < NOW() LIMIT $1
+           ) RETURNING credential_id
+         )
+         SELECT (SELECT count(*)::int FROM idem) AS idempotency_records,
+                (SELECT count(*)::int FROM buckets) AS rate_limit_buckets,
+                (SELECT count(*)::int FROM sess) AS sessions,
+                (SELECT count(*)::int FROM nonces) AS request_nonces`,
         [limitPerTable]
       );
       this.queryMetrics.uncachedQueries += 1;
-      counts["request_nonces"] = nonceRes.rowCount ?? 0;
-      return counts;
+      const row = (res.rows[0] ?? {}) as Record<string, unknown>;
+      return {
+        idempotency_records: Number(row["idempotency_records"] ?? 0),
+        rate_limit_buckets: Number(row["rate_limit_buckets"] ?? 0),
+        sessions: Number(row["sessions"] ?? 0),
+        request_nonces: Number(row["request_nonces"] ?? 0),
+      };
     } finally {
       release();
     }
@@ -3052,11 +3080,17 @@ export class DrizzleStore extends StackMateDataStore {
         await cached.end().catch(() => {});
       }
     }
-    // Tx leak guard: clear ANY open transaction on this client —
-    // including raw/Better Auth/Drizzle txs this store did not open
-    // itself — before it can re-enter the cache. ROLLBACK with no
-    // open tx is a harmless no-op. Failure = poisoned (below).
-    if (!this.clientPoisoned) {
+    // Tx leak guard, quota-trimmed (2026-12-18): the close-path
+    // ROLLBACK ran on EVERY request (1 Hyperdrive query each) even
+    // when this store opened no transaction. It now runs only when
+    // a guarded transaction is still open (openTransactions > 0).
+    // A raw/Better Auth transaction leaked without reaching this
+    // store's counter is still bounded: idle_in_transaction timeout
+    // (30s, tx-guard) kills it server-side, and the next lease of
+    // this client issues ROLLBACK before any use (createTargeted
+    // probe; create() load path) — so a dirty client can never serve
+    // a query inside someone else's transaction. Failure = poisoned.
+    if (!this.clientPoisoned && this.openTransactions > 0) {
       try {
         await probeQuery(this.pgClient, "ROLLBACK");
         this.openTransactions = 0;

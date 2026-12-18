@@ -22,7 +22,7 @@
  * converge within the TTL. Tests use distinct DATABASE_URLs, so distinct
  * keys — no cross-test leakage.
  */
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { randomUUID } from "node:crypto";
 import * as schema from "../../../../../db/schema/index.ts";
@@ -123,8 +123,17 @@ function isTlsMode(value: unknown): value is SmtpTlsMode {
   return typeof value === "string" && (SMTP_TLS_MODES as readonly string[]).includes(value);
 }
 
-async function loadOAuthProviders(db: Db, deps: AuthConfigDeps): Promise<ResolvedOAuthProvider[]> {
-  const rows = await db.select().from(schema.authOAuthProviders);
+type OAuthRow = {
+  provider: string;
+  enabled: boolean;
+  clientId: string | null;
+  clientSecretCiphertext: string | null;
+};
+
+function resolveOAuthProviders(
+  rows: OAuthRow[],
+  deps: AuthConfigDeps
+): ResolvedOAuthProvider[] {
   return OAUTH_PROVIDERS.map((provider) => {
     const row = rows.find((r) => r.provider === provider);
     let clientSecret: string | null = null;
@@ -150,8 +159,14 @@ async function loadOAuthProviders(db: Db, deps: AuthConfigDeps): Promise<Resolve
   });
 }
 
-async function loadTwoFactorPolicy(db: Db): Promise<TwoFactorPolicyDoc> {
-  const rows = await db.select().from(schema.authTwoFactorPolicy);
+async function loadOAuthProviders(db: Db, deps: AuthConfigDeps): Promise<ResolvedOAuthProvider[]> {
+  const rows = await db.select().from(schema.authOAuthProviders);
+  return resolveOAuthProviders(rows, deps);
+}
+
+function resolveTwoFactorPolicy(
+  rows: Array<{ scope: string; mode: string }>
+): TwoFactorPolicyDoc {
   const doc: TwoFactorPolicyDoc = { global: "off", roles: {} };
   for (const row of rows) {
     if (!isTwoFactorMode(row.mode)) continue;
@@ -161,13 +176,27 @@ async function loadTwoFactorPolicy(db: Db): Promise<TwoFactorPolicyDoc> {
   return doc;
 }
 
-export async function loadSmtpSettings(db: Db, deps: AuthConfigDeps): Promise<ResolvedSmtpSettings> {
-  const rows = await db
-    .select()
-    .from(schema.smtpSettings)
-    .where(eq(schema.smtpSettings.id, "default"))
-    .limit(1);
-  const row = rows[0];
+async function loadTwoFactorPolicy(db: Db): Promise<TwoFactorPolicyDoc> {
+  const rows = await db.select().from(schema.authTwoFactorPolicy);
+  return resolveTwoFactorPolicy(rows);
+}
+
+type SmtpRow = {
+  host: string;
+  port: number;
+  username: string;
+  passwordCiphertext: string | null;
+  tlsMode: string;
+  fromAddress: string;
+  fromName: string;
+  enabled: boolean;
+  updatedAt: Date | string | null;
+};
+
+function resolveSmtpSettings(
+  row: SmtpRow | undefined,
+  deps: AuthConfigDeps
+): ResolvedSmtpSettings {
   let password: string | null = null;
   if (row?.passwordCiphertext) {
     try {
@@ -186,8 +215,20 @@ export async function loadSmtpSettings(db: Db, deps: AuthConfigDeps): Promise<Re
     from_address: row?.fromAddress ?? "",
     from_name: row?.fromName ?? "StackMate",
     enabled: row?.enabled ?? false,
-    updated_at: row?.updatedAt?.toISOString() ?? null,
+    updated_at:
+      row?.updatedAt instanceof Date
+        ? row.updatedAt.toISOString()
+        : (row?.updatedAt ?? null),
   };
+}
+
+export async function loadSmtpSettings(db: Db, deps: AuthConfigDeps): Promise<ResolvedSmtpSettings> {
+  const rows = await db
+    .select()
+    .from(schema.smtpSettings)
+    .where(eq(schema.smtpSettings.id, "default"))
+    .limit(1);
+  return resolveSmtpSettings(rows[0], deps);
 }
 
 /**
@@ -204,10 +245,38 @@ export async function loadAuthConfig(
     const hit = configCache.get(cacheKey);
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.config;
   }
+  // ONE statement for all three tables (Hyperdrive quota,
+  // 2026-12-18: a cache miss cost 3 sequential queries, and the 30s
+  // per-isolate cache misses constantly across isolates — every
+  // authenticated request builds Better Auth from this config).
+  // Same rows, same decrypt/fail-closed mapping as the per-table
+  // loaders above; json_agg aliases match the Drizzle field names.
+  const res = await db.execute(sql`
+    SELECT
+      COALESCE((SELECT json_agg(json_build_object(
+                  'provider', provider, 'enabled', enabled,
+                  'clientId', client_id,
+                  'clientSecretCiphertext', client_secret_ciphertext))
+                  FROM auth_oauth_providers), '[]'::json) AS oauth,
+      COALESCE((SELECT json_agg(json_build_object(
+                  'scope', scope, 'mode', mode))
+                  FROM auth_two_factor_policy), '[]'::json) AS policy,
+      (SELECT json_build_object(
+                  'host', host, 'port', port, 'username', username,
+                  'passwordCiphertext', password_ciphertext,
+                  'tlsMode', tls_mode, 'fromAddress', from_address,
+                  'fromName', from_name, 'enabled', enabled,
+                  'updatedAt', updated_at)
+         FROM smtp_settings WHERE id = 'default') AS smtp`);
+  const row = (res.rows?.[0] ?? {}) as {
+    oauth?: OAuthRow[];
+    policy?: Array<{ scope: string; mode: string }>;
+    smtp?: SmtpRow | null;
+  };
   const config: ResolvedAuthConfig = {
-    oauth: await loadOAuthProviders(db, deps),
-    twoFactorPolicy: await loadTwoFactorPolicy(db),
-    smtp: await loadSmtpSettings(db, deps),
+    oauth: resolveOAuthProviders(row.oauth ?? [], deps),
+    twoFactorPolicy: resolveTwoFactorPolicy(row.policy ?? []),
+    smtp: resolveSmtpSettings(row.smtp ?? undefined, deps),
   };
   if (cacheKey !== undefined) configCache.set(cacheKey, { config, at: Date.now() });
   return config;

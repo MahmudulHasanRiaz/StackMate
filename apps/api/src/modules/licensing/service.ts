@@ -200,6 +200,22 @@ export function issueLicenseForOrderItemInTx(
   return { license, rawKeyOnce: rawKey };
 }
 
+/** Resolve deferred signing keys before signing (no-op in-memory /
+ * already-durable). Worker requests defer signing-key resolution to
+ * save the fingerprint query on non-signing requests (2026-12-18);
+ * every path that signs MUST call this first — getActiveSigningKey
+ * fails closed otherwise, never signs with a per-process key. */
+export async function ensureStoreSigningKeys(
+  store: StackMateDataStore
+): Promise<void> {
+  const ensure = (
+    store as unknown as {
+      ensureSigningKeys?: (fingerprint: string | null) => Promise<void>;
+    }
+  ).ensureSigningKeys;
+  if (typeof ensure === "function") await ensure.call(store, null);
+}
+
 function buildSignedEntitlementToken(
   store: StackMateDataStore,
   license: LicenseRecord,
@@ -361,6 +377,7 @@ export async function activateLicenseInstallation(
   next_validation_after: string;
 }> {
   const input = ActivateLicenseRequestSchema.parse(rawInput);
+  await ensureStoreSigningKeys(store);
 
   return store.withTransaction((state) => {
     const license = findLicenseByRawKey(state, input.license_key, config.verifierSecret);
@@ -496,6 +513,7 @@ export async function validateLicenseInstallation(
   next_validation_after: string;
 }> {
   const input = ValidateLicenseRequestSchema.parse(rawInput);
+  await ensureStoreSigningKeys(store);
 
   return store.withTransaction((state) => {
     const license = findLicenseByRawKey(state, input.license_key, config.verifierSecret);
@@ -688,7 +706,14 @@ export async function validateLicenseInstallationTargeted(
     );
   }
 
-  await touchActivationLastSeen(store, activation, nowIso);
+  // Heartbeat throttle (Hyperdrive quota, 2026-12-18): last_seen_at
+  // is display/ops data with no sub-hour consumer, so the UPDATE
+  // runs at most hourly per activation instead of on every validate
+  // (demo licence sync validates far more often than hourly).
+  const lastSeenMs = new Date(activation.last_seen_at).getTime();
+  if (!Number.isFinite(lastSeenMs) || nowMs - lastSeenMs >= 3_600_000) {
+    await touchActivationLastSeen(store, activation, nowIso);
+  }
   // B-01 Track A: resolve the signing keys NOW, against the
   // fingerprint the lookup statement computed — warm path costs no
   // extra query; a rotation/cold cache reloads here, before any
@@ -1530,6 +1555,7 @@ export async function rotateSigningKeyByAdmin(
     const day = new Date().toISOString().slice(0, 10);
     newKeyId = `sm-ed25519-${day}-${randomUUID().slice(0, 8)}`;
   }
+  await ensureStoreSigningKeys(store);
   const previousKeyId = store.activeSigningKeyId;
   // DrizzleStore persists the new key + retires the old row in one
   // transaction; the base store does the in-memory equivalent.
@@ -1562,6 +1588,7 @@ export async function revokeSigningKeyByAdmin(
   // Destructive and irreversible for tokens signed with this key —
   // gated on licenses.revoke, the same permission as license revocation.
   assertStaffPermission(actor, "licenses.revoke");
+  await ensureStoreSigningKeys(store);
   // The store refuses the active key (rotate first) and unknown ids.
   await store.revokeSigningKey(keyId);
   await store.withTransaction((state) => {

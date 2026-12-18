@@ -17,7 +17,7 @@
 
 import { and } from "drizzle-orm";
 import { AppError } from "../../shared/errors.ts";
-import { activateLicenseInstallation, deactivateLicenseInstallation, validateLicenseInstallationTargeted } from "../../modules/licensing/service.ts";
+import { activateLicenseInstallation, deactivateLicenseInstallation, ensureStoreSigningKeys, validateLicenseInstallationTargeted } from "../../modules/licensing/service.ts";
 import { Hono } from "hono";
 import type { AppEnv } from "../../types/context.ts";
 import { jsonResponse, readJsonBody, getClientIp } from "../../shared/http.ts";
@@ -50,6 +50,7 @@ export function registerLicensesRoutes(app: Hono<AppEnv>): void {
     const method = c.req.method;
     const pathname = url.pathname.replace(/\/+$/, "") || "/";
     const clientIp = getClientIp(request);
+    await ensureStoreSigningKeys(store);
     const keys = Array.from(store.signingKeys.values()).map((k) => k.publicKeyJwk);
     return jsonResponse(c, { keys });
   });

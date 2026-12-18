@@ -1265,6 +1265,20 @@ export async function processTransactionalOutboxBatch(
     });
   }
 
+  // Cron quota fix (2026-12-18): cron now runs on a targeted store
+  // (no full load when idle). Delivery resolution reads store.state
+  // (endpoints, tracking, sites), so load ONCE here — only when the
+  // claim actually returned work. Idle tick: claim only, no load.
+  if (claimedEvents.length > 0) {
+    const lazy = store as unknown as {
+      targetedOnly?: boolean;
+      loadState?: () => Promise<unknown>;
+    };
+    if (lazy.targetedOnly && typeof lazy.loadState === "function") {
+      await lazy.loadState();
+    }
+  }
+
   type EventOutcome =
     | "delivered"
     | "simulated"

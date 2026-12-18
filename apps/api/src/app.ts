@@ -63,6 +63,13 @@ export interface StackMateStoreFactoryOptions {
   path?: string;
   /** The request HTTP method — the targeted allowlist is method-aware (M1). */
   method?: string;
+  /**
+   * True for the cron (scheduled) invocation: the factory returns a
+   * targeted store with NO full-state load — cron jobs load lazily
+   * only when work exists (Hyperdrive quota, 2026-12-18: idle ticks
+   * paid full load + signing fingerprint every 5 minutes).
+   */
+  cron?: boolean;
 }
 
 export type StackMateStoreFactory = (
@@ -115,9 +122,10 @@ export function createStackMateApp(
    */
   async function resolveRequestStore(
     env: StackMateBindings,
-    ctx?: WorkerExecutionContext
+    ctx?: WorkerExecutionContext,
+    opts?: StackMateStoreFactoryOptions
   ): Promise<StackMateDataStore> {
-    if (storeFactory) return storeFactory(env, ctx);
+    if (storeFactory) return storeFactory(env, ctx, opts);
     if (!injectedStore) {
       throw new Error("No data store is configured for this request.");
     }
@@ -298,7 +306,7 @@ export function createStackMateApp(
     ctx?: WorkerExecutionContext
   ): Promise<ScheduledJobResult> {
     const env = resolveRuntimeConfig(rawEnv);
-    const store = await resolveRequestStore(env, ctx);
+    const store = await resolveRequestStore(env, ctx, { cron: true });
     try {
       return await runScheduledJobs(store, env, event);
     } finally {

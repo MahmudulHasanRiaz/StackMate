@@ -100,10 +100,11 @@ describe.skipIf(!DATABASE_URL)("scheduled (cron) handler — live-path repro", (
     }
 
     // EXACT live wiring (apps/api/src/index.ts createRequestStore):
-    // a fresh DrizzleStore per invocation via the storeFactory.
+    // cron gets a fresh TARGETED DrizzleStore per invocation (no
+    // full load when idle — 2026-12-18 quota fix).
     app = createStackMateApp({
       storeFactory: async (factoryEnv) =>
-        DrizzleStore.create({
+        DrizzleStore.createTargeted({
           connectionString: factoryEnv.HYPERDRIVE_NO_CACHE.connectionString,
           r2Bucket: null,
           signingKeyId: factoryEnv.LICENSE_SIGNING_KEY_ID,

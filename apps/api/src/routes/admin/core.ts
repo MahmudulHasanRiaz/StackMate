@@ -195,7 +195,9 @@ export function registerAdminCoreRoutes(app: Hono<AppEnv>): void {
     if (!principal) {
       throw new AppError("UNAUTHORIZED", "Valid staff authentication session required.", 401);
     }
-    const key = store.state.users.find((u) => u.id === principal.user.id)?.avatar_url;
+    // Principal already carries avatar_url (targeted lookup) — no
+    // store.state read, so this route is targeted-allowlisted.
+    const key = principal.user.avatar_url;
     if (!key) throw new AppError("NOT_FOUND", "No avatar is set.", 404);
     // B-07: avatar gets the media treatment — the key is
     // content-addressed (a fresh uuid on every upload, so the

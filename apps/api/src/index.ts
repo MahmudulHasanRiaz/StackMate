@@ -84,7 +84,9 @@ import type { StackMateDataStore } from "./platform/db/store.ts";
 export async function createRequestStore(
   env: StackMateBindings,
   path?: string,
-  method?: string
+  method?: string,
+  cron?: boolean,
+  isRetry = false
 ): Promise<StackMateDataStore> {
   const connectionString = env.HYPERDRIVE_NO_CACHE.connectionString;
   const opts = {
@@ -97,14 +99,33 @@ export async function createRequestStore(
     appEnv: env.APP_ENV,
   };
   const targeted = path ? isTargetedOnlyRoute(path, method) : null;
-  if (targeted) {
+  if (targeted || cron) {
+    // Cron: targeted, no load — jobs load lazily only when work
+    // exists (scheduled.ts / outbox drain). Signing keys stay
+    // deferred; ensureSigningKeys resolves them before any signing.
     return DrizzleStore.createTargeted({
       ...opts,
-      loadSigningKey: targeted.loadSigningKey,
+      loadSigningKey: targeted?.loadSigningKey ?? false,
     });
   }
   try {
-    return await DrizzleStore.create(opts);
+    // Non-allowlisted request (dashboard, detail, mutations):
+    // targeted creation + ONE full-state load, instead of create()
+    // (Hyperdrive quota, 2026-12-18). create() also paid the
+    // signing-key fingerprint query on EVERY such request although
+    // almost none sign; signing paths now call ensureSigningKeys
+    // first (licensing activate/validate, signing-keys routes),
+    // which fails closed exactly like eager resolution did.
+    // loadState() clears targetedOnly, so state semantics are
+    // identical to a create() store from here on.
+    const store = await DrizzleStore.createTargeted(opts);
+    try {
+      await store.loadState();
+    } catch (error) {
+      await store.close().catch(() => {});
+      throw error;
+    }
+    return store;
   } catch (error) {
     // One retry on a connection-like failure, with a fresh client
     // (DrizzleStore.create always opens its own). Any other failure
@@ -113,13 +134,13 @@ export async function createRequestStore(
     // fail twice. The connect-phase retry (53300 etc.) lives inside
     // DrizzleStore.create; this retry covers connection-like failures
     // from the load/signing-key phase after a successful connect.
-    if (!isConnectionError(error)) throw error;
+    if (isRetry || !isConnectionError(error)) throw error;
     // Database wake-up (live 2026-12-08): the inner
     // connect retry already waited ~500ms; give the compute another
     // ~1s before the fresh create — a back-to-back retry lands
     // inside the wake window and fails the same way.
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    return DrizzleStore.create(opts);
+    return createRequestStore(env, path, method, cron, true);
   }
 }
 
@@ -178,7 +199,12 @@ function createRequestApp() {
     // `ensureRequestStore`) so `createRequestStore` can decide
     // targeted vs full-load per route.
     storeFactory: async (factoryEnv, _ctx, factoryOpts) =>
-      createRequestStore(factoryEnv, factoryOpts?.path, factoryOpts?.method),
+      createRequestStore(
+        factoryEnv,
+        factoryOpts?.path,
+        factoryOpts?.method,
+        factoryOpts?.cron
+      ),
   });
 }
 

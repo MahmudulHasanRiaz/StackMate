@@ -61,7 +61,8 @@ const TEMP_PATH = "/api/v1/public/b01-test";
 const TEMP_PREFIX = "/api/v1/public/b01-prefix";
 const OTHER_PATH = "/api/v1/public/b01-other";
 
-/** Count pg queries while patched; returns json_agg (full-load) hits. */
+/** Count pg queries; full-load hits = combined-load alias fingerprint
+ * (bare json_agg also matches batched targeted reads, e.g. principal). */
 function countJsonAggQueries() {
   let total = 0;
   let jsonAgg = 0;
@@ -71,7 +72,7 @@ function countJsonAggQueries() {
     const sql = String(
       (args[0] as { text?: unknown } | undefined)?.text ?? args[0] ?? ""
     );
-    if (sql.toLowerCase().includes("json_agg")) jsonAgg += 1;
+    if (sql.includes('AS "audit"') && sql.includes('AS "users"')) jsonAgg += 1;
     return (orig as (...a: unknown[]) => unknown).apply(this, args);
   };
   Client.prototype.query = patched as never;
@@ -110,11 +111,11 @@ function stubAuth(email: string): BetterAuthInstance {
 // ---------------------------------------------------------------------------
 
 describe("B-01 foundation: allowlist matching (no DB)", () => {
-  it("the shipped allowlist holds exactly the targeted routes (38, incl. Round C audit/jobs/tracking + public meta)", () => {
+  it("the shipped allowlist holds exactly the targeted routes (43, incl. Round C audit/jobs/tracking + public meta)", () => {
     // Batch 1 (2026-11-26 integration): license validate (signing key),
     // 4 public catalog routes, 22 admin list routes. Checkout, tracking,
     // detail GETs, /admin/search, and mutations are deliberately absent.
-    assert.equal(TARGETED_ONLY_ROUTES.length, 38);
+    assert.equal(TARGETED_ONLY_ROUTES.length, 43);
     assert.deepEqual(
       isTargetedOnlyRoute("/api/v1/licenses/validate"),
       { loadSigningKey: true },
@@ -374,7 +375,7 @@ describe.skipIf(!DATABASE_URL)("B-01 foundation: postgres", () => {
         "targeted state holds seed roles only"
       );
 
-      const full = await createRequestStore(testEnv(), "/api/v1/admin/me");
+      const full = await createRequestStore(testEnv(), "/api/v1/admin/analytics/overview");
       opened.push(full as DrizzleStore);
       assert.equal(
         (full as DrizzleStore).targetedOnly,

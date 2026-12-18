@@ -284,8 +284,9 @@ describe.skipIf(!DATABASE_URL)("perf regression (Postgres)", () => {
       connectionString: regressionDbUrl,
     });
     extraStores.push(targeted);
-    // The combined load's marker is json_agg — a principal lookup
-    // must issue zero of them (user + roles + 2FA policy = 3 queries).
+    // The combined load's marker is its per-table alias fingerprint —
+    // a principal lookup must issue zero of them (ONE statement since
+    // the 2026-12-18 quota fix; it uses json_agg itself).
     let jsonAgg = 0;
     let total = 0;
     const orig = Client.prototype.query as (...args: unknown[]) => unknown;
@@ -294,7 +295,7 @@ describe.skipIf(!DATABASE_URL)("perf regression (Postgres)", () => {
       const sql = String(
         (args[0] as { text?: unknown } | undefined)?.text ?? args[0] ?? ""
       );
-      if (sql.toLowerCase().includes("json_agg")) jsonAgg += 1;
+      if (sql.includes('AS "audit"') && sql.includes('AS "users"')) jsonAgg += 1;
       return (orig as (...a: unknown[]) => unknown).apply(this, args);
     };
     Client.prototype.query = patched as never;
@@ -308,7 +309,7 @@ describe.skipIf(!DATABASE_URL)("perf regression (Postgres)", () => {
       Client.prototype.query = orig as never;
     }
     assert.equal(jsonAgg, 0, "principal lookup ran the combined full-state load");
-    assert.ok(total <= 6, `principal lookup should take ~3 queries, saw ${total}`);
+    assert.equal(total, 1, `principal lookup should take 1 query, saw ${total}`);
   }, 60_000);
 
   it("concurrent withTransactions on separate stores (own clients) do not corrupt", async () => {

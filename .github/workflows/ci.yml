@@ -94,7 +94,7 @@ jobs:
         # restore) must run against real PG — it was skipped in the
         # unit step above, which let a bad pg_sequences query ship
         # (deploy run 48074218479).
-        run: pnpm exec vitest run apps/api/test/drizzle-store.integration.test.ts apps/api/test/backups.test.ts apps/api/test/tx-guard.test.ts
+        run: pnpm exec vitest run apps/api/test/drizzle-store.integration.test.ts apps/api/test/backups.test.ts apps/api/test/tx-guard.test.ts apps/api/test/hyperdrive-quota.test.ts apps/api/test/scheduled-cron.test.ts
 
       - name: Build packages, Worker bundle, and Admin SPA
         # scripts/build-all.mjs: real typecheck, then the admin Vite

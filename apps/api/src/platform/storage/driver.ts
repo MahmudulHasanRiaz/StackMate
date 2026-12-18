@@ -199,7 +199,13 @@ export async function resolveStorageDriver(
   deps: DriverDeps,
   driverName?: StorageDriverName,
 ): Promise<StorageDriver> {
-  const settings = deps.db ? await loadStorageSettings(deps.db).catch(() => null) : null;
+  // Quota (2026-12-18): an explicit r2 driver (every media read on
+  // Workers) never reads the settings row — local_path is the only
+  // field used, and only for the local driver. Skip the query.
+  const settings =
+    deps.db && driverName !== "r2"
+      ? await loadStorageSettings(deps.db).catch(() => null)
+      : null;
   const name: StorageDriverName = driverName ?? settings?.driver ?? "r2";
 
   if (name === "local") {
