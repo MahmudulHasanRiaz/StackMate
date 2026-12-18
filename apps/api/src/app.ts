@@ -40,7 +40,7 @@ import { isSuperAdminProvisioned } from "./modules/identity/service.ts";
 import { buildStandardHeaders } from "./middleware/shared.ts";
 import { createHonoApp } from "./hono-app.ts";
 import { runScheduledJobs, type ScheduledJobResult } from "./scheduled.ts";
-import migrationJournal from "../../../db/migrations/meta/_journal.json";
+import migrationJournal from "../../../db/migrations/meta/_journal.json" with { type: "json" };
 
 /**
  * Latest migration tag the deployed code expects the DB to have applied,
