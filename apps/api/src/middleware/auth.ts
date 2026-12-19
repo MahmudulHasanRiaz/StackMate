@@ -18,10 +18,6 @@ import type { StackMateDataStore } from "../platform/db/store.ts";
 import type { StackMateStoreFactory } from "../app.ts";
 import { createBetterAuth } from "../modules/identity/better-auth.ts";
 import {
-  loadAuthConfig,
-  type ResolvedAuthConfig,
-} from "../modules/auth-config/service.ts";
-import {
   resolveStaffPrincipal,
   resolveTokenPepper,
   storeSupportsBetterAuth,
@@ -56,23 +52,20 @@ import { PG_QUERY_TIMEOUT_MS, PG_SESSION_OPTIONS } from "../platform/db/tx-guard
  */
 export async function buildBetterAuth(env: StackMateBindings, store: StackMateDataStore) {
   const maybeDrizzle = store as unknown as { drizzleDb?: unknown };
-  // DB-driven auth config (ADR-0008): the Better Auth instance is
-  // built per request from the current Settings (OAuth providers +
-  // 2FA plugin), cached 30s and invalidated on Settings save. A
-  // Settings change takes effect without a redeploy.
-  let authConfig: ResolvedAuthConfig | undefined;
-  if (maybeDrizzle.drizzleDb) {
-    authConfig = await loadAuthConfig(
-      maybeDrizzle.drizzleDb as Parameters<typeof loadAuthConfig>[0],
-      { encryptionKey: env.ENCRYPTION_KEY_V1, keyVersion: env.ACTIVE_ENCRYPTION_KEY_VERSION },
-      env.HYPERDRIVE_NO_CACHE.connectionString
-    ).catch(() => undefined);
-  }
+  // Hyperdrive deep-cut (2026-12-19): this instance exists ONLY for
+  // session resolution (authContext -> resolveStaffPrincipal ->
+  // getSession), which uses secret + DB adapter + static session
+  // config — never OAuth providers/SMTP from DB auth-config. Loading
+  // auth-config here cost 1 statement per isolate per 30s cache
+  // window for a value getSession does not read. Handler paths that
+  // need OAuth load auth-config themselves (shared/http.ts
+  // getBetterAuth). The 2FA plugin is registered unconditionally in
+  // createBetterAuth, so getSession behavior is unchanged.
   if (maybeDrizzle.drizzleDb) {
     return createBetterAuth(
       env,
       maybeDrizzle.drizzleDb as Parameters<typeof createBetterAuth>[1],
-      authConfig
+      undefined
     );
   }
   const { Client } = await import("pg");
@@ -86,7 +79,7 @@ export async function buildBetterAuth(env: StackMateBindings, store: StackMateDa
   // C-10: track the fallback client so the request's finally ends it
   // (see `closeBetterAuthFallbackClients` in `middleware/shared.ts`).
   trackBetterAuthFallbackClient(store, client);
-  return createBetterAuth(env, drizzle(client), authConfig);
+  return createBetterAuth(env, drizzle(client), undefined);
 }
 
 export function authContext(
