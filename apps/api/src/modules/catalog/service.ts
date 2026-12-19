@@ -79,6 +79,9 @@ export async function createProduct(
         input.product_type === "digital_service" ? "digital_service" : input.fulfillment_type,
       distribution_channels: [...defaultChannels],
       default_activation_limit: input.default_activation_limit,
+      // 0039: omitted = same as the activation limit (pre-0039 rule).
+      default_max_domains:
+        input.default_max_domains ?? Math.min(input.default_activation_limit, 10000),
       offline_grace_hours: input.offline_grace_hours,
       status: "draft",
       website_url: input.website_url ?? null,
@@ -98,7 +101,12 @@ export async function createProduct(
       resource_id: product.id,
       outcome: "success",
       request_id: requestId,
-      changes: { code: product.code, slug: product.slug, product_type: product.product_type },
+      changes: {
+        code: product.code,
+        slug: product.slug,
+        product_type: product.product_type,
+        default_max_domains: product.default_max_domains,
+      },
     });
     return product;
   });
@@ -163,6 +171,9 @@ export async function updateProductMetadata(
         }
       }
       product.logo_asset_id = input.logo_asset_id;
+    }
+    if (input.default_max_domains !== undefined) {
+      product.default_max_domains = input.default_max_domains;
     }
     product.updated_at = new Date().toISOString();
     appendAuditLog(state, {
@@ -507,6 +518,8 @@ export async function createProductPackageWithDraftVersion(
       description: input.description ?? null,
       status: "draft",
       current_version_id: versionId,
+      // 0039: null = inherit the product default at order time.
+      max_domains: input.max_domains ?? null,
       created_at: now,
       updated_at: now,
     };
@@ -534,7 +547,12 @@ export async function createProductPackageWithDraftVersion(
       resource_id: pkg.id,
       outcome: "success",
       request_id: requestId,
-      changes: { package_key: pkg.package_key, version_number: 1, features_count: featureGrants.length },
+      changes: {
+        package_key: pkg.package_key,
+        version_number: 1,
+        features_count: featureGrants.length,
+        max_domains: pkg.max_domains,
+      },
     });
 
     return { package: pkg, version };
@@ -829,6 +847,8 @@ export async function updateProductPackageByAdmin(
     if (!pkg) throw new AppError("NOT_FOUND", "Package not found.", 404);
     if (input.name !== undefined) pkg.name = input.name;
     if (input.description !== undefined) pkg.description = input.description;
+    // 0039: explicit null clears the override (inherit product default).
+    if (input.max_domains !== undefined) pkg.max_domains = input.max_domains;
     pkg.updated_at = new Date().toISOString();
     appendAuditLog(state, {
       actor_type: "staff",

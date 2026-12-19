@@ -131,6 +131,10 @@ export interface PackageDto {
   description: string | null;
   status: "draft" | "active" | "archived";
   current_version_id: string | null;
+  /** 0039: domain override; null/absent = inherit product default. */
+  max_domains?: number | null;
+  /** 0039: product default, for showing the effective limit. */
+  product_default_max_domains?: number | null;
   created_at: string;
   updated_at: string;
   versions: PackageVersionDto[];
@@ -441,6 +445,7 @@ function CreatePackageDialog({
   const [wizardProductId, setWizardProductId] = useState(productId);
   const [packageKey, setPackageKey] = useState("");
   const [name, setName] = useState("");
+  const [maxDomains, setMaxDomains] = useState("");
   const [description, setDescription] = useState("");
   const [changeSummary, setChangeSummary] = useState("");
   const [drafts, setDrafts] = useState<Record<string, GrantDraft>>({});
@@ -456,6 +461,7 @@ function CreatePackageDialog({
     setWizardProductId(productId);
     setPackageKey("");
     setName("");
+    setMaxDomains("");
     setDescription("");
     setChangeSummary("");
     setDrafts({});
@@ -506,6 +512,12 @@ const create = useAdminMutation({
     }
     if (name.trim().length < 2 || name.trim().length > 160) {
       next.name = "Name is required (2–160 chars).";
+    }
+    if (maxDomains.trim() !== "") {
+      const domains = Number(maxDomains);
+      if (!Number.isInteger(domains) || domains < 1 || domains > 10000) {
+        next.maxDomains = "Whole number, 1–10000, or empty to inherit.";
+      }
     }
     return next;
   }
@@ -586,6 +598,8 @@ const create = useAdminMutation({
       features: grants,
     };
     if (description.trim()) body.description = description.trim();
+    // Empty = inherit the product default (null on the server).
+    if (maxDomains.trim() !== "") body.max_domains = Number(maxDomains);
     if (changeSummary.trim()) body.change_summary = changeSummary.trim();
     create.mutate(body, {
       onError: (err) => setSubmitError(apiErrorMessage(err)),
@@ -703,6 +717,23 @@ const create = useAdminMutation({
                   placeholder="Starter"
                 />
               </Field>
+              <Field
+                label="Max domains"
+                hint={`Empty = product default (${wizardProduct?.default_max_domains ?? wizardProduct?.default_activation_limit ?? "—"})`}
+                {...(errors.maxDomains ? { error: errors.maxDomains } : {})}
+                htmlFor="cpk-domains"
+              >
+                <Input
+                  id="cpk-domains"
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={maxDomains}
+                  aria-invalid={errors.maxDomains ? true : undefined}
+                  onChange={(e) => setMaxDomains(e.target.value)}
+                  placeholder="Inherit"
+                />
+              </Field>
               <Field label="Change summary" htmlFor="cpk-summary">
                 <Input
                   id="cpk-summary"
@@ -756,6 +787,13 @@ const create = useAdminMutation({
                   ),
                 },
                 { label: "Name", value: name.trim() },
+                {
+                  label: "Max domains",
+                  value:
+                    maxDomains.trim() !== ""
+                      ? maxDomains.trim()
+                      : `Inherit product default (${wizardProduct?.default_max_domains ?? wizardProduct?.default_activation_limit ?? "—"})`,
+                },
                 { label: "Description", value: description.trim() || "—" },
                 {
                   label: "Change summary",
@@ -1724,6 +1762,9 @@ function EditPackageDialog({
   pkg: PackageDto;
 }) {
   const [name, setName] = useState(pkg.name);
+  const [maxDomains, setMaxDomains] = useState(
+    pkg.max_domains != null ? String(pkg.max_domains) : "",
+  );
   const [description, setDescription] = useState(pkg.description ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -1748,12 +1789,20 @@ function EditPackageDialog({
     if (name.trim().length < 2 || name.trim().length > 160) {
       next.name = "Name is required (2–160 chars).";
     }
+    if (maxDomains.trim() !== "") {
+      const domains = Number(maxDomains);
+      if (!Number.isInteger(domains) || domains < 1 || domains > 10000) {
+        next.maxDomains = "Whole number, 1–10000, or empty to inherit.";
+      }
+    }
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     save.mutate(
       {
         name: name.trim(),
         description: description.trim() ? description.trim() : null,
+        // Empty clears the override (inherit product default).
+        max_domains: maxDomains.trim() !== "" ? Number(maxDomains) : null,
       },
       { onError: (err) => setSubmitError(apiErrorMessage(err)) },
     );
@@ -1793,6 +1842,23 @@ function EditPackageDialog({
               value={name}
               aria-invalid={errors.name ? true : undefined}
               onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Max domains"
+            hint={`Empty = product default (${pkg.product_default_max_domains ?? "—"})`}
+            {...(errors.maxDomains ? { error: errors.maxDomains } : {})}
+            htmlFor="ek-domains"
+          >
+            <Input
+              id="ek-domains"
+              type="number"
+              min={1}
+              max={10000}
+              value={maxDomains}
+              aria-invalid={errors.maxDomains ? true : undefined}
+              onChange={(e) => setMaxDomains(e.target.value)}
+              placeholder="Inherit"
             />
           </Field>
         </div>
@@ -1991,6 +2057,15 @@ const disablePrice = useAdminMutation({
           {
             label: "Versions",
             value: <span className="sm-tabular">{pkg.versions.length}</span>,
+          },
+          {
+            label: "Max domains",
+            value: (
+              <span className="sm-tabular">
+                {pkg.max_domains ??
+                  `${pkg.product_default_max_domains ?? "—"} (product default)`}
+              </span>
+            ),
           },
           {
             label: "Created",

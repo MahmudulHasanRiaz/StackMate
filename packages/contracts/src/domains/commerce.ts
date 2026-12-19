@@ -182,6 +182,8 @@ export const AdminCreateOrderSchema = v
         interval_unit: v.enum(INTERVAL_UNITS).nullable().optional(),
         interval_count: v.number().int().positive().nullable().optional(),
         activation_limit: v.number().int().min(1).max(10000).default(1),
+        // 0039: custom-offer domain limit; omitted = product default.
+        max_domains: v.number().int().min(1).max(10000).optional(),
         features: v.array(AdminCustomFeatureItemSchema, { min: 1 }),
       })
       .optional(),

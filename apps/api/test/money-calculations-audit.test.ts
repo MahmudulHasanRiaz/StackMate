@@ -56,7 +56,7 @@ function seedCatalog(store: StackMateDataStore, opts: { amount?: number; setup?:
   const s = store.state;
   const product = seedProduct(s, { default_activation_limit: 1 });
   const pkgId = randomUUID(); const versionId = randomUUID(); const priceId = randomUUID();
-  s.product_packages.push({ id: pkgId, product_id: product.id, package_key: "starter", name: "Starter", description: null, status: "active", current_version_id: versionId, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  s.product_packages.push({ id: pkgId, product_id: product.id, package_key: "starter", name: "Starter", description: null, status: "active", current_version_id: versionId, max_domains: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
   s.package_versions.push({
     id: versionId, package_id: pkgId, product_id: product.id, version_number: 1, status: "published",
     change_summary: null, published_at: new Date().toISOString(), created_at: new Date().toISOString(),

@@ -274,6 +274,13 @@
       "when": 1795621818000,
       "tag": "0038_license_domain_restriction",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "8",
+      "when": 1795621819000,
+      "tag": "0039_domain_limit_config",
+      "breakpoints": true
     }
   ]
 }

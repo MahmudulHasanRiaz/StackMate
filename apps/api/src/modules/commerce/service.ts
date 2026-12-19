@@ -107,6 +107,25 @@ export function resolveActivationLimitSnapshot(
 }
 
 /**
+ * Per-unit licence domain limit for an order line (0039): package
+ * override wins over the product default; a null package override
+ * inherits. The snapshot stays PER UNIT; the licence limit is
+ * snapshot × quantity at issuance (capped 10000). Legacy records
+ * without the fields fall back to the pre-0039 rule (activation
+ * limit, capped).
+ */
+export function resolveMaxDomainsSnapshot(
+  product: { default_max_domains?: number; default_activation_limit: number },
+  pkg?: { max_domains?: number | null } | null
+): number {
+  const resolved =
+    pkg?.max_domains ??
+    product.default_max_domains ??
+    Math.min(product.default_activation_limit, 10000);
+  return Math.min(Math.max(1, resolved), 10000);
+}
+
+/**
  * A-03: the checkout response body must never be persisted with its
  * live bearer token (idempotency_records.response_body is DB-readable).
  * `sanitizeCheckoutResponseBody` replaces the token with null and
@@ -343,6 +362,7 @@ export async function createPublicCheckoutOrder(
           interval_unit_snapshot: price.interval_unit,
           interval_count_snapshot: price.interval_count,
           activation_limit_snapshot: activationLimit,
+          max_domains_snapshot: resolveMaxDomainsSnapshot(product, pkg),
           quantity: itemReq.quantity,
           unit_amount_minor: linePricing.unit_amount_minor,
           setup_fee_minor: linePricing.setup_fee_minor,
@@ -683,6 +703,9 @@ export async function createOrderByAdmin(
         interval_unit_snapshot: offer.interval_unit ?? null,
         interval_count_snapshot: offer.interval_count ?? null,
         activation_limit_snapshot: offer.activation_limit,
+        // 0039: custom offer may set its own domain limit; else product default.
+        max_domains_snapshot:
+          offer.max_domains ?? resolveMaxDomainsSnapshot(product, null),
         quantity: input.quantity,
         unit_amount_minor: linePricing.unit_amount_minor,
         setup_fee_minor: 0,
@@ -771,6 +794,7 @@ export async function createOrderByAdmin(
           product.default_activation_limit,
           snapshotItems
         ),
+        max_domains_snapshot: resolveMaxDomainsSnapshot(product, pkg),
         quantity: input.quantity,
         unit_amount_minor: linePricing.unit_amount_minor,
         setup_fee_minor: linePricing.setup_fee_minor,

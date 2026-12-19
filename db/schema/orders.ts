@@ -117,6 +117,9 @@ export const orderItems = pgTable(
     intervalUnitSnapshot: text("interval_unit_snapshot"),
     intervalCountSnapshot: integer("interval_count_snapshot"),
     activationLimitSnapshot: integer("activation_limit_snapshot").notNull().default(1),
+    // Migration 0039: per-unit domain limit resolved at order time
+    // (package override > product default; custom offer may override).
+    maxDomainsSnapshot: integer("max_domains_snapshot").notNull().default(1),
     quantity: integer("quantity").notNull().default(1),
     unitAmountMinor: bigint("unit_amount_minor", { mode: "number" }).notNull(),
     // Migration 0030 (B2): setup fee once per line; NULL = legacy blended unit.
@@ -141,6 +144,7 @@ export const orderItems = pgTable(
     check("order_items_line_tax_minor_check", sql`"line_tax_minor" >= 0`),
     check("order_items_line_total_minor_check", sql`"line_total_minor" >= 0`),
     check("order_items_setup_fee_minor_check", sql`"setup_fee_minor" IS NULL OR "setup_fee_minor" >= 0`),
+    check("order_items_max_domains_snapshot_check", sql`"max_domains_snapshot" >= 1 AND "max_domains_snapshot" <= 10000`),
   ]
 );
 

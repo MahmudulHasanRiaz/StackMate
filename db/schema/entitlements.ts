@@ -39,6 +39,9 @@ export const productPackages = pgTable(
     // exists (same-tx cycle). See also the SQL-only CHECKs/triggers note in
     // db/schema/README.md.
     currentVersionId: uuid("current_version_id"),
+    // Migration 0039: per-package licence domain limit override;
+    // NULL = inherit products.default_max_domains.
+    maxDomains: integer("max_domains"),
     createdByUserId: text("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -49,6 +52,7 @@ export const productPackages = pgTable(
     unique("uq_product_packages_key").on(table.productId, table.packageKey),
     unique("uq_product_packages_product_id_id").on(table.productId, table.id),
     check("product_packages_status_check", sql`"status" IN ('draft', 'active', 'archived')`),
+    check("product_packages_max_domains_check", sql`"max_domains" IS NULL OR ("max_domains" >= 1 AND "max_domains" <= 10000)`),
   ]
 );
 

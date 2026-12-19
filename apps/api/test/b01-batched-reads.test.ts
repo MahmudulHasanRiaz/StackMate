@@ -228,6 +228,7 @@ describe.skipIf(!DATABASE_URL)("B-01 batched targeted reads", () => {
           description: "Starter package",
           status: "active",
           current_version_id: v1,
+          max_domains: null,
           created_at: "2026-11-20T10:00:00.000Z",
           updated_at: "2026-11-20T10:00:00.000Z",
         },
@@ -239,6 +240,7 @@ describe.skipIf(!DATABASE_URL)("B-01 batched targeted reads", () => {
           description: null,
           status: "active",
           current_version_id: v2,
+          max_domains: null,
           created_at: "2026-11-20T10:05:00.000Z",
           updated_at: "2026-11-20T10:05:00.000Z",
         },
@@ -250,6 +252,7 @@ describe.skipIf(!DATABASE_URL)("B-01 batched targeted reads", () => {
           description: null,
           status: "draft",
           current_version_id: null,
+          max_domains: null,
           created_at: "2026-11-20T10:06:00.000Z",
           updated_at: "2026-11-20T10:06:00.000Z",
         }

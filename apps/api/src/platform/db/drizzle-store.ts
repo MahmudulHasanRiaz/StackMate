@@ -592,6 +592,9 @@ interface StoreCapabilities {
   idempotencyResponseBody: boolean;
   licensesIntegrationProfileNullable: boolean;
   signingKeys: boolean;
+  /** 0039: products.default_max_domains + product_packages.max_domains
+   *  + order_items.max_domains_snapshot (all three, one migration). */
+  domainLimitConfig: boolean;
 }
 
 const NO_MIGRATION_0002: StoreCapabilities = {
@@ -610,6 +613,7 @@ const NO_MIGRATION_0002: StoreCapabilities = {
   idempotencyResponseBody: false,
   licensesIntegrationProfileNullable: false,
   signingKeys: false,
+  domainLimitConfig: false,
 };
 
 /**
@@ -804,8 +808,9 @@ async function detectCapabilities(client: Client): Promise<StoreCapabilities> {
           OR (table_name = 'users' AND column_name = 'two_factor_enabled')
           OR (table_name = 'users' AND column_name = 'avatar_url')
           OR (table_name IN ('two_factor', 'auth_oauth_providers', 'auth_two_factor_policy', 'smtp_settings', 'password_reset_tokens'))
-          OR (table_name = 'products' AND column_name IN ('default_activation_limit', 'offline_grace_hours'))
-          OR (table_name = 'product_packages' AND column_name = 'current_version_id')
+          OR (table_name = 'products' AND column_name IN ('default_activation_limit', 'offline_grace_hours', 'default_max_domains'))
+          OR (table_name = 'product_packages' AND column_name IN ('current_version_id', 'max_domains'))
+          OR (table_name = 'order_items' AND column_name = 'max_domains_snapshot')
           OR (table_name = 'package_version_features' AND column_name = 'unit_snapshot')
           OR (table_name = 'package_prices' AND column_name = 'used_in_orders')
           OR (table_name = 'payment_submissions' AND column_name = 'duplicate_risk_warning')
@@ -853,6 +858,12 @@ async function detectCapabilities(client: Client): Promise<StoreCapabilities> {
     idempotencyResponseBody: present.has("idempotency_records.response_body"),
     licensesIntegrationProfileNullable: licensesRow?.["is_nullable"] === "YES",
     signingKeys: present.has("signing_keys.key_id"),
+    // 0039 columns land together; until then loads derive the
+    // pre-0039 values (activation-based) and saves skip the columns.
+    domainLimitConfig:
+      present.has("products.default_max_domains") &&
+      present.has("product_packages.max_domains") &&
+      present.has("order_items.max_domains_snapshot"),
   };
 }
 
@@ -2576,6 +2587,7 @@ export class DrizzleStore extends StackMateDataStore {
                    status, website_url, documentation_url, logo_asset_id, created_by_user_id,
                    created_at, updated_at
                    ${this.capabilities.productsDefaults ? ", default_activation_limit, offline_grace_hours" : ""}
+                   ${this.capabilities.domainLimitConfig ? ", default_max_domains" : ""}
               FROM products WHERE status = 'active'
          ) t), '[]'::json) AS products,
          COALESCE((SELECT json_agg(t ORDER BY t.created_at ASC, t.id ASC) FROM (
@@ -2587,6 +2599,7 @@ export class DrizzleStore extends StackMateDataStore {
             SELECT id, product_id, package_key, name, description, status,
                    created_at, updated_at
                    ${this.capabilities.packagesCurrentVersion ? ", current_version_id" : ""}
+                   ${this.capabilities.domainLimitConfig ? ", max_domains" : ""}
               FROM product_packages WHERE status = 'active'
          ) t), '[]'::json) AS packages,
          COALESCE((SELECT json_agg(t ORDER BY t.created_at ASC, t.id ASC) FROM (
@@ -2643,6 +2656,14 @@ export class DrizzleStore extends StackMateDataStore {
         default_activation_limit: this.capabilities.productsDefaults
           ? reqNum(row, "default_activation_limit", "products")
           : 1,
+        default_max_domains: this.capabilities.domainLimitConfig
+          ? reqNum(row, "default_max_domains", "products")
+          : Math.min(
+              this.capabilities.productsDefaults
+                ? reqNum(row, "default_activation_limit", "products")
+                : 1,
+              10000
+            ),
         offline_grace_hours: this.capabilities.productsDefaults
           ? reqNum(row, "offline_grace_hours", "products")
           : 72,
@@ -2691,6 +2712,9 @@ export class DrizzleStore extends StackMateDataStore {
       ),
       current_version_id: this.capabilities.packagesCurrentVersion
         ? str(row, "current_version_id")
+        : null,
+      max_domains: this.capabilities.domainLimitConfig
+        ? num(row, "max_domains")
         : null,
       created_at: reqIso(row, "created_at", "product_packages"),
       updated_at: reqIso(row, "updated_at", "product_packages"),
@@ -3298,6 +3322,7 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             status, website_url, documentation_url, logo_asset_id, created_by_user_id,
             created_at, updated_at
             ${caps.productsDefaults ? ", default_activation_limit, offline_grace_hours" : ""}
+            ${caps.domainLimitConfig ? ", default_max_domains" : ""}
        FROM products` },
     { key: "features", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, product_id, feature_key, name, description, value_type, unit,
             default_value, status, created_at, updated_at
@@ -3305,6 +3330,7 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
     { key: "packages", orderBy: "t.created_at ASC, t.id ASC", sql: `SELECT id, product_id, package_key, name, description, status,
             created_at, updated_at
             ${caps.packagesCurrentVersion ? ", current_version_id" : ""}
+            ${caps.domainLimitConfig ? ", max_domains" : ""}
        FROM product_packages` },
     { key: "versionFeatures", orderBy: "t.package_version_id, t.feature_key_snapshot", sql: `SELECT id, package_version_id, product_id, product_feature_id,
             feature_key_snapshot, value_type_snapshot, entitlement_value
@@ -3344,6 +3370,7 @@ function buildLoadStateQuery(caps: StoreCapabilities): string {
             package_version_snapshot, price_kind_snapshot,
             interval_unit_snapshot, interval_count_snapshot,
             activation_limit_snapshot, quantity, unit_amount_minor,
+            ${caps.domainLimitConfig ? "max_domains_snapshot," : ""}
             setup_fee_minor,
             line_subtotal_minor, line_discount_minor, line_tax_minor,
             line_total_minor, currency_code, created_at
@@ -3773,6 +3800,14 @@ async function loadStateInternalImpl(
       default_activation_limit: caps.productsDefaults
         ? reqNum(row, "default_activation_limit", "products")
         : 1,
+      default_max_domains: caps.domainLimitConfig
+        ? reqNum(row, "default_max_domains", "products")
+        : Math.min(
+            caps.productsDefaults
+              ? reqNum(row, "default_activation_limit", "products")
+              : 1,
+            10000
+          ),
       offline_grace_hours: caps.productsDefaults
         ? reqNum(row, "offline_grace_hours", "products")
         : 72,
@@ -3827,6 +3862,7 @@ async function loadStateInternalImpl(
     current_version_id: caps.packagesCurrentVersion
       ? str(row, "current_version_id")
       : null,
+    max_domains: caps.domainLimitConfig ? num(row, "max_domains") : null,
     created_at: reqIso(row, "created_at", "product_packages"),
     updated_at: reqIso(row, "updated_at", "product_packages"),
   }));
@@ -4091,6 +4127,9 @@ async function loadStateInternalImpl(
         ] as const),
         interval_count_snapshot: num(it, "interval_count_snapshot"),
         activation_limit_snapshot: reqNum(it, "activation_limit_snapshot", "order_items"),
+        max_domains_snapshot: caps.domainLimitConfig
+          ? reqNum(it, "max_domains_snapshot", "order_items")
+          : Math.min(reqNum(it, "activation_limit_snapshot", "order_items"), 10000),
         quantity: reqNum(it, "quantity", "order_items"),
         unit_amount_minor: reqNum(it, "unit_amount_minor", "order_items"),
         ...(num(it, "setup_fee_minor") !== undefined ? { setup_fee_minor: num(it, "setup_fee_minor")! } : {}),
@@ -5881,6 +5920,10 @@ async function persistStateDiff(
         cols.push("default_activation_limit", "offline_grace_hours");
         vals.push(r.default_activation_limit, r.offline_grace_hours);
       }
+      if (caps.domainLimitConfig) {
+        cols.push("default_max_domains");
+        vals.push(r.default_max_domains);
+      }
       await ins("products", cols, vals);
     },
     update: async (c, _b, r) => {
@@ -5915,6 +5958,10 @@ async function persistStateDiff(
       if (caps.productsDefaults) {
         cols.push("default_activation_limit", "offline_grace_hours");
         vals.push(r.default_activation_limit, r.offline_grace_hours);
+      }
+      if (caps.domainLimitConfig) {
+        cols.push("default_max_domains");
+        vals.push(r.default_max_domains);
       }
       await upd("products", cols, [...vals, r.id], idWhere(cols.length + 1), false);
     },
@@ -6000,36 +6047,50 @@ async function persistStateDiff(
     // referenced version may not exist yet (same-tx cycle package ↔
     // version). It is backfilled by the fix-up pass after versions sync.
     insert: async (c, r) => {
-      await ins(
-        "product_packages",
-        [
-          "id",
-          "product_id",
-          "package_key",
-          "name",
-          "description",
-          "status",
-          "created_at",
-          "updated_at",
-        ],
-        [
-          r.id,
-          r.product_id,
-          r.package_key,
-          r.name,
-          r.description,
-          r.status,
-          r.created_at,
-          r.updated_at,
-        ]
-      );
+      const cols = [
+        "id",
+        "product_id",
+        "package_key",
+        "name",
+        "description",
+        "status",
+        "created_at",
+        "updated_at",
+      ];
+      const vals: unknown[] = [
+        r.id,
+        r.product_id,
+        r.package_key,
+        r.name,
+        r.description,
+        r.status,
+        r.created_at,
+        r.updated_at,
+      ];
+      if (caps.domainLimitConfig) {
+        cols.push("max_domains");
+        vals.push(r.max_domains);
+      }
+      await ins("product_packages", cols, vals);
     },
     update: async (c, _b, r) => {
       const cols = ["product_id", "package_key", "name", "description", "status", "updated_at"];
+      const vals: unknown[] = [
+        r.product_id,
+        r.package_key,
+        r.name,
+        r.description,
+        r.status,
+        r.updated_at,
+      ];
+      if (caps.domainLimitConfig) {
+        cols.push("max_domains");
+        vals.push(r.max_domains);
+      }
       await upd(
         "product_packages",
         cols,
-        [r.product_id, r.package_key, r.name, r.description, r.status, r.updated_at, r.id],
+        [...vals, r.id],
         idWhere(cols.length + 1),
         false
       );
@@ -6668,61 +6729,63 @@ async function persistStateDiff(
     keyOf: (r) => r.id,
     scalarOf: (r) => r,
     insert: async (c, r) => {
-      await ins(
-        "order_items",
-        [
-          "id",
-          "order_id",
-          "product_id",
-          "package_id",
-          "package_version_id",
-          "package_price_id",
-          "item_kind",
-          "fulfillment_type_snapshot",
-          "product_name_snapshot",
-          "package_name_snapshot",
-          "package_version_snapshot",
-          "price_kind_snapshot",
-          "interval_unit_snapshot",
-          "interval_count_snapshot",
-          "activation_limit_snapshot",
-          "quantity",
-          "unit_amount_minor",
-          "setup_fee_minor",
-          "line_subtotal_minor",
-          "line_discount_minor",
-          "line_tax_minor",
-          "line_total_minor",
-          "currency_code",
-          "created_at",
-        ],
-        [
-          r.id,
-          r.order_id,
-          r.product_id,
-          r.package_id,
-          r.package_version_id,
-          r.package_price_id,
-          r.item_kind,
-          r.fulfillment_type_snapshot,
-          r.product_name_snapshot,
-          r.package_name_snapshot,
-          r.package_version_snapshot,
-          r.price_kind_snapshot,
-          r.interval_unit_snapshot,
-          r.interval_count_snapshot,
-          r.activation_limit_snapshot,
-          r.quantity,
-          r.unit_amount_minor,
-          r.setup_fee_minor ?? null,
-          r.line_subtotal_minor,
-          r.line_discount_minor,
-          r.line_tax_minor,
-          r.line_total_minor,
-          r.currency_code,
-          r.created_at,
-        ]
-      );
+      const cols = [
+        "id",
+        "order_id",
+        "product_id",
+        "package_id",
+        "package_version_id",
+        "package_price_id",
+        "item_kind",
+        "fulfillment_type_snapshot",
+        "product_name_snapshot",
+        "package_name_snapshot",
+        "package_version_snapshot",
+        "price_kind_snapshot",
+        "interval_unit_snapshot",
+        "interval_count_snapshot",
+        "activation_limit_snapshot",
+        "quantity",
+        "unit_amount_minor",
+        "setup_fee_minor",
+        "line_subtotal_minor",
+        "line_discount_minor",
+        "line_tax_minor",
+        "line_total_minor",
+        "currency_code",
+        "created_at",
+      ];
+      const vals: unknown[] = [
+        r.id,
+        r.order_id,
+        r.product_id,
+        r.package_id,
+        r.package_version_id,
+        r.package_price_id,
+        r.item_kind,
+        r.fulfillment_type_snapshot,
+        r.product_name_snapshot,
+        r.package_name_snapshot,
+        r.package_version_snapshot,
+        r.price_kind_snapshot,
+        r.interval_unit_snapshot,
+        r.interval_count_snapshot,
+        r.activation_limit_snapshot,
+        r.quantity,
+        r.unit_amount_minor,
+        r.setup_fee_minor ?? null,
+        r.line_subtotal_minor,
+        r.line_discount_minor,
+        r.line_tax_minor,
+        r.line_total_minor,
+        r.currency_code,
+        r.created_at,
+      ];
+      if (caps.domainLimitConfig) {
+        cols.push("max_domains_snapshot");
+        vals.push(r.max_domains_snapshot);
+      }
+      await ins("order_items", cols, vals);
     },
     update: async (c, _b, r) => {
       const cols = [
@@ -6748,33 +6811,37 @@ async function persistStateDiff(
         "line_total_minor",
         "currency_code",
       ];
+      const vals: unknown[] = [
+        r.product_id,
+        r.package_id,
+        r.package_version_id,
+        r.package_price_id,
+        r.item_kind,
+        r.fulfillment_type_snapshot,
+        r.product_name_snapshot,
+        r.package_name_snapshot,
+        r.package_version_snapshot,
+        r.price_kind_snapshot,
+        r.interval_unit_snapshot,
+        r.interval_count_snapshot,
+        r.activation_limit_snapshot,
+        r.quantity,
+        r.unit_amount_minor,
+        r.setup_fee_minor ?? null,
+        r.line_subtotal_minor,
+        r.line_discount_minor,
+        r.line_tax_minor,
+        r.line_total_minor,
+        r.currency_code,
+      ];
+      if (caps.domainLimitConfig) {
+        cols.push("max_domains_snapshot");
+        vals.push(r.max_domains_snapshot);
+      }
       await upd(
         "order_items",
         cols,
-        [
-          r.product_id,
-          r.package_id,
-          r.package_version_id,
-          r.package_price_id,
-          r.item_kind,
-          r.fulfillment_type_snapshot,
-          r.product_name_snapshot,
-          r.package_name_snapshot,
-          r.package_version_snapshot,
-          r.price_kind_snapshot,
-          r.interval_unit_snapshot,
-          r.interval_count_snapshot,
-          r.activation_limit_snapshot,
-          r.quantity,
-          r.unit_amount_minor,
-          r.setup_fee_minor ?? null,
-          r.line_subtotal_minor,
-          r.line_discount_minor,
-          r.line_tax_minor,
-          r.line_total_minor,
-          r.currency_code,
-          r.id,
-        ],
+        [...vals, r.id],
         idWhere(cols.length + 1),
         false
       );

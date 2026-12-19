@@ -157,6 +157,7 @@ describe("commerce — audit fixes (F-05, M-14b, F-12)", () => {
         description: null,
         status: "active",
         current_version_id: versionIdInner,
+        max_domains: null,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });

@@ -562,11 +562,16 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
     const limit = Number(activationLimit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 10000)
       next.activation_limit = "Activation limit must be a whole number from 1 to 10000.";
-    const maxDomainsValue = maxDomains.trim() === "" ? limit : Number(maxDomains);
-    if (!Number.isInteger(maxDomainsValue) || maxDomainsValue < 1 || maxDomainsValue > 10000)
+    // Empty = product default (0039), resolved server-side; only an
+    // explicit value can be bounds-checked against pre-registered here.
+    const maxDomainsValue = maxDomains.trim() === "" ? null : Number(maxDomains);
+    if (
+      maxDomainsValue !== null &&
+      (!Number.isInteger(maxDomainsValue) || maxDomainsValue < 1 || maxDomainsValue > 10000)
+    )
       next.max_domains = "Max domains must be a whole number from 1 to 10000.";
     const preRegistered = domainsText.split(/[\n,]/).map((d) => d.trim()).filter(Boolean);
-    if (preRegistered.length > maxDomainsValue)
+    if (maxDomainsValue !== null && preRegistered.length > maxDomainsValue)
       next.domains = `${preRegistered.length} domains exceed max domains (${maxDomainsValue}).`;
     const expiresIso = expiresDisplay.trim()
       ? ddmmyyyyToIso(expiresDisplay.trim())
@@ -696,14 +701,14 @@ function ManualGrantDialog({ onClose }: { onClose: () => void }) {
                 aria-invalid={Boolean(errors.activation_limit) || undefined}
               />
             </Field>
-            <Field label="Max domains" htmlFor="grant-max-domains" hint="Empty = same as activation limit." error={errors.max_domains ?? ""}>
+            <Field label="Max domains" htmlFor="grant-max-domains" hint="Empty = product default." error={errors.max_domains ?? ""}>
               <Input
                 id="grant-max-domains"
                 name="max_domains"
                 inputMode="numeric"
                 value={maxDomains}
                 onChange={(e) => setMaxDomains(e.target.value)}
-                placeholder={activationLimit || "1"}
+                placeholder="Product default"
                 aria-invalid={Boolean(errors.max_domains) || undefined}
               />
             </Field>
@@ -1609,7 +1614,11 @@ function LicenseDomainsCard({
         }}
       >
         <div style={{ flex: "0 1 160px", minWidth: 0 }}>
-          <Field label="Max domains" htmlFor="license-domain-max">
+          <Field
+            label="Max domains (licence override)"
+            hint="Overrides package/product defaults for this licence."
+            htmlFor="license-domain-max"
+          >
             <Input
               id="license-domain-max"
               inputMode="numeric"

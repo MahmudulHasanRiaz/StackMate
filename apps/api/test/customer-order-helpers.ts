@@ -145,6 +145,7 @@ export function seedProduct(
     fulfillment_type: "digital_service",
     distribution_channels: [],
     default_activation_limit: 3,
+    default_max_domains: 3,
     offline_grace_hours: 72,
     status: "active",
     website_url: null,
@@ -154,6 +155,10 @@ export function seedProduct(
     updated_at: now,
     ...overrides,
   };
+  // 0039: unless overridden, domain default follows activation limit.
+  product.default_max_domains =
+    overrides.default_max_domains ??
+    Math.min(product.default_activation_limit, 10000);
   state.products.push(product);
   return product;
 }
@@ -270,6 +275,7 @@ export function seedOrder(
         interval_unit_snapshot: null,
         interval_count_snapshot: null,
         activation_limit_snapshot: product.default_activation_limit,
+        max_domains_snapshot: product.default_max_domains,
         quantity: 1,
         unit_amount_minor: 100000,
         line_subtotal_minor: 100000,

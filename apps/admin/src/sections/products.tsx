@@ -78,6 +78,8 @@ export interface ProductListItem {
   fulfillment_type: string;
   distribution_channels: string[];
   default_activation_limit: number;
+  /** 0039: product default licence domain limit. */
+  default_max_domains?: number;
   offline_grace_hours: number;
   status: "draft" | "active" | "archived";
   /** E-13: product logo (media asset id + preview URL, when the API
@@ -114,6 +116,8 @@ export interface ProductPackageSummary {
   description: string | null;
   status: "draft" | "active" | "archived";
   current_version_id: string | null;
+  /** 0039: package domain override; null/absent = product default. */
+  max_domains?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -172,6 +176,7 @@ function CreateProductDialog({
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [documentationUrl, setDocumentationUrl] = useState("");
   const [activationLimit, setActivationLimit] = useState("1");
+  const [maxDomains, setMaxDomains] = useState("");
   const [graceHours, setGraceHours] = useState("72");
   // E-13: logo picked from the media library (ADR-0011 picker).
   const [logo, setLogo] = useState<{ id: string; name: string; url: string } | null>(null);
@@ -225,6 +230,12 @@ const create = useAdminMutation({
     if (!Number.isInteger(limit) || limit < 1 || limit > 10000) {
       next.activationLimit = "Whole number, 1–10000.";
     }
+    if (maxDomains.trim() !== "") {
+      const domains = Number(maxDomains);
+      if (!Number.isInteger(domains) || domains < 1 || domains > 10000) {
+        next.maxDomains = "Whole number, 1–10000.";
+      }
+    }
     const grace = Number(graceHours);
     if (graceHours.trim() === "" || !Number.isInteger(grace) || grace < 0 || grace > 720) {
       next.graceHours = "Whole number, 0–720.";
@@ -245,6 +256,8 @@ const create = useAdminMutation({
       default_activation_limit: Number(activationLimit),
       offline_grace_hours: Number(graceHours),
     };
+    // Empty = same as activation limit (server-side default).
+    if (maxDomains.trim() !== "") body.default_max_domains = Number(maxDomains);
     if (description.trim()) body.description = description.trim();
     if (logo) body.logo_asset_id = logo.id;
     if (channels.length > 0) body.distribution_channels = channels;
@@ -360,6 +373,23 @@ const create = useAdminMutation({
               value={activationLimit}
               aria-invalid={errors.activationLimit ? true : undefined}
               onChange={(e) => setActivationLimit(e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Max domains"
+            hint="Default licence domains; empty = activation limit"
+            {...(errors.maxDomains ? { error: errors.maxDomains } : {})}
+            htmlFor="cp-domains"
+          >
+            <Input
+              id="cp-domains"
+              type="number"
+              min={1}
+              max={10000}
+              value={maxDomains}
+              aria-invalid={errors.maxDomains ? true : undefined}
+              onChange={(e) => setMaxDomains(e.target.value)}
+              placeholder={activationLimit || "1"}
             />
           </Field>
           <Field
@@ -674,6 +704,9 @@ function EditProductDialog({
   product: ProductDetailDto;
 }) {
   const [name, setName] = useState(product.name);
+  const [maxDomains, setMaxDomains] = useState(
+    String(product.default_max_domains ?? product.default_activation_limit),
+  );
   const [description, setDescription] = useState(product.description ?? "");
   const [websiteUrl, setWebsiteUrl] = useState(product.website_url ?? "");
   const [documentationUrl, setDocumentationUrl] = useState(
@@ -711,6 +744,10 @@ function EditProductDialog({
     if (name.trim().length < 2 || name.trim().length > 200) {
       next.name = "Name is required (2–200 chars).";
     }
+    const domains = Number(maxDomains);
+    if (!Number.isInteger(domains) || domains < 1 || domains > 10000) {
+      next.maxDomains = "Whole number, 1–10000.";
+    }
     for (const [key, value] of [
       ["websiteUrl", websiteUrl],
       ["documentationUrl", documentationUrl],
@@ -735,6 +772,7 @@ function EditProductDialog({
         website_url: websiteUrl.trim() ? websiteUrl.trim() : null,
         documentation_url: documentationUrl.trim() ? documentationUrl.trim() : null,
         logo_asset_id: logo ? logo.id : null,
+        default_max_domains: Number(maxDomains),
       },
       { onError: (err) => setSubmitError(apiErrorMessage(err)) },
     );
@@ -775,6 +813,23 @@ function EditProductDialog({
               value={name}
               aria-invalid={errors.name ? true : undefined}
               onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Max domains"
+            required
+            hint="Default licence domains (packages/licences can override)"
+            {...(errors.maxDomains ? { error: errors.maxDomains } : {})}
+            htmlFor="ep-domains"
+          >
+            <Input
+              id="ep-domains"
+              type="number"
+              min={1}
+              max={10000}
+              value={maxDomains}
+              aria-invalid={errors.maxDomains ? true : undefined}
+              onChange={(e) => setMaxDomains(e.target.value)}
             />
           </Field>
           <Field label="Website URL" {...(errors.websiteUrl ? { error: errors.websiteUrl } : {})} htmlFor="ep-website">
@@ -1006,6 +1061,14 @@ const setStatus = useAdminMutation({
           {
             label: "Activation limit",
             value: <span className="sm-tabular">{product.default_activation_limit}</span>,
+          },
+          {
+            label: "Max domains",
+            value: (
+              <span className="sm-tabular">
+                {product.default_max_domains ?? product.default_activation_limit}
+              </span>
+            ),
           },
           {
             label: "Offline grace",

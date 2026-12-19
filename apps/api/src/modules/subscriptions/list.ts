@@ -175,6 +175,7 @@ function productOf(row: typeof products.$inferSelect): ProductRecord {
     fulfillment_type: row.fulfillmentType,
     distribution_channels: [],
     default_activation_limit: row.defaultActivationLimit,
+    default_max_domains: row.defaultMaxDomains,
     offline_grace_hours: row.offlineGraceHours,
     status: row.status as ProductRecord["status"],
     website_url: row.websiteUrl,

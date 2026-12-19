@@ -55,7 +55,7 @@ export const AdminManualGrantLicenseSchema = v.object({
   product_id: v.string().uuid(),
   activation_limit: v.number().int().min(1).max(10000).default(1),
   // Licence domain restriction (0038): max distinct domains this
-  // licence may run on. Omitted = defaults to activation_limit.
+  // licence may run on. Omitted = product default_max_domains (0039).
   max_domains: v.number().int().min(1).max(10000).optional(),
   // Optional pre-registered domains (bare domain or URL; normalized
   // server-side). Non-empty = locked mode: ONLY these domains may

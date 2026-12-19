@@ -343,6 +343,7 @@ async function listOrdersTargeted(db: ListDb, params: OrderListParams): Promise<
           it.intervalUnitSnapshot as OrderItemRecord["interval_unit_snapshot"],
         interval_count_snapshot: it.intervalCountSnapshot,
         activation_limit_snapshot: it.activationLimitSnapshot,
+        max_domains_snapshot: it.maxDomainsSnapshot,
         quantity: it.quantity,
         unit_amount_minor: it.unitAmountMinor,
         line_subtotal_minor: it.lineSubtotalMinor,

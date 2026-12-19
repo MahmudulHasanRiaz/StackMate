@@ -186,6 +186,7 @@ describe.skipIf(!DATABASE_URL)("B-01 admin lists — targeted queries", () => {
         description: null,
         status: "active",
         current_version_id: null,
+        max_domains: null,
         created_at: NOW,
         updated_at: NOW,
       });

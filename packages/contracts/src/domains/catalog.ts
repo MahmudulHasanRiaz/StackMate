@@ -156,6 +156,10 @@ export const CreateProductSchema = v.object({
   // picks it with the media picker.
   logo_asset_id: v.string().uuid().optional(),
   default_activation_limit: v.number().int().min(1).max(10000).default(1),
+  // 0039: product default licence domain limit. Optional on create —
+  // omitted means "same as default_activation_limit" (the pre-0039
+  // behaviour), resolved in the catalog service.
+  default_max_domains: v.number().int().min(1).max(10000).optional(),
   offline_grace_hours: v.number().int().min(0).max(720).default(72),
 });
 
@@ -166,6 +170,8 @@ export const UpdateProductSchema = v.object({
   documentation_url: v.string().url().nullable().optional(),
   // E-13: nullable — an explicit null clears the logo.
   logo_asset_id: v.string().uuid().nullable().optional(),
+  // 0039: product default licence domain limit (1–10000).
+  default_max_domains: v.number().int().min(1).max(10000).optional(),
 });
 
 export const CreateProductFeatureSchema = v.object({
@@ -208,6 +214,9 @@ export const CreateProductPackageSchema = v.object({
     .regex(/^[a-z0-9_-]+$/),
   name: v.string().trim().min(2).max(160),
   description: v.string().trim().max(2000).optional(),
+  // 0039: package domain-limit override; omitted/null = inherit the
+  // product default (products.default_max_domains).
+  max_domains: v.number().int().min(1).max(10000).nullable().optional(),
   features: v.array(PackageFeatureGrantInputSchema, { min: 0 }).default([]),
   change_summary: v.string().trim().max(500).optional(),
 });
@@ -263,6 +272,8 @@ export const UpdateProductFeatureSchema = v.object({
 export const UpdateProductPackageSchema = v.object({
   name: v.string().trim().min(2).max(160).optional(),
   description: v.string().trim().max(2000).nullable().optional(),
+  // 0039: explicit null clears the override (back to product default).
+  max_domains: v.number().int().min(1).max(10000).nullable().optional(),
 });
 
 export const UpdatePackagePriceSchema = v.object({

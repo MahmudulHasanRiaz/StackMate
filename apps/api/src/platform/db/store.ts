@@ -139,6 +139,8 @@ export interface ProductRecord {
   fulfillment_type: string;
   distribution_channels: string[];
   default_activation_limit: number;
+  /** 0039: product default licence domain limit (1–10000). */
+  default_max_domains: number;
   offline_grace_hours: number;
   status: "draft" | "active" | "archived";
   website_url: string | null;
@@ -172,6 +174,8 @@ export interface ProductPackageRecord {
   description: string | null;
   status: "draft" | "active" | "archived";
   current_version_id: string | null;
+  /** 0039: domain-limit override; null = inherit product default. */
+  max_domains: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -332,6 +336,8 @@ export interface OrderItemRecord {
   interval_unit_snapshot: "day" | "week" | "month" | "year" | null;
   interval_count_snapshot: number | null;
   activation_limit_snapshot: number;
+  /** 0039: per-unit domain limit resolved at order time (package > product). */
+  max_domains_snapshot: number;
   quantity: number;
   /** Recurring/one-time unit amount; setup fee is NOT blended in (B2). */
   unit_amount_minor: number;
@@ -661,7 +667,7 @@ export interface LicenseRecord {
   license_key_last_revealed_at: string | null;
   status: "pending" | "active" | "expired" | "suspended" | "revoked";
   activation_limit: number;
-  /** Max distinct domains (0038); defaults to activation_limit. */
+  /** Max distinct domains (0038); 0039: licence > package > product default. */
   max_domains: number;
   domains: LicenseDomainRecord[];
   valid_from: string;

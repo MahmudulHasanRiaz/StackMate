@@ -114,6 +114,7 @@ describe.skipIf(!DATABASE_URL)("OD-04 — public catalog on a real HYPERDRIVE_CA
         description: "Starter package",
         status: "active",
         current_version_id: versionId,
+        max_domains: null,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });

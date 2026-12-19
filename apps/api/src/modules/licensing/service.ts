@@ -95,8 +95,9 @@ export function recordLicenseEventInTx(
 /* ------------------------------------------------------------------ */
 /* Licence domain restriction (0038, Boss 2026-12-19)                 */
 /*                                                                    */
-/* Per licence: max_domains distinct domains (default =              */
-/* activation_limit). Any pre_registered domain locks the licence    */
+/* Per licence: max_domains distinct domains (0039: licence override */
+/* > package override > product default; order items snapshot the    */
+/* resolved per-unit value). Any pre_registered domain locks it      */
 /* to exactly the registered set (nothing auto-registers); with      */
 /* none pre-registered, the first max_domains activation domains     */
 /* auto-register and the next domain is blocked. www.example.com ==  */
@@ -316,14 +317,20 @@ export function issueLicenseForOrderItemInTx(
       orderItem.activation_limit_snapshot >= 10000
         ? orderItem.activation_limit_snapshot
         : orderItem.activation_limit_snapshot * Math.max(1, orderItem.quantity),
-    // 0038: domain slots default to the activation limit; domains
+    // 0039: domain slots come from the order item's resolved
+    // max_domains_snapshot (package override > product default),
+    // per-unit like the activation snapshot; 10000 is the unlimited
+    // sentinel — never multiply it. Legacy items without a snapshot
+    // fall back to the activation snapshot (pre-0039 rule). Domains
     // auto-register on first activations (admin can lock/reset).
-    max_domains: Math.min(
-      orderItem.activation_limit_snapshot >= 10000
-        ? orderItem.activation_limit_snapshot
-        : orderItem.activation_limit_snapshot * Math.max(1, orderItem.quantity),
-      10000
-    ),
+    max_domains: (() => {
+      const perUnit =
+        orderItem.max_domains_snapshot ??
+        Math.min(orderItem.activation_limit_snapshot, 10000);
+      return perUnit >= 10000
+        ? 10000
+        : Math.min(perUnit * Math.max(1, orderItem.quantity), 10000);
+    })(),
     domains: [],
     valid_from: nowIso,
     expires_at: expiresAt,
@@ -1083,9 +1090,15 @@ export async function createManualLicenseGrantByAdmin(
     const product = state.products.find((p) => p.id === input.product_id);
     if (!product) throw new AppError("NOT_FOUND", "Product not found.", 404);
 
-    // 0038: max_domains defaults to the activation limit; optional
-    // pre-registered domains lock the licence to exactly that set.
-    const maxDomains = input.max_domains ?? Math.min(input.activation_limit, 10000);
+    // 0039: explicit max_domains (licence override) wins; otherwise
+    // the product default applies (grants have no package). Legacy
+    // products without default_max_domains fall back to the
+    // activation limit (pre-0039 rule). Optional pre-registered
+    // domains lock the licence to exactly that set.
+    const maxDomains =
+      input.max_domains ??
+      product.default_max_domains ??
+      Math.min(input.activation_limit, 10000);
     const preRegistered: string[] = [];
     for (const rawDomain of input.domains ?? []) {
       if (!rawDomain.trim()) continue;

@@ -41,6 +41,9 @@ export const products = pgTable(
     // scalars (used by license/subscription grace math); previously they had
     // no column and would have been lost on reload.
     defaultActivationLimit: integer("default_activation_limit").notNull().default(1),
+    // Migration 0039: product-level default licence domain limit
+    // (package override wins, licence override wins over both).
+    defaultMaxDomains: integer("default_max_domains").notNull().default(1),
     offlineGraceHours: integer("offline_grace_hours").notNull().default(72),
     status: text("status").notNull().default("draft"), // draft | active | archived
     websiteUrl: text("website_url"),
@@ -64,6 +67,7 @@ export const products = pgTable(
     check("products_fulfillment_type_check", sql`"fulfillment_type" IN ('software_license', 'saas_provision', 'digital_service', 'custom')`),
     check("products_status_check", sql`"status" IN ('draft', 'active', 'archived')`),
     check("products_default_activation_limit_check", sql`"default_activation_limit" >= 1`),
+    check("products_default_max_domains_check", sql`"default_max_domains" >= 1 AND "default_max_domains" <= 10000`),
     check("products_offline_grace_hours_check", sql`"offline_grace_hours" >= 0`),
   ]
 );

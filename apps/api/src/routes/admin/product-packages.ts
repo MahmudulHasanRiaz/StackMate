@@ -41,6 +41,10 @@ export function registerProductPackagesRoutes(app: Hono<AppEnv>): void {
       .filter((p) => includesQuery(p.name, q))
       .map((p) => ({
         ...p,
+        // 0039: effective domain limit = max_domains ?? this default.
+        product_default_max_domains:
+          store.state.products.find((pr) => pr.id === p.product_id)
+            ?.default_max_domains ?? null,
         versions: store.state.package_versions
           .filter((v) => v.package_id === p.id)
           .map((v) => ({
@@ -213,6 +217,10 @@ export function registerProductPackagesRoutes(app: Hono<AppEnv>): void {
     if (!pkg) throw new AppError("NOT_FOUND", "Package not found.", 404);
     return jsonResponse(c, {
       ...pkg,
+      // 0039: effective domain limit = max_domains ?? this default.
+      product_default_max_domains:
+        store.state.products.find((pr) => pr.id === pkg.product_id)
+          ?.default_max_domains ?? null,
       versions: store.state.package_versions
         .filter((v) => v.package_id === pkg.id)
         .map((v) => ({

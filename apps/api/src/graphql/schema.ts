@@ -277,6 +277,7 @@ export const typeDefs = /* GraphQL */ `
     interval_unit_snapshot: String
     interval_count_snapshot: Int
     activation_limit_snapshot: Int!
+    max_domains_snapshot: Int!
     quantity: Int!
     unit_amount_minor: MinorUnits!
     line_subtotal_minor: MinorUnits!

@@ -168,6 +168,7 @@ describe.skipIf(!DATABASE_URL)("B-01 wiring — license validate + public catalo
         description: "Starter package",
         status: "active",
         current_version_id: versionId,
+        max_domains: null,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });

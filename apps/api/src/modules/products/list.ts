@@ -89,6 +89,7 @@ function productOf(row: typeof products.$inferSelect, channels: string[]): Produ
     fulfillment_type: row.fulfillmentType,
     distribution_channels: channels,
     default_activation_limit: row.defaultActivationLimit,
+    default_max_domains: row.defaultMaxDomains,
     offline_grace_hours: row.offlineGraceHours,
     status: row.status as ProductRecord["status"],
     website_url: row.websiteUrl,
