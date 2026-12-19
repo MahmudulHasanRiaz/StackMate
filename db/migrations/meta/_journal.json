@@ -281,6 +281,13 @@
       "when": 1795621819000,
       "tag": "0039_domain_limit_config",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "8",
+      "when": 1795621820000,
+      "tag": "0040_retention_indexes",
+      "breakpoints": true
     }
   ]
 }
