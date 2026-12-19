@@ -104,6 +104,26 @@ export function useDashboardStream<TOverview extends { panels?: unknown }, TChar
   const pendingPanelsRef = useRef<unknown>(null);
 
   useEffect(() => {
+    // Hyperdrive deep-cut (2026-12-19): respect the same 30s
+    // freshness contract as every other SPA query (lib/query.ts
+    // staleTime). A remount / range-return within 30s of the last
+    // stream reuses the cached overview+charts instead of paying a
+    // fresh 5-statement stream fetch. Query invalidation elsewhere
+    // (mutations) sets isInvalidated, so invalidated data still
+    // refetches immediately.
+    const overviewState = queryClient.getQueryState(overviewKey);
+    const chartsState = queryClient.getQueryState(chartsKey);
+    const fresh = (s: typeof overviewState) =>
+      s?.data !== undefined &&
+      !s.isInvalidated &&
+      Date.now() - s.dataUpdatedAt < 30_000;
+    if (fresh(overviewState) && fresh(chartsState)) {
+      setOverview(queryClient.getQueryData<TOverview>(overviewKey) ?? null);
+      setCharts(queryClient.getQueryData<TCharts>(chartsKey) ?? null);
+      setStatus("ready");
+      setError(null);
+      return;
+    }
     setStatus("streaming");
     setError(null);
     const controller = new AbortController();

@@ -246,3 +246,36 @@ describe.skipIf(!DATABASE_URL)(
     });
   }
 );
+
+describe("hyperdrive deep-cut (2026-12-19)", () => {
+  it("public routes skip principal resolution; admin/graphql keep it", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const root = join(new URL(".", import.meta.url).pathname, "..", "..", "..");
+    const auth = readFileSync(join(root, "apps/api/src/middleware/auth.ts"), "utf8");
+    assert.match(auth, /!pathname\.startsWith\("\/api\/v1\/admin"\)/);
+    assert.match(auth, /pathname !== "\/api\/v1\/graphql"/);
+    // Security floor unchanged: rate-limit + principal statements stay.
+    const rate = readFileSync(join(root, "apps/api/src/middleware/rate-limit.ts"), "utf8");
+    assert.match(rate, /checkRateLimit/);
+  });
+
+  it("avatar is immutable-cached and licence detail embeds activations", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const root = join(new URL(".", import.meta.url).pathname, "..", "..", "..");
+    const core = readFileSync(join(root, "apps/api/src/routes/admin/core.ts"), "utf8");
+    assert.match(core, /private, max-age=86400, immutable/);
+    const licenses = readFileSync(
+      join(root, "apps/admin/src/sections/licenses.tsx"),
+      "utf8"
+    );
+    assert.doesNotMatch(licenses, /\/activations`,\s*\n\s*\);/);
+    assert.match(licenses, /query\.data\?\.activations/);
+    const stream = readFileSync(
+      join(root, "apps/admin/src/lib/useDashboardStream.ts"),
+      "utf8"
+    );
+    assert.match(stream, /dataUpdatedAt < 30_000/);
+  });
+});

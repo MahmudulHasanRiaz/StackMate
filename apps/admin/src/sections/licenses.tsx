@@ -134,6 +134,10 @@ interface LicenseDetail extends LicenseListItem {
   license_key_last_revealed_at?: string | null;
   current_entitlement_snapshot_id?: string;
   entitlement_snapshots: EntitlementSnapshot[];
+  // Detail response embeds activations (safeLicenseOf) — the SPA
+  // must not pay a second list call for the same rows
+  // (Hyperdrive deep-cut 2026-12-19).
+  activations?: LicenseActivation[];
 }
 
 interface LicenseDomain {
@@ -958,12 +962,15 @@ export function LicenseDetailSection({ id }: { id: string }) {
     id,
     `/api/v1/admin/licenses/${id}`,
   );
-  // Distinct query key ("license-activations") so the activations cache
-  // never collides with the licenses list cache.
-  const activations = useAdminList<LicenseActivation>(
-    "license-activations",
-    `/api/v1/admin/licenses/${id}/activations`,
-  );
+  // Activations ride inside the detail response — no separate
+  // list call (Hyperdrive deep-cut 2026-12-19).
+  const activations = {
+    isPending: query.isPending,
+    isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
+    data: query.data?.activations ?? [],
+  };
 
   // A-04: one key per section instance for each consequential POST.
   const lifecycleKey = useIdempotencyKey();

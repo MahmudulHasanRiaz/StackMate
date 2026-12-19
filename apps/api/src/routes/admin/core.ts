@@ -210,7 +210,11 @@ export function registerAdminCoreRoutes(app: Hono<AppEnv>): void {
     // itself only reads one user row + one object.)
     const etag = `"${createHash("sha256").update(key, "utf8").digest("hex")}"`;
     const avatarHeaders: Record<string, string> = {
-      "Cache-Control": "private, max-age=0, must-revalidate",
+      // Hyperdrive deep-cut (2026-12-19): content-addressed key in
+      // the ?k= URL changes on every upload, so a long private cache
+      // can never serve stale bytes — max-age=0 forced a 4-statement
+      // revalidation on every page load for a 304.
+      "Cache-Control": "private, max-age=86400, immutable",
       "X-Content-Type-Options": "nosniff",
       ETag: etag,
     };

@@ -112,6 +112,26 @@ export function authContext(
         403
       );
     }
+    // Hyperdrive deep-cut (2026-12-19): the staff principal is read
+    // ONLY by admin + GraphQL handlers (grep-verified: routes/admin/*,
+    // routes/graphql.ts), the 2FA gate (admin/graphql only) and the
+    // admin/graphql rate-limit buckets. Public/meta/license/auth/
+    // integration handlers never read it — the /api/auth fallback
+    // resolves its own principal in checkBetterAuthFallbackAccess.
+    // Resolving it anyway made every signed-in browser's logo,
+    // general-config, favicon and licence-validate call pay
+    // getSession + principal (+ auth-config on cache miss) for a
+    // value nobody read. Skip: principal stays null exactly as it
+    // was for credential-less requests on these paths.
+    const pathname = c.req.path.replace(/\/+$/, "") || "/";
+    if (
+      !pathname.startsWith("/api/v1/admin") &&
+      pathname !== "/api/v1/graphql"
+    ) {
+      c.set("principal", null);
+      await next();
+      return;
+    }
     const env = resolveRequestEnv(c);
     const store = await ensureRequestStore(c, storeFactory, env);
     try {

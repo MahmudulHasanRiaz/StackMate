@@ -106,3 +106,33 @@ at ~40% lower per-request cost ≈ 21k + 1.7k idle ≈ **~23k/day**,
 well inside the 100k free quota. This is an estimate from
 statement counts, not a measurement — verify against the
 Hyperdrive dashboard after deploy (staging first, build-once).
+
+### Deep-cut batch A (2026-12-19, Boss-approved "sap morbe lathi bhangbe na")
+
+Observed after the 2026-12-18 fix: 2026-12-18 full UTC 29.94k
+(prod 25.58k + staging 4.36k, includes pre-fix morning + licence
+test traffic); 2026-12-19 partial 4,025 by 04:24 UTC. Quota-safe
+but above the 5,000/day guard — per-request overhead (4 statements
+before the handler: lease probe + session + principal + rate-limit)
+times SPA call count dominates; the full-state load is already ONE
+statement, so targeted SQL for dashboard/detail saves bytes, not
+count, and was not sold as a quota cut.
+
+Safe cuts shipped (no auth/rate-limit weakening):
+- Principal resolution skipped on non-admin/non-GraphQL paths
+  (handlers there never read it; /api/auth fallback resolves its
+  own): signed-in public/meta/licence calls save 2–3 statements.
+- Avatar `private, max-age=86400, immutable` (content-addressed
+  ?k= key): saves the 4-statement revalidation per page load.
+- Licence detail uses embedded activations: saves one ~7-statement
+  list call per detail view.
+- Dashboard stream respects the 30s staleTime contract: saves
+  5 statements per remount/range-return within 30s.
+
+Deliberately NOT done (security floor / live-bug history): lease
+ROLLBACK probe removal, rate-limit sampling, principal caching,
+session cookie-cache — revocation/staleness or dead-socket risk
+outweighs the saving at current volume. Next candidates if burn
+stays above guard on a clean day: merge targeted lists into one
+statement (window count + json_agg), merge admin rate-limit into
+the principal statement, cron lease/outbox statement combining.
