@@ -105,6 +105,16 @@ export function rateLimit(
     try {
       const principal =
         (c.var as Partial<AppEnv["Variables"]>).principal ?? null;
+      // Batch B: authContext already burned this bucket inside the
+      // principal statement — never double-count. The flag is set
+      // only when the CTE actually incremented, so an unapplied
+      // limit can never be skipped here.
+      if (
+        (c.var as Partial<AppEnv["Variables"]>).principalRateLimitApplied
+      ) {
+        await next();
+        return;
+      }
       const buckets = rateLimitBucketsFor(c, principal);
       if (buckets) {
         for (const bucket of buckets) {

@@ -244,6 +244,246 @@ describe.skipIf(!DATABASE_URL)(
         await cronStore.close();
       }
     });
+
+    // -- Batch B (2026-12-20) -------------------------------------
+    it("principal + rate-limit CTE is ONE statement; 429 past the cap", async () => {
+      const { DrizzleStore } = await import(
+        "../src/platform/db/drizzle-store.ts"
+      );
+      const targeted = await DrizzleStore.createTargeted({
+        connectionString: dbUrl,
+      });
+      try {
+        const rate = {
+          bucketKeyPrefix: "batchb-test:",
+          bucketKeySuffix: ":127.0.0.1",
+          maxRequests: 600,
+        };
+        const counter = countQueries();
+        let found;
+        try {
+          found = await targeted.findStaffPrincipalByEmail(
+            SUPER_ACTOR.user.email,
+            rate
+          );
+        } finally {
+          counter.restore();
+        }
+        assert.equal(counter.total(), 1, "principal+rate must be 1 query");
+        assert.equal(found?.rateLimitCount, 1);
+        assert.equal(found?.twoFactorRestricted, false);
+        // Second hit increments the same bucket; a cap of 1 now 429s
+        // with the same error checkRateLimit throws.
+        await assert.rejects(
+          targeted.findStaffPrincipalByEmail(SUPER_ACTOR.user.email, {
+            ...rate,
+            maxRequests: 1,
+          }),
+          (err: unknown) =>
+            (err as { code?: string; statusCode?: number })?.code ===
+              "RATE_LIMIT_EXCEEDED" &&
+            (err as { statusCode?: number })?.statusCode === 429
+        );
+        // Unknown principal burns no bucket.
+        const missing = await targeted.findStaffPrincipalByEmail(
+          "nobody@stackmate.local",
+          { ...rate, bucketKeyPrefix: "batchb-missing:" }
+        );
+        assert.equal(missing, null);
+      } finally {
+        await targeted.close();
+      }
+    });
+
+    it("bearer session join is ONE statement; expired session burns nothing", async () => {
+      const { DrizzleStore } = await import(
+        "../src/platform/db/drizzle-store.ts"
+      );
+      const client = new Client({ connectionString: dbUrl });
+      await client.connect();
+      try {
+        await client.query(
+          `INSERT INTO sessions (id, expires_at, token, user_id)
+           VALUES ($1, NOW() + INTERVAL '1 hour', $2, $3),
+                  ($4, NOW() - INTERVAL '1 hour', $5, $3)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            "batchb-session-live",
+            "batchb-live-token",
+            SUPER_ACTOR.user.id,
+            "batchb-session-expired",
+            "batchb-expired-token",
+          ]
+        );
+      } finally {
+        await client.end();
+      }
+      const targeted = await DrizzleStore.createTargeted({
+        connectionString: dbUrl,
+      });
+      try {
+        const rate = {
+          bucketKeyPrefix: "batchb-bearer:",
+          bucketKeySuffix: ":127.0.0.1",
+          maxRequests: 600,
+        };
+        const counter = countQueries();
+        let found;
+        try {
+          found = await targeted.findStaffPrincipalBySessionToken(
+            "batchb-live-token",
+            Date.now(),
+            rate
+          );
+        } finally {
+          counter.restore();
+        }
+        assert.equal(counter.total(), 1, "session join+rate must be 1 query");
+        assert.equal(found?.user.email, SUPER_ACTOR.user.email);
+        assert.equal(found?.sessionId, "batchb-session-live");
+        assert.equal(found?.rateLimitCount, 1);
+        assert.ok(found?.roles.includes("super_admin"));
+        const expired = await targeted.findStaffPrincipalBySessionToken(
+          "batchb-expired-token",
+          Date.now(),
+          rate
+        );
+        assert.equal(expired, null, "expired session must not resolve");
+      } finally {
+        await targeted.close();
+      }
+    });
+
+    it("principal from loaded state costs ZERO statements", async () => {
+      const { DrizzleStore } = await import(
+        "../src/platform/db/drizzle-store.ts"
+      );
+      const { resolveStaffPrincipal } = await import(
+        "../src/modules/identity/service.ts"
+      );
+      const store = await DrizzleStore.createTargeted({
+        connectionString: dbUrl,
+      });
+      try {
+        await store.loadState();
+        const auth = {
+          api: {
+            getSession: async () => ({
+              session: { id: "batchb-loaded-session" },
+              user: { email: SUPER_ACTOR.user.email },
+            }),
+          },
+        };
+        const rateLimitApplied = { value: false };
+        const counter = countQueries();
+        let principal;
+        try {
+          principal = await resolveStaffPrincipal(store, {
+            auth: auth as never,
+            cookieHeader: "better-auth.session_token=batchb",
+            rateLimit: {
+              bucketKeyPrefix: "batchb-loaded:",
+              bucketKeySuffix: ":127.0.0.1",
+              maxRequests: 600,
+            },
+            rateLimitApplied,
+          });
+        } finally {
+          counter.restore();
+        }
+        assert.equal(counter.total(), 0, "loaded-state principal: 0 queries");
+        assert.equal(principal?.user.email, SUPER_ACTOR.user.email);
+        assert.ok(principal?.roles.includes("super_admin"));
+        assert.equal(
+          rateLimitApplied.value,
+          false,
+          "rate bucket stays for the rate-limit middleware"
+        );
+      } finally {
+        await store.close();
+      }
+    });
+
+    it("targeted lists are ONE statement (customers/products/invoices)", async () => {
+      const { DrizzleStore } = await import(
+        "../src/platform/db/drizzle-store.ts"
+      );
+      const { listCustomers } = await import(
+        "../src/modules/customers/list.ts"
+      );
+      const { listProducts } = await import(
+        "../src/modules/products/list.ts"
+      );
+      const { listInvoices } = await import(
+        "../src/modules/invoices/list.ts"
+      );
+      const targeted = await DrizzleStore.createTargeted({
+        connectionString: dbUrl,
+      });
+      try {
+        for (const run of [
+          () => listCustomers(targeted, { q: "", limit: 10, page: 1 }),
+          () => listProducts(targeted, { q: "", limit: 10, page: 1 }),
+          () => listInvoices(targeted, { q: "", limit: 10, page: 1 }),
+        ]) {
+          const counter = countQueries();
+          let result;
+          try {
+            result = await run();
+          } finally {
+            counter.restore();
+          }
+          assert.equal(counter.total(), 1, "list must be 1 query");
+          assert.equal(typeof result.total, "number");
+          assert.ok(Array.isArray(result.items));
+        }
+        // Empty page past the end still reports the true total
+        // (count fallback), never a window-count 0 lie.
+        const page2 = await listCustomers(targeted, {
+          q: "",
+          limit: 10,
+          page: 99,
+        });
+        assert.equal(page2.items.length, 0);
+        assert.equal(typeof page2.total, "number");
+      } finally {
+        await targeted.close();
+      }
+    });
+
+    it("retention prune folds enabled tables into ONE statement", async () => {
+      const { DrizzleStore } = await import(
+        "../src/platform/db/drizzle-store.ts"
+      );
+      const targeted = await DrizzleStore.createTargeted({
+        connectionString: dbUrl,
+      });
+      try {
+        const counter = countQueries();
+        let counts;
+        try {
+          counts = await targeted.pruneRetentionRows({
+            trackingDays: 30,
+            licenseEventsDays: 30,
+          });
+        } finally {
+          counter.restore();
+        }
+        assert.equal(counter.total(), 1, "prune must be 1 query");
+        assert.equal(counts.tracking_events, 0);
+        assert.equal(counts.webhook_deliveries, 0);
+        // All disabled (idle default): zero statements.
+        const idle = countQueries();
+        try {
+          await targeted.pruneRetentionRows({});
+        } finally {
+          idle.restore();
+        }
+        assert.equal(idle.total(), 0, "disabled prune: 0 queries");
+      } finally {
+        await targeted.close();
+      }
+    });
   }
 );
 
@@ -277,5 +517,36 @@ describe("hyperdrive deep-cut (2026-12-19)", () => {
       "utf8"
     );
     assert.match(stream, /dataUpdatedAt < 30_000/);
+  });
+});
+
+describe("hyperdrive Batch B (2026-12-20) — security floor", () => {
+  it("cookie session still verified by Better Auth; rate skip only when applied", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const root = join(new URL(".", import.meta.url).pathname, "..", "..", "..");
+    const identity = readFileSync(
+      join(root, "apps/api/src/modules/identity/service.ts"),
+      "utf8"
+    );
+    // Signed-cookie verification stays Better Auth's — Batch B does
+    // not reimplement cookie HMAC or enable a session cookie cache.
+    assert.match(identity, /auth\.api\.getSession/);
+    const betterAuth = readFileSync(
+      join(root, "apps/api/src/modules/identity/better-auth.ts"),
+      "utf8"
+    );
+    assert.doesNotMatch(betterAuth, /cookieCache/);
+    const rate = readFileSync(
+      join(root, "apps/api/src/middleware/rate-limit.ts"),
+      "utf8"
+    );
+    assert.match(rate, /principalRateLimitApplied/);
+    assert.match(rate, /checkRateLimit/);
+    const lists = readFileSync(
+      join(root, "apps/api/src/modules/customers/list.ts"),
+      "utf8"
+    );
+    assert.match(lists, /count\(\*\) OVER\(\)/);
   });
 });

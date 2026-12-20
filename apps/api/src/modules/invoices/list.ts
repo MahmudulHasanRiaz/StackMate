@@ -6,10 +6,10 @@
  * ORDER BY / LIMIT / OFFSET + a separate COUNT, rows mapped to the
  * snake_case record shapes the in-memory lists returned.
  */
-import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "../../../../../db/schema/index.ts";
-import { invoiceItems, invoices } from "../../../../../db/schema/invoices.ts";
+import { invoices } from "../../../../../db/schema/invoices.ts";
 import { orderInstallments } from "../../../../../db/schema/orders.ts";
 import type {
   DatabaseState,
@@ -97,45 +97,41 @@ async function listInvoicesTargeted(
   const { limit, page, orderId } = params;
   const where = orderId ? eq(invoices.orderId, orderId) : undefined;
 
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(invoices)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-
-  const rows = await db
-    .select()
+  // Batch B (Hyperdrive, 2026-12-20): ONE statement — window count
+  // + correlated json_agg of items (same order/fields as the old
+  // items fetch), replacing count + page + items = 3. Empty page
+  // past offset 0 pays the count fallback only.
+  const pageRows = await db
+    .select({
+      row: invoices,
+      total: sql<number>`count(*) OVER()`,
+      items: sql<InvoiceRecord["items"]>`COALESCE((SELECT json_agg(json_build_object(
+          'id', ii."id",
+          'description_snapshot', ii."description_snapshot",
+          'quantity', ii."quantity",
+          'unit_amount_minor', ii."unit_amount_minor",
+          'line_amount_minor', ii."line_amount_minor",
+          'currency_code', ii."currency_code")
+          ORDER BY ii."created_at" ASC, ii."id" ASC)
+        FROM "invoice_items" ii WHERE ii."invoice_id" = "invoices"."id"), '[]'::json)`,
+    })
     .from(invoices)
     .where(where)
     .orderBy(asc(invoices.createdAt), asc(invoices.id))
     .limit(limit)
     .offset((page - 1) * limit);
-
-  const ids = rows.map((r) => r.id);
-  const itemsByInvoice = new Map<string, InvoiceRecord["items"]>();
-  if (ids.length > 0) {
-    const itemRows = await db
-      .select()
-      .from(invoiceItems)
-      .where(inArray(invoiceItems.invoiceId, ids))
-      .orderBy(
-        asc(invoiceItems.invoiceId),
-        asc(invoiceItems.createdAt),
-        asc(invoiceItems.id),
-      );
-    for (const it of itemRows) {
-      const list = itemsByInvoice.get(it.invoiceId) ?? [];
-      list.push({
-        id: it.id,
-        description_snapshot: it.descriptionSnapshot,
-        quantity: it.quantity,
-        unit_amount_minor: it.unitAmountMinor,
-        line_amount_minor: it.lineAmountMinor,
-        currency_code: it.currencyCode,
-      });
-      itemsByInvoice.set(it.invoiceId, list);
-    }
+  let total = Number(pageRows[0]?.total ?? 0);
+  if (pageRows.length === 0 && page > 1) {
+    const totalRows = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(invoices)
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
   }
+  const itemsByInvoice = new Map<string, InvoiceRecord["items"]>(
+    pageRows.map((r) => [r.row.id, r.items ?? []])
+  );
+  const rows = pageRows.map((r) => r.row);
 
   return {
     items: rows.map((row) => ({
@@ -186,18 +182,23 @@ async function listOrderInstallmentsTargeted(
 ): Promise<InstallmentListResult> {
   const { limit, page } = params;
   const where = eq(orderInstallments.orderId, orderId);
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(orderInstallments)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-  const rows = await db
-    .select()
+  // Batch B: window count folds COUNT+page into one statement.
+  const pageRows = await db
+    .select({ row: orderInstallments, total: sql<number>`count(*) OVER()` })
     .from(orderInstallments)
     .where(where)
     .orderBy(asc(orderInstallments.installmentNumber))
     .limit(limit)
     .offset((page - 1) * limit);
+  let total = Number(pageRows[0]?.total ?? 0);
+  if (pageRows.length === 0 && page > 1) {
+    const totalRows = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(orderInstallments)
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
+  }
+  const rows = pageRows.map((r) => r.row);
   return {
     items: rows.map((row) => ({
       id: row.id,

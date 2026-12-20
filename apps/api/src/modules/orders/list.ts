@@ -242,23 +242,30 @@ async function listOrdersTargeted(db: ListDb, params: OrderListParams): Promise<
     sort === "asc"
       ? [asc(orders.createdAt), asc(orders.id)]
       : [desc(orders.createdAt), asc(orders.id)];
-  // COUNT + page run in parallel (streaming round 2026-12-08): the page
-  // rows do not depend on the count. The child fetches below still
-  // depend on the page ids, so they stay sequential.
-  const [totalRows, pageRows] = await Promise.all([
-    db
+  // Batch B (Hyperdrive, 2026-12-20): window count folds COUNT+page
+  // into one statement (the old Promise.all still serialized on the
+  // single pg client = 2 statements). Empty page past offset 0 pays
+  // the count fallback only. Child fetches below stay sequential.
+  const pageRows = await db
+    .select({
+      order: orders,
+      paid: paidExpr,
+      refundable: refundableExpr,
+      total: sql<number>`count(*) OVER()`,
+    })
+    .from(orders)
+    .where(where)
+    .orderBy(...orderBy)
+    .limit(limit)
+    .offset((page - 1) * limit);
+  let total = Number(pageRows[0]?.total ?? 0);
+  if (pageRows.length === 0 && page > 1) {
+    const totalRows = await db
       .select({ value: sql<number>`count(*)` })
       .from(orders)
-      .where(where),
-    db
-      .select({ order: orders, paid: paidExpr, refundable: refundableExpr })
-      .from(orders)
-      .where(where)
-      .orderBy(...orderBy)
-      .limit(limit)
-      .offset((page - 1) * limit),
-  ]);
-  const total = Number(totalRows[0]?.value ?? 0);
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
+  }
 
   const ids = pageRows.map((r) => r.order.id);
   const itemsByOrder = new Map<string, OrderItemRecord[]>();

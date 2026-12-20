@@ -887,6 +887,40 @@ async function assertRequiredTables(client: Client): Promise<void> {
 // DrizzleStore
 // ---------------------------------------------------------------------------
 
+/**
+ * Batch B (Hyperdrive, 2026-12-20): optional rate-limit bucket folded
+ * into the principal statement as a data-modifying CTE, so an
+ * authenticated admin/GraphQL request pays ONE statement for
+ * principal + rate limit instead of two. The bucket key is
+ * `bucketKeyPrefix + userId + bucketKeySuffix` (the user id is only
+ * known inside the statement). The increment runs ONLY for an active
+ * principal who is not 2FA-restricted — exactly the requests the
+ * rate-limit middleware buckets today (`allowWhenTwoFactorRestricted`
+ * is the `GET /api/v1/admin/me` exception) — so a missing/suspended/
+ * restricted principal burns no bucket, and the 429 threshold/window
+ * semantics are byte-identical to `checkRateLimit`.
+ */
+export interface PrincipalRateLimit {
+  bucketKeyPrefix: string;
+  bucketKeySuffix: string;
+  maxRequests: number;
+  windowMs?: number;
+  allowWhenTwoFactorRestricted?: boolean;
+}
+
+export interface StaffPrincipalLookup {
+  user: UserRecord;
+  roles: string[];
+  permissions: string[];
+  twoFactorPolicy: TwoFactorPolicyRecord[];
+  /** True when policy requires 2FA setup (mirrors the JS computation). */
+  twoFactorRestricted: boolean;
+  /** Bucket count after increment, or null when no bucket was burned. */
+  rateLimitCount: number | null;
+  /** Better Auth session row id (session-token lookup only). */
+  sessionId?: string;
+}
+
 export class DrizzleStore extends StackMateDataStore {
   /** The single pinned pg Client. Also reachable as `drizzleDb.$client`. */
   public readonly pgClient: Client;
@@ -2239,23 +2273,76 @@ export class DrizzleStore extends StackMateDataStore {
    * list is empty, exactly like the combined load.
    */
   public async findStaffPrincipalByEmail(
-    email: string
-  ): Promise<{
-    user: UserRecord;
-    roles: string[];
-    permissions: string[];
-    twoFactorPolicy: TwoFactorPolicyRecord[];
-  } | null> {
+    email: string,
+    rateLimit?: PrincipalRateLimit
+  ): Promise<StaffPrincipalLookup | null> {
+    return this.findStaffPrincipal(
+      "WHERE lower(u.email) = lower($1)",
+      [email.trim()],
+      rateLimit
+    );
+  }
+
+  /**
+   * Batch B (Hyperdrive, 2026-12-20): Bearer/legacy-cookie session
+   * resolution in ONE statement — sessions JOIN users + roles/
+   * permissions + 2FA policy (+ optional rate-limit CTE). Replaces
+   * session-by-token (1) + user-email-by-id (1) + principal (1) = 3
+   * statements on every Bearer-authenticated admin request. The
+   * expiry predicate lives in the JOIN (`expires_at > now`), so an
+   * expired session matches no row and burns no rate bucket — the
+   * same outcome as the old JS expiry check, which returned null
+   * before any principal/rate work. Token comparison is exact
+   * equality on the indexed token column, as before; this path never
+   * touches the signed-cookie verification Better Auth owns.
+   */
+  public async findStaffPrincipalBySessionToken(
+    token: string,
+    nowMs: number,
+    rateLimit?: PrincipalRateLimit
+  ): Promise<StaffPrincipalLookup | null> {
+    return this.findStaffPrincipal(
+      `JOIN sessions sess ON sess.user_id = u.id
+          AND sess.token = $1
+          AND sess.expires_at > to_timestamp($2 / 1000.0)`,
+      [token, nowMs],
+      rateLimit,
+      true
+    );
+  }
+
+  private async findStaffPrincipal(
+    joinOrWhere: string,
+    values: unknown[],
+    rateLimit?: PrincipalRateLimit,
+    withSession = false
+  ): Promise<StaffPrincipalLookup | null> {
     // ONE statement (Hyperdrive quota, 2026-12-18: was user +
     // roles/permissions + policy = 3 queries on EVERY authenticated
     // request, the dominant per-request cost at ~34k queries on
     // 2026-12-17 with near-zero real users). json_agg columns carry
     // the role/permission pairs and policy rows beside the user row.
-    const rows = await this.targetedRows(
-      `SELECT ${DrizzleStore.USER_COLUMNS}
+    // Batch B: the optional rate-limit increment rides as a
+    // data-modifying CTE over the principal row (see
+    // PrincipalRateLimit) — principal + rate limit = 1 statement.
+    const restrictedExpr = this.capabilities.authEmailTables
+      ? `(${
+          this.capabilities.usersTwoFactorEnabled
+            ? "NOT COALESCE(u.two_factor_enabled, false) AND "
+            : ""
+        }EXISTS (SELECT 1 FROM auth_two_factor_policy pol
+                   WHERE pol.mode = 'required'
+                     AND (pol.scope = 'global' OR pol.scope IN (
+                       SELECT r2."key" FROM user_roles ur2
+                       JOIN roles r2 ON r2.id = ur2.role_id
+                      WHERE ur2.user_id = u.id))))`
+      : "false";
+    const principalCte = `principal AS (
+        SELECT ${DrizzleStore.USER_COLUMNS}
             ${this.capabilities.usersPasswordHash ? ", u.password_hash" : ""}
             ${this.capabilities.usersTwoFactorEnabled ? ", u.two_factor_enabled" : ""}
-            ${this.capabilities.usersAvatarUrl ? ", u.avatar_url" : ""},
+            ${this.capabilities.usersAvatarUrl ? ", u.avatar_url" : ""}
+            ${withSession ? ", sess.id AS session_id" : ""},
             COALESCE((SELECT json_agg(json_build_object(
                         'role_key', r."key", 'permission_key', p."key"))
                         FROM user_roles ur
@@ -2270,13 +2357,79 @@ export class DrizzleStore extends StackMateDataStore {
                         'updated_at', pol.updated_at) ORDER BY pol.scope ASC)
                         FROM auth_two_factor_policy pol), '[]'::json)`
                 : `'[]'::json`
-            } AS two_factor_policy
+            } AS two_factor_policy,
+            ${restrictedExpr} AS two_factor_restricted
          FROM users u
          LEFT JOIN staff_profiles sp ON sp.user_id = u.id
-        WHERE lower(u.email) = lower($1)
-        LIMIT 1`,
-      [email.trim()]
-    );
+         ${joinOrWhere}
+        LIMIT 1
+      )`;
+    let rows: Row[];
+    if (rateLimit) {
+      const base = values.length;
+      try {
+        rows = await this.targetedRows(
+          `WITH ${principalCte},
+           rate AS (
+             INSERT INTO rate_limit_buckets ("key", "count", "reset_at")
+             SELECT $${base + 1} || principal.id || $${base + 2}, 1,
+                    NOW() + ($${base + 3} * INTERVAL '1 millisecond')
+               FROM principal
+              WHERE COALESCE(principal.staff_status, 'active') = 'active'
+                AND ($${base + 4} OR NOT principal.two_factor_restricted)
+             ON CONFLICT ("key") DO UPDATE SET
+               "count" = CASE WHEN rate_limit_buckets."reset_at" <= NOW() THEN 1 ELSE rate_limit_buckets."count" + 1 END,
+               "reset_at" = CASE WHEN rate_limit_buckets."reset_at" <= NOW() THEN NOW() + ($${base + 3} * INTERVAL '1 millisecond') ELSE rate_limit_buckets."reset_at" END
+             RETURNING "count"
+           )
+           SELECT principal.*, (SELECT "count" FROM rate) AS rate_limit_count
+             FROM principal`,
+          [
+            ...values,
+            rateLimit.bucketKeyPrefix,
+            rateLimit.bucketKeySuffix,
+            rateLimit.windowMs ?? 60_000,
+            rateLimit.allowWhenTwoFactorRestricted ?? false,
+          ]
+        );
+      } catch (error) {
+        if ((error as { code?: string })?.code !== "42P01") throw error;
+        // A-07 degraded mode, same as checkRateLimit: the bucket
+        // table is missing (migration 0016 unapplied). Re-run the
+        // principal alone and apply the loud in-memory fallback for
+        // exactly the requests the CTE would have bucketed.
+        console.error(
+          "[stackmate] RATE LIMIT DEGRADED: rate_limit_buckets table is missing " +
+            "(migration 0016 not applied) — principal+rate-limit CTE fell back to " +
+            "the per-isolate in-memory map. This fallback is fail-open on Workers."
+        );
+        const found = await this.findStaffPrincipal(
+          joinOrWhere,
+          values,
+          undefined,
+          withSession
+        );
+        if (
+          found &&
+          found.user.status === "active" &&
+          (rateLimit.allowWhenTwoFactorRestricted || !found.twoFactorRestricted)
+        ) {
+          await super.checkRateLimit(
+            `${rateLimit.bucketKeyPrefix}${found.user.id}${rateLimit.bucketKeySuffix}`,
+            rateLimit.maxRequests,
+            rateLimit.windowMs
+          );
+          found.rateLimitCount = 1;
+        }
+        return found;
+      }
+    } else {
+      rows = await this.targetedRows(
+        `WITH ${principalCte}
+         SELECT principal.*, NULL::int AS rate_limit_count FROM principal`,
+        values
+      );
+    }
     const row = rows[0];
     if (!row) return null;
     const user = this.mapUserRow(row);
@@ -2302,7 +2455,30 @@ export class DrizzleStore extends StackMateDataStore {
       ),
       updated_at: reqIso(policyRow, "updated_at", "auth_two_factor_policy"),
     }));
-    return { user, roles, permissions, twoFactorPolicy };
+    const rateLimitCount =
+      row["rate_limit_count"] === null || row["rate_limit_count"] === undefined
+        ? null
+        : Number(row["rate_limit_count"]);
+    if (
+      rateLimit &&
+      rateLimitCount !== null &&
+      rateLimitCount > rateLimit.maxRequests
+    ) {
+      throw new AppError(
+        "RATE_LIMIT_EXCEEDED",
+        "Too many requests. Please retry after the rate-limit window resets.",
+        429
+      );
+    }
+    return {
+      user,
+      roles,
+      permissions,
+      twoFactorPolicy,
+      twoFactorRestricted: bool(row, "two_factor_restricted"),
+      rateLimitCount,
+      ...(withSession ? { sessionId: reqStr(row, "session_id", "sessions") } : {}),
+    };
   }
 
   /**
@@ -2947,41 +3123,101 @@ export class DrizzleStore extends StackMateDataStore {
     this.assertOpen();
     const release = await this.acquireStoreLock();
     try {
-      const counts: Record<string, number> = {};
-      const prune = async (table: string, where: string, days: number): Promise<void> => {
-        if (!Number.isFinite(days) || days <= 0) { counts[table] = 0; return; }
-        const res = await this.pgClient.query(
-          `DELETE FROM "${table}" WHERE id IN (
-             SELECT id FROM "${table}"
-              WHERE ${where} AND created_at < NOW() - ($2 * INTERVAL '1 day')
-              ORDER BY created_at ASC, id ASC LIMIT $1
+      // Batch B (Hyperdrive, 2026-12-20): ONE CTE statement for all
+      // enabled tables (was one DELETE per enabled table, up to 4
+      // statements on the hourly tick). Same tables, predicates,
+      // per-table bound and ordering; disabled tables contribute no
+      // CTE and count 0, and with everything disabled (the idle
+      // default) this still runs ZERO statements.
+      const enabled = (days: number | undefined): number =>
+        Number.isFinite(days) && (days as number) > 0
+          ? Math.floor(days as number)
+          : 0;
+      const specs: Array<{ table: string; days: number; cte: string }> = [];
+      const plain = (
+        table: string,
+        where: string,
+        days: number | undefined
+      ): void => {
+        const d = enabled(days);
+        if (d <= 0) return;
+        const n = specs.length + 2; // $1 = limit, days start at $2
+        specs.push({
+          table,
+          days: d,
+          cte: `prune_${table} AS (
+             DELETE FROM "${table}" WHERE id IN (
+               SELECT id FROM "${table}"
+                WHERE ${where} AND created_at < NOW() - ($${n} * INTERVAL '1 day')
+                ORDER BY created_at ASC, id ASC LIMIT $1
+             ) RETURNING id
            )`,
-          [limitPerTable, Math.floor(days)]
-        );
-        this.queryMetrics.uncachedQueries += 1;
-        counts[table] = res.rowCount ?? 0;
+        });
       };
-      await prune("tracking_events", "status IN ('processed','rejected','simulated')", config.trackingDays ?? 0);
-      await prune("webhook_deliveries", "status IN ('delivered','failed','simulated')", config.webhookDays ?? 0);
-      await prune("outbox_events", "status IN ('delivered','dead_letter','simulated','skipped')", config.outboxDays ?? 0);
+      plain("tracking_events", "status IN ('processed','rejected','simulated')", config.trackingDays);
+      plain("webhook_deliveries", "status IN ('delivered','failed','simulated')", config.webhookDays);
+      plain("outbox_events", "status IN ('delivered','dead_letter','simulated','skipped')", config.outboxDays);
       // License events: never delete the latest event per license.
-      const days = config.licenseEventsDays ?? 0;
-      if (Number.isFinite(days) && days > 0) {
-        const res = await this.pgClient.query(
-          `DELETE FROM "license_events" WHERE id IN (
-             SELECT le.id FROM "license_events" le
-              WHERE le.created_at < NOW() - ($2 * INTERVAL '1 day')
-                AND EXISTS (SELECT 1 FROM "license_events" newer
-                             WHERE newer.license_id = le.license_id
-                               AND (newer.created_at, newer.id) > (le.created_at, le.id))
-              ORDER BY le.created_at ASC, le.id ASC LIMIT $1
+      const licenseDays = enabled(config.licenseEventsDays);
+      if (licenseDays > 0) {
+        const n = specs.length + 2;
+        specs.push({
+          table: "license_events",
+          days: licenseDays,
+          cte: `prune_license_events AS (
+             DELETE FROM "license_events" WHERE id IN (
+               SELECT le.id FROM "license_events" le
+                WHERE le.created_at < NOW() - ($${n} * INTERVAL '1 day')
+                  AND EXISTS (SELECT 1 FROM "license_events" newer
+                               WHERE newer.license_id = le.license_id
+                                 AND (newer.created_at, newer.id) > (le.created_at, le.id))
+                ORDER BY le.created_at ASC, le.id ASC LIMIT $1
+             ) RETURNING id
            )`,
-          [limitPerTable, Math.floor(days)]
+        });
+      }
+      const counts: Record<string, number> = {
+        tracking_events: 0,
+        webhook_deliveries: 0,
+        outbox_events: 0,
+        license_events: 0,
+      };
+      if (specs.length === 0) return counts;
+      // webhook_deliveries FK-cascades from outbox_events: deleting
+      // both in one WITH could touch the same delivery row from two
+      // CTEs (undefined in Postgres). When both are enabled the
+      // webhook prune runs first, exactly as the sequential version
+      // did; everything else folds into one statement (4 -> 2 worst
+      // case, 4 -> 1 when at most one of the pair is enabled).
+      const runSpecs = async (
+        group: Array<{ table: string; days: number; cte: string }>
+      ): Promise<void> => {
+        if (group.length === 0) return;
+        // Renumber day params for this statement ($1 = limit).
+        const renumbered = group.map((spec, i) => ({
+          ...spec,
+          cte: spec.cte.replace(/\$\d+ \* INTERVAL '1 day'/, `$${i + 2} * INTERVAL '1 day'`),
+        }));
+        const res = await this.pgClient.query(
+          `WITH ${renumbered.map((spec) => spec.cte).join(",\n")}
+           SELECT ${renumbered
+             .map((spec) => `(SELECT count(*)::int FROM prune_${spec.table}) AS ${spec.table}`)
+             .join(", ")}`,
+          [limitPerTable, ...renumbered.map((spec) => spec.days)]
         );
         this.queryMetrics.uncachedQueries += 1;
-        counts["license_events"] = res.rowCount ?? 0;
+        const row = (res.rows[0] ?? {}) as Record<string, unknown>;
+        for (const spec of renumbered) {
+          counts[spec.table] = Number(row[spec.table] ?? 0);
+        }
+      };
+      const webhook = specs.filter((spec) => spec.table === "webhook_deliveries");
+      const rest = specs.filter((spec) => spec.table !== "webhook_deliveries");
+      if (webhook.length > 0 && rest.some((spec) => spec.table === "outbox_events")) {
+        await runSpecs(webhook);
+        await runSpecs(rest);
       } else {
-        counts["license_events"] = 0;
+        await runSpecs(specs);
       }
       return counts;
     } finally {

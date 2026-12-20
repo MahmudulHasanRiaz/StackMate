@@ -9,7 +9,7 @@
  * Ordering mirrors the combined load: created_at ASC, id ASC — except
  * reports (created_at DESC, id ASC) and activity (see below).
  */
-import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "../../../../../db/schema/index.ts";
 import {
@@ -198,44 +198,36 @@ async function listCustomersTargeted(
   }
   const where = conditions.length === 0 ? undefined : and(...conditions);
 
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(customers)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-
+  // Batch B (Hyperdrive, 2026-12-20): ONE statement — window count
+  // for the total + correlated report counts, replacing count +
+  // page + report-counts = 3. An empty page past offset 0 cannot
+  // carry the window total, so only that case pays a count query.
   const rows = await db
-    .select()
+    .select({
+      row: customers,
+      total: sql<number>`count(*) OVER()`,
+      reportCount: sql<number>`(SELECT count(*) FROM "customer_reports" WHERE "customer_reports"."customer_id" = "customers"."id")`,
+      concernCount: sql<number>`(SELECT count(*) FROM "customer_reports" WHERE "customer_reports"."customer_id" = "customers"."id" AND "customer_reports"."type" = 'concern')`,
+    })
     .from(customers)
     .where(where)
     .orderBy(asc(customers.createdAt), asc(customers.id))
     .limit(limit)
     .offset((page - 1) * limit);
-
-  const ids = rows.map((r) => r.id);
-  const reportCount = new Map<string, number>();
-  const concernCount = new Map<string, number>();
-  if (ids.length > 0) {
-    const counts = await db
-      .select({
-        customerId: customerReports.customerId,
-        total: sql<number>`count(*)`,
-        concerns: sql<number>`count(*) FILTER (WHERE "customer_reports"."type" = 'concern')`,
-      })
-      .from(customerReports)
-      .where(inArray(customerReports.customerId, ids))
-      .groupBy(customerReports.customerId);
-    for (const row of counts) {
-      reportCount.set(row.customerId, Number(row.total));
-      concernCount.set(row.customerId, Number(row.concerns));
-    }
+  let total = Number(rows[0]?.total ?? 0);
+  if (rows.length === 0 && page > 1) {
+    const totalRows = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(customers)
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
   }
 
   return {
-    items: rows.map((row) => ({
+    items: rows.map(({ row, reportCount, concernCount }) => ({
       ...customerOf(row),
-      report_count: reportCount.get(row.id) ?? 0,
-      has_concern_report: (concernCount.get(row.id) ?? 0) > 0,
+      report_count: Number(reportCount),
+      has_concern_report: Number(concernCount) > 0,
     })),
     total,
   };
@@ -412,42 +404,15 @@ async function listCustomerActivitySql(
   params: { q?: string; limit: number; page: number },
 ): Promise<CustomerActivityResult> {
   const { limit, page } = params;
-  const idSets = await db
-    .select({ id: schema.orders.id })
-    .from(schema.orders)
-    .where(eq(schema.orders.customerId, customerId));
-  const orderIds = idSets.map((r) => r.id);
-  const subSets = await db
-    .select({ id: schema.subscriptions.id })
-    .from(schema.subscriptions)
-    .where(eq(schema.subscriptions.customerId, customerId));
-  const subIds = subSets.map((r) => r.id);
-  const licSets = await db
-    .select({ id: schema.licenses.id })
-    .from(schema.licenses)
-    .where(eq(schema.licenses.customerId, customerId));
-  const licenseIds = licSets.map((r) => r.id);
-
+  // Batch B (Hyperdrive, 2026-12-20): ONE statement — EXISTS
+  // subqueries replace the three id-set fetches, window count
+  // replaces the separate COUNT (5 statements -> 1; empty page
+  // past offset 0 pays the count fallback only).
   const match = or(
     eq(auditLogs.resourceId, customerId),
-    orderIds.length > 0
-      ? and(
-          eq(auditLogs.resourceType, "order"),
-          inArray(auditLogs.resourceId, orderIds),
-        )
-      : undefined,
-    subIds.length > 0
-      ? and(
-          eq(auditLogs.resourceType, "subscription"),
-          inArray(auditLogs.resourceId, subIds),
-        )
-      : undefined,
-    licenseIds.length > 0
-      ? and(
-          eq(auditLogs.resourceType, "license"),
-          inArray(auditLogs.resourceId, licenseIds),
-        )
-      : undefined,
+    sql`(${auditLogs.resourceType} = 'order' AND EXISTS (SELECT 1 FROM "orders" WHERE "orders"."id" = "audit_logs"."resource_id" AND "orders"."customer_id" = ${customerId}))`,
+    sql`(${auditLogs.resourceType} = 'subscription' AND EXISTS (SELECT 1 FROM "subscriptions" WHERE "subscriptions"."id" = "audit_logs"."resource_id" AND "subscriptions"."customer_id" = ${customerId}))`,
+    sql`(${auditLogs.resourceType} = 'license' AND EXISTS (SELECT 1 FROM "licenses" WHERE "licenses"."id" = "audit_logs"."resource_id" AND "licenses"."customer_id" = ${customerId}))`,
   );
   const q = (params.q ?? "").toLowerCase();
   const pattern = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
@@ -460,15 +425,19 @@ async function listCustomerActivitySql(
         ilike(auditLogs.outcome, pattern),
       ))
     : match;
-  const totalRows = await db.select({ value: sql<number>`count(*)` }).from(auditLogs).where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-  const pageItems = await db
-    .select()
+  const pageRows = await db
+    .select({ row: auditLogs, total: sql<number>`count(*) OVER()` })
     .from(auditLogs)
     .where(where)
     .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(limit)
     .offset((page - 1) * limit);
+  let total = Number(pageRows[0]?.total ?? 0);
+  if (pageRows.length === 0 && page > 1) {
+    const totalRows = await db.select({ value: sql<number>`count(*)` }).from(auditLogs).where(where);
+    total = Number(totalRows[0]?.value ?? 0);
+  }
+  const pageItems = pageRows.map((r) => r.row);
   return {
     items: pageItems.map((row) => ({
       id: row.id,
@@ -529,18 +498,23 @@ async function listCustomerTicketsSql(
         ilike(supportTickets.priority, pattern),
       ))
     : eq(supportTickets.customerId, customerId);
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(supportTickets)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-  const rows = await db
-    .select()
+  // Batch B: window count folds COUNT+page into one statement.
+  const pageRows = await db
+    .select({ row: supportTickets, total: sql<number>`count(*) OVER()` })
     .from(supportTickets)
     .where(where)
     .orderBy(asc(supportTickets.createdAt), asc(supportTickets.id))
     .limit(limit)
     .offset((page - 1) * limit);
+  let total = Number(pageRows[0]?.total ?? 0);
+  if (pageRows.length === 0 && page > 1) {
+    const totalRows = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(supportTickets)
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
+  }
+  const rows = pageRows.map((r) => r.row);
   return {
     items: rows.map((row) => ({
       id: row.id,

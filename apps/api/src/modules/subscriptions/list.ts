@@ -334,19 +334,23 @@ async function listSubscriptionsTargeted(
   }
   const where = conditions.length === 0 ? undefined : and(...conditions);
 
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(subscriptions)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-
-  const rows = await db
-    .select()
+  // Batch B: window count folds COUNT+page into one statement.
+  const pageRows = await db
+    .select({ row: subscriptions, total: sql<number>`count(*) OVER()` })
     .from(subscriptions)
     .where(where)
     .orderBy(asc(subscriptions.createdAt), asc(subscriptions.id))
     .limit(limit)
     .offset((page - 1) * limit);
+  let total = Number(pageRows[0]?.total ?? 0);
+  if (pageRows.length === 0 && page > 1) {
+    const totalRows = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(subscriptions)
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
+  }
+  const rows = pageRows.map((r) => r.row);
 
   const refs = await attachRefs(db, rows);
   return {
@@ -433,16 +437,15 @@ async function listRenewalsTargeted(
   }
   const where = and(...conditions);
 
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(subscriptions)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-
   // Nearest renewal first; rows with no renewal date sort last
   // (the in-memory sort used "9999-12-31" for them), id ASC on ties.
+  // Batch B: window count folds COUNT+page into one statement.
   const rows = await db
-    .select({ subscription: subscriptions, bucket: bucketExpr })
+    .select({
+      subscription: subscriptions,
+      bucket: bucketExpr,
+      total: sql<number>`count(*) OVER()`,
+    })
     .from(subscriptions)
     .where(where)
     .orderBy(
@@ -452,6 +455,14 @@ async function listRenewalsTargeted(
     .limit(limit)
     .offset((page - 1) * limit);
 
+  let total = Number(rows[0]?.total ?? 0);
+  if (rows.length === 0 && page > 1) {
+    const totalRows = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(subscriptions)
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
+  }
   const refs = await attachRefs(
     db,
     rows.map((r) => r.subscription),

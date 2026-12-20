@@ -955,26 +955,27 @@ async function signInStaffSessionTestAdapter(
  * reload + state-lookup path exactly as before. A found-but-suspended
  * user returns null directly (the slow path would too).
  */
-async function findStaffPrincipalFast(
-  store: StackMateDataStore,
-  email: string,
+export interface PrincipalRateLimitInput {
+  bucketKeyPrefix: string;
+  bucketKeySuffix: string;
+  maxRequests: number;
+  windowMs?: number;
+  allowWhenTwoFactorRestricted?: boolean;
+}
+
+interface PrincipalLookupResult {
+  user: UserRecord;
+  roles: string[];
+  permissions: string[];
+  twoFactorPolicy: TwoFactorPolicyRecord[];
+  rateLimitCount?: number | null;
+  sessionId?: string;
+}
+
+function principalFromLookup(
+  found: PrincipalLookupResult,
   sessionId: string
-): Promise<StaffPrincipal | null> {
-  const storeWithLookup = store as unknown as {
-    findStaffPrincipalByEmail?: (
-      email: string
-    ) => Promise<{
-      user: UserRecord;
-      roles: string[];
-      permissions: string[];
-      twoFactorPolicy: TwoFactorPolicyRecord[];
-    } | null>;
-  };
-  if (typeof storeWithLookup.findStaffPrincipalByEmail !== "function") return null;
-  const found = await storeWithLookup.findStaffPrincipalByEmail(
-    email.trim().toLowerCase()
-  );
-  if (!found) return null;
+): StaffPrincipal | null {
   if (found.user.status !== "active") return null;
   return {
     user: {
@@ -999,6 +1000,53 @@ async function findStaffPrincipalFast(
   };
 }
 
+async function findStaffPrincipalFast(
+  store: StackMateDataStore,
+  email: string,
+  sessionId: string,
+  rateLimit?: PrincipalRateLimitInput,
+  rateLimitApplied?: { value: boolean }
+): Promise<StaffPrincipal | null> {
+  // Batch B (Hyperdrive, 2026-12-20): principal from loaded state.
+  // Non-targeted routes already paid the combined full-state load
+  // at store creation THIS request, so users/roles/permissions/2FA
+  // policy are in memory — re-querying the principal (1 statement)
+  // bought nothing. Only an ACTIVE user found in fresh loaded
+  // state short-circuits; missing/suspended falls through to the
+  // targeted statement exactly as before, so a state snapshot can
+  // never grant or deny what the database would not. The rate
+  // bucket is NOT burned here (rateLimitApplied stays false) — the
+  // rate-limit middleware applies it as its own statement, keeping
+  // full-load requests at load + getSession + rate-limit.
+  const maybeTargeted = store as unknown as { targetedOnly?: boolean };
+  if (maybeTargeted.targetedOnly === false && store.isStateFresh()) {
+    const loaded = store.state.users.find(
+      (u) => u.email === email.trim().toLowerCase()
+    );
+    if (loaded && loaded.status === "active") {
+      const principal = buildPrincipal(store.state, loaded);
+      principal.session_id = sessionId;
+      return principal;
+    }
+  }
+  const storeWithLookup = store as unknown as {
+    findStaffPrincipalByEmail?: (
+      email: string,
+      rateLimit?: PrincipalRateLimitInput
+    ) => Promise<PrincipalLookupResult | null>;
+  };
+  if (typeof storeWithLookup.findStaffPrincipalByEmail !== "function") return null;
+  const found = await storeWithLookup.findStaffPrincipalByEmail(
+    email.trim().toLowerCase(),
+    rateLimit
+  );
+  if (!found) return null;
+  if (rateLimitApplied && found.rateLimitCount != null) {
+    rateLimitApplied.value = true;
+  }
+  return principalFromLookup(found, sessionId);
+}
+
 export async function resolveStaffPrincipal(
   store: StackMateDataStore,
   input: {
@@ -1006,6 +1054,15 @@ export async function resolveStaffPrincipal(
     cookieHeader?: string | null;
     bearerToken?: string | null;
     nowMs?: number;
+    /**
+     * Batch B: admin/GraphQL rate bucket folded into the principal
+     * statement (targeted stores). `rateLimitApplied.value` is set
+     * only when the bucket was actually burned, so the rate-limit
+     * middleware can skip its own statement without ever skipping
+     * an unapplied limit.
+     */
+    rateLimit?: PrincipalRateLimitInput;
+    rateLimitApplied?: { value: boolean };
   }
 ): Promise<StaffPrincipal | null> {
   const nowMs = input.nowMs ?? Date.now();
@@ -1026,7 +1083,9 @@ export async function resolveStaffPrincipal(
           const fast = await findStaffPrincipalFast(
             store,
             session.user.email,
-            session.session?.id ?? ""
+            session.session?.id ?? "",
+            input.rateLimit,
+            input.rateLimitApplied
           );
           if (fast) return fast;
           await reloadStateIfPossible(store);
@@ -1064,12 +1123,43 @@ export async function resolveStaffPrincipal(
     // propagate as a 500, never masquerade as "no session" (live bug
     // 2026-11-22). These lookups return null when the row is absent;
     // they only throw when the database itself fails.
+    // Batch B (Hyperdrive, 2026-12-20): session JOIN user JOIN
+    // principal (+ rate-limit CTE) in ONE statement, replacing
+    // session-by-token + email-by-id + principal = 3. Expiry is a
+    // JOIN predicate, so expired/missing sessions return no row and
+    // burn no rate bucket — identical outcomes to the checks below,
+    // which remain as the fallback for stores without the join.
+    const storeWithJoin = store as unknown as {
+      findStaffPrincipalBySessionToken?: (
+        token: string,
+        nowMs: number,
+        rateLimit?: PrincipalRateLimitInput
+      ) => Promise<PrincipalLookupResult | null>;
+    };
+    if (typeof storeWithJoin.findStaffPrincipalBySessionToken === "function") {
+      const found = await storeWithJoin.findStaffPrincipalBySessionToken(
+        rawToken,
+        nowMs,
+        input.rateLimit
+      );
+      if (!found) return null;
+      if (input.rateLimitApplied && found.rateLimitCount != null) {
+        input.rateLimitApplied.value = true;
+      }
+      return principalFromLookup(found, found.sessionId ?? "");
+    }
     const row = await findBetterAuthSessionByToken(store, rawToken);
     if (!row || row.expiresAt.getTime() <= nowMs) return null;
     const email = await findBetterAuthUserEmail(store, row.userId);
     if (!email) return null;
     // A-11: same targeted fast path as the cookie branch above.
-    const fast = await findStaffPrincipalFast(store, email, row.id);
+    const fast = await findStaffPrincipalFast(
+      store,
+      email,
+      row.id,
+      input.rateLimit,
+      input.rateLimitApplied
+    );
     if (fast) return fast;
     await reloadStateIfPossible(store);
     const user = store.state.users.find((u) => u.email === email.trim().toLowerCase());

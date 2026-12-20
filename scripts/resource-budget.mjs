@@ -25,7 +25,16 @@
  *       full load, COMMIT — expiry/reminders are date-level, hourly
  *       is ample)
  *     retention/expiry cleanup = 1 (one CTE statement, all tables;
- *       config-gated retention deletes add only when enabled)
+ *       config-gated retention deletes add only when enabled —
+ *       Batch B 2026-12-20 folds them into one CTE statement too,
+ *       two only when webhook+outbox pruning are both enabled, so
+ *       the idle model below is unchanged)
+ * Per-request (not idle) Batch B accounting: targeted admin request
+ * = principal+rate-limit CTE (1) + list (1 for customers/products/
+ * invoices/installments/tickets/activity; window-count elsewhere);
+ * Bearer session+principal+rate = 1; full-load admin principal
+ * comes from loaded state (0) with rate-limit its own statement.
+ * Better Auth getSession (cookie path) is unchanged by design.
  * SMTP settings load only when reminders are due (not idle cost).
  *
  * Budget: total idle estimate (prod + staging, shared account quota)

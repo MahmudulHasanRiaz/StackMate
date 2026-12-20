@@ -38,5 +38,12 @@ export type AppEnv = {
     env: StackMateBindings;
     store: StackMateDataStore;
     principal: StaffPrincipal | null;
+    /**
+     * Batch B: true only when authContext already burned the
+     * admin/GraphQL rate bucket inside the principal statement
+     * (principal+rate-limit CTE). rateLimit() skips its statement
+     * then — and only then.
+     */
+    principalRateLimitApplied?: boolean;
   };
 };

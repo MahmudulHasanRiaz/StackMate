@@ -8,11 +8,10 @@
  * Rows are mapped to the same snake_case `ProductRecord` shape the
  * in-memory list returned (Drizzle rows are camelCase + Date).
  */
-import { and, asc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "../../../../../db/schema/index.ts";
-import { productFeatures, products } from "../../../../../db/schema/catalog.ts";
-import { productPackages } from "../../../../../db/schema/entitlements.ts";
+import { products } from "../../../../../db/schema/catalog.ts";
 import type { ProductRecord } from "../../platform/db/store.ts";
 import type {
   DatabaseState,
@@ -151,67 +150,37 @@ async function listProductsTargeted(
   }
   const where = conditions.length === 0 ? undefined : and(...conditions);
 
-  const totalRows = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(products)
-    .where(where);
-  const total = Number(totalRows[0]?.value ?? 0);
-
+  // Batch B (Hyperdrive, 2026-12-20): ONE statement — window count
+  // + correlated channel/feature/package aggregates, replacing
+  // count + page + channels + feature-counts + package-counts = 5.
+  // Empty page past offset 0 pays the count fallback only.
   const rows = await db
-    .select()
+    .select({
+      row: products,
+      total: sql<number>`count(*) OVER()`,
+      channels: sql<string[]>`COALESCE((SELECT json_agg("channel_key" ORDER BY "channel_key" ASC) FROM "product_distribution_channels" WHERE "product_id" = "products"."id"), '[]'::json)`,
+      featuresCount: sql<number>`(SELECT count(*) FROM "product_features" WHERE "product_id" = "products"."id")`,
+      packagesCount: sql<number>`(SELECT count(*) FROM "product_packages" WHERE "product_id" = "products"."id")`,
+    })
     .from(products)
     .where(where)
     .orderBy(asc(products.createdAt), asc(products.id))
     .limit(limit)
     .offset((page - 1) * limit);
-
-  const ids = rows.map((r) => r.id);
-  const channelsByProduct = new Map<string, string[]>();
-  const featuresCount = new Map<string, number>();
-  const packagesCount = new Map<string, number>();
-  if (ids.length > 0) {
-    const channelRows = await db
-      .select()
-      .from(schema.productDistributionChannels)
-      .where(inArray(schema.productDistributionChannels.productId, ids))
-      .orderBy(
-        asc(schema.productDistributionChannels.productId),
-        asc(schema.productDistributionChannels.channelKey),
-      );
-    for (const ch of channelRows) {
-      const list = channelsByProduct.get(ch.productId) ?? [];
-      list.push(ch.channelKey);
-      channelsByProduct.set(ch.productId, list);
-    }
-    const featureCounts = await db
-      .select({
-        productId: productFeatures.productId,
-        value: sql<number>`count(*)`,
-      })
-      .from(productFeatures)
-      .where(inArray(productFeatures.productId, ids))
-      .groupBy(productFeatures.productId);
-    for (const row of featureCounts) {
-      featuresCount.set(row.productId, Number(row.value));
-    }
-    const packageCounts = await db
-      .select({
-        productId: productPackages.productId,
-        value: sql<number>`count(*)`,
-      })
-      .from(productPackages)
-      .where(inArray(productPackages.productId, ids))
-      .groupBy(productPackages.productId);
-    for (const row of packageCounts) {
-      packagesCount.set(row.productId, Number(row.value));
-    }
+  let total = Number(rows[0]?.total ?? 0);
+  if (rows.length === 0 && page > 1) {
+    const totalRows = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(products)
+      .where(where);
+    total = Number(totalRows[0]?.value ?? 0);
   }
 
   return {
-    items: rows.map((row) => ({
-      ...productOf(row, channelsByProduct.get(row.id) ?? []),
-      features_count: featuresCount.get(row.id) ?? 0,
-      packages_count: packagesCount.get(row.id) ?? 0,
+    items: rows.map(({ row, channels, featuresCount, packagesCount }) => ({
+      ...productOf(row, channels ?? []),
+      features_count: Number(featuresCount),
+      packages_count: Number(packagesCount),
     })),
     total,
   };

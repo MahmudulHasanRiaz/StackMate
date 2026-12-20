@@ -35,6 +35,7 @@ import {
   defaultStoreFactory,
   ensureRequestStore,
   extractBearerToken,
+  resolveClientIp,
   resolveRequestEnv,
   trackBetterAuthFallbackClient,
 } from "./shared.ts";
@@ -166,11 +167,32 @@ export function authContext(
           : storeSupportsBetterAuth(store)
             ? await buildBetterAuth(env, store)
             : null;
+      // Batch B (Hyperdrive, 2026-12-20): fold the admin/GraphQL
+      // rate bucket into the principal statement (CTE) on targeted
+      // stores. Bucket key/limit/window and the restricted-session
+      // exclusion are exactly rate-limit.ts's; the SQL burns the
+      // bucket only for an active, non-restricted principal (GET
+      // /admin/me excepted), so 401/403 outcomes are unchanged and
+      // a 429 still answers RATE_LIMIT_EXCEEDED. When the principal
+      // comes from loaded state instead, nothing is burned here and
+      // rateLimit() applies the bucket as before.
+      const clientIp = resolveClientIp(c);
+      const rateLimitApplied = { value: false };
       const principal: StaffPrincipal | null = await resolveStaffPrincipal(store, {
         auth,
         cookieHeader,
         bearerToken,
+        rateLimit: {
+          bucketKeyPrefix: pathname === "/api/v1/graphql" ? "graphql:" : "admin:",
+          bucketKeySuffix: `:${clientIp}`,
+          maxRequests: 600,
+          allowWhenTwoFactorRestricted:
+            c.req.method.toUpperCase() === "GET" &&
+            pathname === "/api/v1/admin/me",
+        },
+        rateLimitApplied,
       });
+      c.set("principalRateLimitApplied", rateLimitApplied.value);
       c.set("principal", principal);
       await next();
     } finally {
