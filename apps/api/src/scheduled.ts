@@ -62,6 +62,28 @@ import {
 import { type sendStackMateEmail } from "./modules/email/service.ts";
 import { sendEmailViaSmtp } from "./shared/http.ts";
 
+
+/**
+ * Cron self-throttle (Hyperdrive quota, 2026-12-22): deployed Worker
+ * triggers are NOT reconciled by the build-once release (versions
+ * upload never touches triggers), and a Workers Builds git deploy can
+ * reset them — so the deployed schedule can silently be every-minute
+ * while wrangler.jsonc says */5 (prod) / hourly (staging). Observed
+ * staging burn 4.37k/day ≈ every-minute tick x ~3 statements vs the
+ * 264/day hourly model. Gate in code, before any store/DB work, so
+ * trigger drift can never burn quota again: staging runs only at
+ * minute 0, every other env only at minute % 5 === 0. No cron
+ * expression (tests/manual invocation) always runs.
+ */
+export function cronTickAllowed(
+  appEnv: string | undefined,
+  event?: { cron?: string; scheduledTime?: number }
+): boolean {
+  if (!event?.cron) return true;
+  const minute = new Date(event.scheduledTime ?? Date.now()).getUTCMinutes();
+  return appEnv === "staging" ? minute === 0 : minute % 5 === 0;
+}
+
 export interface ScheduledJobResult {
   claimed: number;
   delivered: number;

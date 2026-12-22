@@ -39,7 +39,7 @@ import { StackMateDataStore } from "./platform/db/store.ts";
 import { isSuperAdminProvisioned } from "./modules/identity/service.ts";
 import { buildStandardHeaders } from "./middleware/shared.ts";
 import { createHonoApp } from "./hono-app.ts";
-import { runScheduledJobs, type ScheduledJobResult } from "./scheduled.ts";
+import { cronTickAllowed, runScheduledJobs, type ScheduledJobResult } from "./scheduled.ts";
 import migrationJournal from "../../../db/migrations/meta/_journal.json" with { type: "json" };
 
 /**
@@ -106,6 +106,12 @@ export interface StackMateAppInstance {
     ctx?: WorkerExecutionContext
   ): Promise<ScheduledJobResult>;
 }
+
+/** Per-isolate /ready probe cache (see fetchHandler). */
+const readyProbeCache = new Map<
+  string,
+  { body: Record<string, unknown>; status: number; expiresAt: number }
+>();
 
 export function createStackMateApp(
   existingStore?: StackMateDataStore
@@ -206,6 +212,19 @@ export function createStackMateApp(
     // table at the expected latest tag); /health stays cheap liveness.
     if (earlyMethod === "GET" && earlyPathname === "/api/v1/ready") {
       const expectedMigration = EXPECTED_MIGRATION;
+      // Hyperdrive quota (2026-12-22): /ready is the endpoint uptime
+      // pollers hammer; each poll was 1 Hyperdrive query. Cache the
+      // probe verdict per isolate for 30s (5s when not ready) — a new
+      // deploy/version starts a fresh isolate, so release smoke still
+      // probes live; migration-state detection lags at most 30s.
+      const readyCacheKey = `${env.HYPERDRIVE_NO_CACHE.connectionString}|${expectedMigration}`;
+      const cachedReady = readyProbeCache.get(readyCacheKey);
+      if (cachedReady && cachedReady.expiresAt > Date.now()) {
+        return earlyResponse(
+          { ...cachedReady.body, timestamp: new Date().toISOString() },
+          cachedReady.status
+        );
+      }
       try {
         const { Client } = await import("pg");
         const probe = new Client({
@@ -220,15 +239,20 @@ export function createStackMateApp(
           );
           const latestApplied = res.rows[0]?.tag ?? null;
           const ready = latestApplied === expectedMigration;
+          const body = {
+            status: ready ? "ready" : "not_ready",
+            service: "stackmate-api",
+            environment: env.APP_ENV,
+            database: "ok",
+            migrations: { latest_applied: latestApplied, expected: expectedMigration, up_to_date: ready },
+          };
+          readyProbeCache.set(readyCacheKey, {
+            body,
+            status: ready ? 200 : 503,
+            expiresAt: Date.now() + (ready ? 30_000 : 5_000),
+          });
           return earlyResponse(
-            {
-              status: ready ? "ready" : "not_ready",
-              service: "stackmate-api",
-              environment: env.APP_ENV,
-              database: "ok",
-              migrations: { latest_applied: latestApplied, expected: expectedMigration, up_to_date: ready },
-              timestamp: new Date().toISOString(),
-            },
+            { ...body, timestamp: new Date().toISOString() },
             ready ? 200 : 503
           );
         } finally {
@@ -316,6 +340,12 @@ export function createStackMateApp(
     ctx?: WorkerExecutionContext
   ): Promise<ScheduledJobResult> {
     const env = resolveRuntimeConfig(rawEnv);
+    // Self-throttle BEFORE store creation: a drifted every-minute
+    // deployed trigger must cost zero Hyperdrive queries on
+    // off-schedule ticks (see cronTickAllowed in scheduled.ts).
+    if (!cronTickAllowed(env.APP_ENV, event)) {
+      return { claimed: 0, delivered: 0, simulated: 0, skipped: 0, retrying: 0, dead_lettered: 0 };
+    }
     const store = await resolveRequestStore(env, ctx, { cron: true });
     try {
       return await runScheduledJobs(store, env, event);

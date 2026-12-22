@@ -550,3 +550,33 @@ describe("hyperdrive Batch B (2026-12-20) — security floor", () => {
     assert.match(lists, /count\(\*\) OVER\(\)/);
   });
 });
+
+describe("hyperdrive cron self-throttle (2026-12-22 trigger drift)", () => {
+  it("staging runs only minute 0, prod only minute % 5, manual always", async () => {
+    const { cronTickAllowed } = await import("../src/scheduled.ts");
+    const at = (minute: number) => ({
+      cron: "* * * * *",
+      scheduledTime: Date.UTC(2026, 11, 22, 10, minute),
+    });
+    // Every-minute deployed trigger (drift) must be throttled in code.
+    assert.equal(cronTickAllowed("staging", at(0)), true);
+    assert.equal(cronTickAllowed("staging", at(1)), false);
+    assert.equal(cronTickAllowed("staging", at(5)), false);
+    assert.equal(cronTickAllowed("production", at(0)), true);
+    assert.equal(cronTickAllowed("production", at(5)), true);
+    assert.equal(cronTickAllowed("production", at(1)), false);
+    assert.equal(cronTickAllowed("production", at(7)), false);
+    assert.equal(cronTickAllowed("staging", undefined), true);
+    assert.equal(cronTickAllowed("production", {}), true);
+  });
+  it("gate runs before store creation; /ready probe is cached", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const root = join(new URL(".", import.meta.url).pathname, "..", "..", "..");
+    const app = readFileSync(join(root, "apps/api/src/app.ts"), "utf8");
+    const gate = app.indexOf("cronTickAllowed(env.APP_ENV, event)");
+    const store = app.indexOf("resolveRequestStore(env, ctx, { cron: true })");
+    assert.ok(gate > 0 && store > gate, "cron gate must precede store creation");
+    assert.match(app, /readyProbeCache/);
+  });
+});

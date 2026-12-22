@@ -136,3 +136,26 @@ outweighs the saving at current volume. Next candidates if burn
 stays above guard on a clean day: merge targeted lists into one
 statement (window count + json_agg), merge admin rate-limit into
 the principal statement, cron lease/outbox statement combining.
+
+### Trigger-drift self-throttle (2026-12-22)
+
+Observed: 2026-12-19 UTC 23.52k combined; 2026-12-21 UTC 22.35k
+(prod 17.98k + staging 4.37k) — Batch B barely moved the total.
+Staging has near-zero users and an hourly cron model of 264/day, yet
+burns 4.37k/day ≈ every-minute tick x ~3 statements. Root cause
+class: deployed Worker triggers are not reconciled by the build-once
+release (`wrangler versions upload` never touches triggers), and a
+Workers Builds git deploy can reset them, so the deployed schedule
+can silently differ from wrangler.jsonc. Fix in code, not dashboard:
+`cronTickAllowed` gates the scheduled handler BEFORE store creation
+(staging minute 0 only, other envs minute % 5 === 0; manual/test
+invocations unaffected), so trigger drift costs zero queries on
+off-schedule ticks. Idle ceiling is now the modelled ~1.7k/day
+regardless of deployed triggers. `/api/v1/ready` probe verdict is
+cached per isolate 30s (5s not-ready) so uptime pollers cannot burn
+1 query per poll; fresh deploy isolates still probe live.
+Licence validate remains 3 statements (leased-socket probe +
+rate-limit upsert + one lookup; heartbeat hourly) — rate-limit and
+probe are security/reliability floor, not cut. Dashboard SPA has no
+interval polling. Remaining prod burn is request volume x per-request
+floor; verify next full UTC day after release.
