@@ -68,7 +68,7 @@ import { sendEmailViaSmtp } from "./shared/http.ts";
  * triggers are NOT reconciled by the build-once release (versions
  * upload never touches triggers), and a Workers Builds git deploy can
  * reset them — so the deployed schedule can silently be every-minute
- * while wrangler.jsonc says */5 (prod) / hourly (staging). Observed
+ * while wrangler.jsonc says 5-min (prod) / hourly (staging). Observed
  * staging burn 4.37k/day ≈ every-minute tick x ~3 statements vs the
  * 264/day hourly model. Gate in code, before any store/DB work, so
  * trigger drift can never burn quota again: staging runs only at
